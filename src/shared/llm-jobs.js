@@ -49,8 +49,6 @@
 // the runner is unit-tested against a stub, including the worker-restart
 // paths that no live test can stage deterministically.
 
-import { activeWorkspaceId } from './workspace-keys.js';
-
 export const LLM_JOB_KEY_PREFIX = 'xray:llm-job:';
 
 /** The passes a page may start by name. Fail-closed: anything else is
@@ -94,15 +92,12 @@ const SCOPE_KEY_RE = /^[A-Za-z0-9:._-]{1,200}$/;
 const JOB_ID_RE = /^[a-z-]+:[A-Za-z0-9:._-]{1,240}$/;
 
 /**
- * Records are WORKSPACE-SCOPED, like every other piece of casework
- * state (the registries carry a `ws:<id>:` prefix; the databases a
- * workspace suffix): a result produced in one workspace is never found,
- * reused, or served in another, even for a case bundle imported into
- * both with identical ids. The workspace is resolved at the receiver
- * from the active-workspace pointer, never taken from the message.
+ * Storage key for an LLM job record. Keeps the `:default:` segment so
+ * un-acked records already on disk before multi-workspace removal stay
+ * readable.
  */
-export function jobStorageKey(jobId, workspace = 'default') {
-    return `${LLM_JOB_KEY_PREFIX}${workspace || 'default'}:${jobId}`;
+export function jobStorageKey(jobId) {
+    return `${LLM_JOB_KEY_PREFIX}default:${jobId}`;
 }
 
 /** True for any storage key the job layer owns (backup exclusion). */
@@ -234,7 +229,6 @@ export function createLlmJobRunner({
     area = null,
     now = () => Date.now(),
     newId = defaultNewId,
-    workspaceId = activeWorkspaceId,
     setInterval: setIntervalFn = (fn, ms) => setInterval(fn, ms),
     clearInterval: clearIntervalFn = (t) => clearInterval(t),
     heartbeatMs = LLM_JOB_HEARTBEAT_MS,
@@ -255,31 +249,20 @@ export function createLlmJobRunner({
     const unpersisted = new Map();
     let swept = false;
 
-    const currentWorkspace = async () => {
-        try { return String((await workspaceId()) || 'default'); }
-        catch (_) { return 'default'; }
-    };
-
-    // A job persists under the workspace it STARTED in (`rec.workspace`,
-    // fixed once), so a mid-run workspace switch can never split its
-    // running and done records across two workspaces.
     const persist = async (rec) => {
         rec.updatedAt = now();
-        await storage().set({ [jobStorageKey(rec.id, rec.workspace)]: rec });
+        await storage().set({ [jobStorageKey(rec.id)]: rec });
     };
 
-    // Reads resolve the ACTIVE workspace: a page only ever sees the
-    // records of the workspace it is in.
     const readRecord = async (id) => {
-        const ws = await currentWorkspace();
         const mem = unpersisted.get(id);
-        if (mem && mem.workspace === ws) return mem;
-        const key = jobStorageKey(id, ws);
+        if (mem) return mem;
+        const key = jobStorageKey(id);
         const res = await storage().get([key]);
         const rec = res[key];
         if (!isPlainObject(rec) || rec.id !== id) {
             const live = registry.get(id);
-            return live && live.record.workspace === ws ? live.record : null;
+            return live ? live.record : null;
         }
         return rec;
     };
@@ -289,7 +272,7 @@ export function createLlmJobRunner({
         const rec = await readRecord(id);
         if (!rec) return null;
         const live = registry.get(id);
-        if (rec.status === 'running' && !(live && live.record.workspace === rec.workspace)) {
+        if (rec.status === 'running' && !live) {
             rec.status = 'lost';
             rec.error = LLM_JOB_LOST_ERROR;
             rec.result = null;
@@ -406,7 +389,7 @@ export function createLlmJobRunner({
 
             const t = now();
             const rec = {
-                id, pass, scopeKey, workspace: await currentWorkspace(), status: 'running',
+                id, pass, scopeKey, status: 'running',
                 createdAt: t, updatedAt: t, heartbeatAt: t,
                 result: null, error: null
             };
@@ -429,7 +412,7 @@ export function createLlmJobRunner({
             if (!id) return { ok: false, error: 'LLM job id is malformed' };
             const waitMs = Math.max(0, Math.min(statusWaitMaxMs, Number(m.waitMs) || 0));
             const live = registry.get(id);
-            if (live && waitMs > 0 && live.record.workspace === await currentWorkspace()) {
+            if (live && waitMs > 0) {
                 let timer = null;
                 await Promise.race([
                     live.settled,
@@ -462,10 +445,8 @@ export function createLlmJobRunner({
             const m = isPlainObject(msg) ? msg : {};
             const id = typeof m.jobId === 'string' && JOB_ID_RE.test(m.jobId) ? m.jobId : '';
             if (!id) return { ok: false, error: 'LLM job id is malformed' };
-            const ws = await currentWorkspace();
-            const mem = unpersisted.get(id);
-            if (mem && mem.workspace === ws) unpersisted.delete(id);
-            await storage().remove([jobStorageKey(id, ws)]);
+            unpersisted.delete(id);
+            await storage().remove([jobStorageKey(id)]);
             return { ok: true };
         },
 

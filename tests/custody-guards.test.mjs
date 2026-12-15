@@ -63,8 +63,12 @@ test('custody: entity-key signing sites in src/ are pinned — a new one must co
     // loop skips case roots besides). Portal entity-dossier view: 1×
     // (the kind-0 republish).
     const ALLOWED = {
-        'src/reader/index.js': 3,
-        'src/portal/entity-dossier-view.js': 1
+        // Reader: 1× shared optional kind-0 profile helper + 1× E4 mention note.
+        'src/reader/index.js': 2,
+        'src/portal/entity-dossier-view.js': 1,
+        // Relay Sync (push): optional kind-0 entity profile publish only —
+        // guarded inline (`unsigned.kind !== 0` throws).
+        'src/shared/relay-sync-push.js': 1
     };
     async function walk(dir) {
         const out = [];

@@ -153,12 +153,28 @@ test('loadLocalLedger derives every addr rule from the local stores', async () =
     const ledger = await loadLocalLedger({ pubkeys: [PK_A] });
     const bySource = (s) => ledger.filter((e) => e.source === s);
 
-    // Claim: one entry per published claim, addrs across the pubkey history.
+    // Claim: one entry per published claim, addrs across pubkey history + resolved identities.
     assert.equal(bySource('claim').length, 1);
     assert.deepEqual(bySource('claim')[0].addrs.sort(), [
         `30040:${PK_A}:claim_pub0000000001`,
         `30040:${PK_B}:claim_pub0000000001`
     ]);
+
+    // A claim whose local ledger only remembers an older key (PK_B) still
+    // includes resolved active identity PK_A so 1B-migrated claims reconcile.
+    const onlyOldKeyLedger = await (async () => {
+        await Storage.set('article_claims', {
+            claim_migrated000001: {
+                id: 'claim_migrated000001', text: 'Migrated claim', source_url: 'https://x.com/m',
+                publishedAt: 100, publishedEventId: EV('9'),
+                publishedPubkey: PK_B, publishedPubkeys: [PK_B]
+            }
+        });
+        return await loadLocalLedger({ pubkeys: [PK_A] });
+    })();
+    const migClaim = onlyOldKeyLedger.find((e) => e.localId === 'claim_migrated000001');
+    assert.ok(migClaim && migClaim.addrs.includes(`30040:${PK_A}:claim_migrated000001`),
+        'claim ledger includes active identity pubkey for 1B-migrated claims');
 
     // Assessment: d = assess:<sha16(coord)> across resolved pubkeys.
     const expectedAssessD = 'assess:' + (await Crypto.sha256(coord)).slice(0, 16);
@@ -169,8 +185,8 @@ test('loadLocalLedger derives every addr rule from the local stores', async () =
     const expectedRelD = 'rel:' + (await Crypto.sha256(`${cA}|${cB}|contradicts`)).slice(0, 16);
     assert.deepEqual(bySource('link')[0].addrs, [`30055:${PK_A}:${expectedRelD}`]);
 
-    // Entity: replaceable kind-0 address under the entity's own key.
-    assert.deepEqual(bySource('entity')[0].addrs, [`0:${ENTITY_PK}`]);
+    // Entity: canonical primary-signed kind-30071 address plus legacy kind-0 address.
+    assert.deepEqual(bySource('entity')[0].addrs, [`30071:${PK_A}:entity_0123456789abcdef`, `0:${ENTITY_PK}`]);
 
     // Article: d = sha256 of the RAW capture url (what the published
     // 30023 actually carries) — NOT the archive's normalized urlHash.

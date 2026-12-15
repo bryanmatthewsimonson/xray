@@ -58,6 +58,17 @@ import { transcribeDirectDeepgram, DEEPGRAM_ENGINE_ID } from '../shared/direct-t
     } catch (_) { /* best-effort */ }
 })();
 
+// NIP-42 AUTH responder: when a relay challenges with `["AUTH", challenge]`,
+// sign a kind-22242 ephemeral auth event with the active non-tab signer
+// (Local or NSecBunker). NIP-07 requires a web tab, so it gracefully skips.
+NostrClient.setAuthSigner(async (relayUrl, challenge) => {
+    const method = await Signer.getMethod();
+    if (Signer.methodRequiresPageContext(method)) return null;
+    const pubkey = await Signer.getPublicKey();
+    const unsigned = EventBuilder.buildAuthEvent(relayUrl, challenge, pubkey);
+    return await Signer.signEvent(unsigned);
+});
+
 chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
     if (changes.preferences) {

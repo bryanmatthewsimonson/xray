@@ -53,6 +53,7 @@
       <div class="xr-opt__actions">
         <button class="xr-opt__btn xr-opt__btn--primary" id="relays-save">Save</button>
         <button class="xr-opt__btn" id="relays-reset">Reset to defaults</button>
+        <button class="xr-opt__btn" id="relays-open-sync" title="Pull content from remote relays or push local content to a target relay">⇄ Relay sync…</button>
         <span class="xr-opt__status" id="relays-status"></span>
       </div>
     </section>
@@ -140,11 +141,12 @@
         </div>
         <span class="xr-opt__status" id="local-status"></span>
         <p class="xr-opt__hint" style="margin-top:10px">
-          This is the only place user identity is managed. Per-entity
-          keypairs live with each entity (side panel — entities sign
-          their own profiles). The entity-sync key (<code>xray:user</code>)
-          signs sync events only and is re-minted after a workspace
-          reset. The portal's npub box is a read-only viewer for
+          This is the single root identity for your archive: your captures,
+          primary-signed entity records (<code>kind 30071</code>), encrypted
+          entity sync (<code>kind 30078</code>), and NIP-65 relay lists
+          (<code>kind 10002</code>) all sign with this key. Any legacy
+          <code>xray:user</code> sync key is still read on pull for backward
+          compatibility. The portal's npub box is a read-only viewer for
           <em>other</em> archives, not an identity.
         </p>
       </div>
@@ -185,6 +187,14 @@
           <span class="xr-opt__status" id="bunker-test-status"></span>
         </div>
       </div>
+
+      <label class="xr-opt__field xr-opt__field--inline" style="margin-top:12px">
+        <input type="checkbox" id="pref-publish-entity-kind0" />
+        <span>Also publish legacy per-entity <code>kind 0</code> profiles (for open public relays)</span>
+      </label>
+      <p class="xr-opt__hint" style="margin-top:-6px">
+        Entities always publish as primary-signed addressable records (<code>kind 30071</code>) so single-pubkey private relays accept them. Enable this only if you also want standalone synthetic <code>kind 0</code> profiles published under each entity's own keypair.
+      </p>
 
       <div class="xr-opt__actions">
         <button class="xr-opt__btn xr-opt__btn--primary" id="signing-save">Save</button>
@@ -238,45 +248,42 @@
         survives. Off by default.
       </p>
 
-      <hr />
-      <h3 class="xr-opt__subhead">Cases</h3>
-      <p class="xr-opt__hint">
-        A case is an isolated project workspace owned by a profile — its
-        own entities, claims, archive, audits, and signed-event journal.
-        <strong>New case</strong> creates and binds everything in one
-        step and switches you into it; every capture then joins the case
-        automatically. Switching cases moves the storage namespace
-        <strong>and</strong> the signing identity together — reload any
-        open X-Ray tabs after switching.
-      </p>
-      <div id="ws-list" class="xr-opt__wslist"></div>
-      <div class="xr-opt__actions">
-        <input type="text" id="ws-new-label" placeholder="Case name (e.g. The stolen Legos saga)" />
-        <input type="text" id="ws-new-scope" placeholder="Scope question (optional — frames suggestions and the brief)" />
-        <select id="ws-new-profile" title="Which profile owns this case"></select>
-        <button class="xr-opt__btn" id="ws-create">New case</button>
+      <div id="legacy-ws-section" hidden>
+        <hr />
+        <h3 class="xr-opt__subhead">Legacy workspaces</h3>
+        <p class="xr-opt__hint">
+          X-Ray now stores all captured content in one unified archive so
+          every source is available across cases and retrieval. These
+          pre-unification workspaces are still stored locally.
+          <strong>Consolidate all</strong> merges their entities (with keys),
+          claims, archive captures, audits, and event journals into the
+          unified archive without deleting anything; you can download a
+          backup of each workspace first and remove the legacy copies once
+          you have verified the result.
+        </p>
+        <div id="legacy-ws-list" class="xr-opt__wslist"></div>
+        <div class="xr-opt__actions">
+          <button class="xr-opt__btn" id="legacy-ws-consolidate">Consolidate all into unified archive</button>
+          <button class="xr-opt__btn xr-opt__btn--danger" id="legacy-ws-remove">Remove legacy workspace copies…</button>
+        </div>
+        <span class="xr-opt__status" id="legacy-ws-status"></span>
+        <div id="legacy-ws-report" class="xr-opt__report" hidden></div>
       </div>
-      <p class="xr-opt__hint">
-        Deleting a case workspace requires typing its name and downloads
-        its backup first. The default workspace cannot be deleted.
-      </p>
-      <span class="xr-opt__status" id="ws-status"></span>
 
       <hr />
-      <h3 class="xr-opt__subhead">Active case data</h3>
+      <h3 class="xr-opt__subhead">Archive data</h3>
       <p class="xr-opt__hint">
-        These act on the <strong>active case's workspace</strong> —
-        everything you have captured or authored in it: entities (and
-        their keypairs, including the entity-sync key), claims,
-        evidence links, assessments, forensic findings, truth
-        adjudications, platform accounts, the archive cache, audit
-        records, and the signed-event journal. Settings, relays,
-        feature flags, the LLM key, your <strong>saved
-        identities</strong>, and other cases are untouched.
+        These act on your <strong>local archive</strong> — everything you
+        have captured or authored: entities (and their keypairs, including
+        the entity-sync key), claims, evidence links, assessments, forensic
+        findings, truth adjudications, platform accounts, the archive cache,
+        audit records, and the signed-event journal. Settings, relays,
+        feature flags, the LLM key, and your <strong>saved
+        identities</strong> are untouched.
       </p>
       <div class="xr-opt__actions">
         <button class="xr-opt__btn" id="workspace-backup">Download backup (JSON)</button>
-        <button class="xr-opt__btn xr-opt__btn--danger" id="workspace-reset">Reset this case's data…</button>
+        <button class="xr-opt__btn xr-opt__btn--danger" id="workspace-reset">Reset archive data…</button>
       </div>
       <p class="xr-opt__hint">
         The backup contains your saved identities and their private

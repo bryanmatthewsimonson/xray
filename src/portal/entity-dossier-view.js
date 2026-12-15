@@ -20,7 +20,7 @@ import { EntityModel } from '../shared/entity-model.js';
 import { LocalKeyManager } from '../shared/local-key-manager.js';
 import { EventBuilder } from '../shared/event-builder.js';
 import { buildProfileAbout, profileContentHash } from '../shared/entity-profile.js';
-import { mintDelegationTag, entityDelegationConditions } from '../shared/identity-builders.js';
+import { buildEntityRecordEvent, mintDelegationTag, entityDelegationConditions } from '../shared/identity-builders.js';
 import { Crypto } from '../shared/crypto.js';
 import { mountEntityPageBlock } from './entity-page-block.js';
 import { gatePublish, relayPublishTransport } from '../shared/publish-gate.js';
@@ -105,7 +105,10 @@ async function mountRepublishButton(head, dossier, relays) {
             // acceptances would silence the automatic republish gate
             // forever; 19.8 review fix). Stamp each surface as it
             // lands so a later failure can't lose an earlier stamp.
-            const publish = async (unsigned) => {
+            const prefs = await Storage.preferences.get().catch(() => ({}));
+            const emitLegacyKind0 = !!(prefs && prefs.publish_entity_kind0);
+            const profHash = await profileContentHash(entity, about);
+            const publishKind0 = async (unsigned) => {
                 // Phase 24.2 — creator binding: the creator p-tag when a
                 // primary exists; the NIP-26 delegation tag when its
                 // private key is locally available (Local mode). Binding
@@ -126,13 +129,6 @@ async function mountRepublishButton(head, dossier, relays) {
                     }
                 } catch (err) { Utils.error('creator binding skipped', err); }
                 const signed = await LocalKeyManager.signEvent(unsigned, entity.keyName);
-                // 29.1: through the publish gate — never journaled
-                // before, so flag-off is exactly the old send. The
-                // ledger descriptor names the entity whose profile
-                // stamp (markProfilePublished) confirms this publish;
-                // extra carries the profileHash that stamp needs, so
-                // the 29.2 flusher can replay the mark from the
-                // descriptor alone (eventId comes from the row).
                 let resp;
                 try {
                     const gated = await gatePublish({
@@ -141,7 +137,7 @@ async function mountRepublishButton(head, dossier, relays) {
                         publish: relayPublishTransport(),
                         ledger: {
                             model: 'entity-profile', localId: entity.id,
-                            extra: { profileHash: await profileContentHash(entity, about) }
+                            extra: { profileHash: profHash }
                         },
                         legacyJournalOnSuccess: false
                     });
@@ -158,10 +154,37 @@ async function mountRepublishButton(head, dossier, relays) {
                 if (confirmed === 0) throw new Error('no relay confirmed the event — nothing stamped');
                 return signed;
             };
-            const signedProfile = await publish(EventBuilder.buildProfileEvent(entity, null, about));
+
+            let canonicalSigned = null;
+            if (primary && primary.privateKey) {
+                // Canonical 1C path: primary-signed addressable EntityRecord (kind 30071)
+                // so single-pubkey private relays accept the publish cleanly.
+                const unsignedRec = buildEntityRecordEvent({
+                    entity, userPubkey: primary.pubkey, about, externalIds: entity.external_ids || []
+                });
+                const signedRec = await Crypto.signEvent(unsignedRec, primary.privateKey);
+                const gated = await gatePublish({
+                    signedEvent: signedRec,
+                    relays,
+                    publish: relayPublishTransport(),
+                    ledger: {
+                        model: 'entity-profile', localId: entity.id,
+                        extra: { profileHash: profHash }
+                    },
+                    legacyJournalOnSuccess: false
+                });
+                if (!gated.confirmedOk) throw new Error('no relay confirmed the event — nothing stamped');
+                canonicalSigned = signedRec;
+                if (emitLegacyKind0) {
+                    try { await publishKind0(EventBuilder.buildProfileEvent(entity, null, about, entity.external_ids || [])); }
+                    catch (err) { Utils.error('Optional legacy kind-0 republish failed', err); }
+                }
+            } else {
+                canonicalSigned = await publishKind0(EventBuilder.buildProfileEvent(entity, null, about, entity.external_ids || []));
+            }
             await EntityModel.markProfilePublished(entity.id, {
-                profileEventId: signedProfile.id,
-                profileHash: await profileContentHash(entity, about)
+                profileEventId: canonicalSigned.id,
+                profileHash: profHash
             });
             btn.textContent = 'Republished ✓';
         } catch (err) {
