@@ -29,7 +29,7 @@ PORT: int = _int_env("TRANSCRIBER_PORT", 8756)
 # --- pipeline knobs ------------------------------------------------------
 COMPUTE_TYPE: str = os.environ.get("TRANSCRIBER_COMPUTE_TYPE", "float16")
 BATCH_SIZE: int = _int_env("TRANSCRIBER_BATCH_SIZE", 8)
-MAX_DURATION_S: int = _int_env("TRANSCRIBER_MAX_DURATION_S", 14400)
+MAX_DURATION_S: int = _int_env("TRANSCRIBER_MAX_DURATION_S", 18000)
 DIARIZE_MODEL: str = os.environ.get(
     "TRANSCRIBER_DIARIZE_MODEL", "pyannote/speaker-diarization-community-1"
 )
