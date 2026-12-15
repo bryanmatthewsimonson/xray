@@ -17,7 +17,6 @@
 // carries the read-state cursor and cached kind-0 profiles.
 
 import { replaceableKey } from '../shared/nostr-events.js';
-import { resolveActiveDbName } from '../shared/workspace-keys.js';
 
 const DB_NAME = 'xray-network';
 const DB_VERSION = 1;
@@ -48,30 +47,15 @@ function txDone(transaction) {
 }
 
 let _dbPromise = null;
-let _dbName = null;   // the on-disk name _dbPromise opened (28.1)
+let _db = null;
 
 export function openNetworkDb() {
-    // 28.1: the DB name is workspace-suffixed; the memoized handle is
-    // keyed by name so a workspace switch in a live context re-opens
-    // the right database instead of reusing the old workspace's.
-    return resolveActiveDbName(DB_NAME).then((dbName) => {
-        if (_dbPromise && _dbName === dbName) return _dbPromise;
-        if (_dbPromise) {
-            _dbPromise.then((db) => { try { db.close(); } catch (_) { /* noop */ } }).catch(() => {});
-            _dbPromise = null;   // never let openNamed short-circuit onto the old workspace's handle
-        }
-        _dbName = dbName;
-        return openNamed(dbName);
-    });
-}
-
-function openNamed(dbName) {
     if (_dbPromise) return _dbPromise;
     _dbPromise = new Promise((resolve, reject) => {
         // (Rejections un-memoize below so one failed open doesn't
         // brick every later call.)
         let open;
-        try { open = idb().open(dbName, DB_VERSION); }
+        try { open = idb().open(DB_NAME, DB_VERSION); }
         catch (err) { reject(err); return; }
 
         open.onupgradeneeded = () => {
@@ -87,15 +71,25 @@ function openNamed(dbName) {
                 db.createObjectStore(META_STORE, { keyPath: 'key' });
             }
         };
-        open.onsuccess = () => resolve(open.result);
+        open.onsuccess = () => {
+            const db = open.result;
+            _db = db;
+            db.onversionchange = () => {
+                try { db.close(); } catch (_) { /* already closing */ }
+                if (_db === db) _db = null;
+                _dbPromise = null;
+            };
+            resolve(db);
+        };
         open.onerror   = () => reject(open.error);
     });
     _dbPromise.catch(() => { _dbPromise = null; });
     return _dbPromise;
 }
 
-/** For tests — drop the memoized handle so the next open re-runs. */
+/** For tests — close and drop the memoized handle so the next open re-runs. */
 export function _resetForTests() {
+    if (_db) { try { _db.close(); } catch (_) { /* noop */ } _db = null; }
     _dbPromise = null;
 }
 

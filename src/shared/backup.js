@@ -51,7 +51,7 @@ import { WORKSPACE_DATABASES } from './identity-profiles.js';
 import { withKeyStoreLock } from './local-key-manager.js';
 import { withEntityStoreLock } from './entity-model.js';
 import { Storage } from './storage.js';
-import { WORKSPACE_CONTENT_KEYS, workspaceDbName, StoreRefusedError } from './workspace-keys.js';
+import { WORKSPACE_CONTENT_KEYS, StoreRefusedError } from './workspace-keys.js';
 import { LLM_KEY_STORAGE, LLM_DISCOVERED_MODELS_STORAGE } from './llm-prompts.js';
 import { isLlmJobKey } from './llm-jobs.js';
 import {
@@ -334,12 +334,7 @@ function areaGetAll(area) {
     }));
 }
 
-// Under the locks, and before each database (its opener resolves the cache in this same microtask chain): still the verified `ws`.
-async function stillOn(ws, label) {
-    if (await Storage.verifiedWorkspaceId(label).catch(() => null) !== ws) throw new StoreRefusedError(`${label}: the workspace changed or became unreadable — stopped, nothing written past this point`);
-}
-
-// A failed remove or write rejects: ignored, a restore could empty the workspace and report success.
+// A failed remove or write rejects: ignored, a restore could empty the archive and report success.
 const settled = (resolve, reject, what) => () => { const e = Storage.lastError(); if (e) reject(new Error(`${what} failed: ${e.message || e}`)); else resolve(); };
 function areaRemove(area, keys) {
     return new Promise((resolve, reject) => area.remove(keys, settled(resolve, reject, 'removing storage keys')));
@@ -349,49 +344,30 @@ function areaSet(area, obj) {
     return new Promise((resolve, reject) => area.set(obj, settled(resolve, reject, 'writing storage')));
 }
 
-// 28.1 scope: the backup carries the ACTIVE workspace's content keys
-// under their LOGICAL (bare) names — the same view Storage exposes —
-// plus install-level config. Other workspaces' `ws:*` keys never ride
-// along, and (under a non-default workspace) neither does the default
-// workspace's bare content. The databases section is already
-// active-scoped the same way: openCovered routes through the module
-// openers, which resolve the workspace-suffixed on-disk names.
-async function collectStorage(ws) {
-    const prefix = `ws:${ws}:`;
+// Unified archive scope: carries bare archive content + install config.
+// Any un-cleaned legacy `ws:*` workspace keys sitting on disk stay
+// untouched and never ride along into a backup.
+async function collectStorage() {
     const all = await areaGetAll(storageArea());
     const out = {};
     for (const [k, v] of Object.entries(all)) {
-        if (k.startsWith('ws:')) {
-            if (ws !== 'default' && k.startsWith(prefix)) {
-                const bare = k.slice(prefix.length);
-                if (!isExcludedStorageKey(bare)) out[bare] = v;
-            }
-            continue;
-        }
+        if (k.startsWith('ws:')) continue;
         if (isExcludedStorageKey(k)) continue;
-        if (ws !== 'default' && WORKSPACE_CONTENT.has(k)) continue;   // default ws's content
         out[k] = v;
     }
     return out;
 }
 
-async function applyStorage(entries, ws, warn = () => {}) {
-    await stillOn(ws, 'backup restore');
-    const prefix = `ws:${ws}:`;
+async function applyStorage(entries, warn = () => {}) {
     const area = storageArea();
     const current = await areaGetAll(area);
-    const mapK = (k) => (ws !== 'default' && WORKSPACE_CONTENT.has(k)) ? prefix + k : k;
     // Scope guard (T1 review, 2026-08-10): a file that carries no
-    // signing identity — the delete-workspace snapshot, or a key-free
+    // signing identity — a legacy workspace snapshot, or a key-free
     // copy with its stamp stripped — must never take the identities
     // and install config DOWN with a replace-all it cannot re-fill.
     // When `local_primary_identity` is absent from the file, the
-    // restore narrows to WORKSPACE CONTENT: content is replaced,
-    // identity/config keys stay exactly as they are. The delete-flow
-    // snapshot's "restorable into any workspace" promise depends on
-    // this — restoring a snapshot used to erase the primary nsec,
-    // every saved profile, preferences, and flags (the 2026-07-20
-    // incident class, via a door the shareable refusal did not cover).
+    // restore narrows to ARCHIVE CONTENT: content is replaced,
+    // identity/config keys stay exactly as they are.
     const contentOnly = !Object.prototype.hasOwnProperty.call(entries || {}, 'local_primary_identity');
     if (contentOnly) {
         warn('the file carries no signing identity (a workspace snapshot or key-free copy) — '
@@ -399,24 +375,18 @@ async function applyStorage(entries, ws, warn = () => {}) {
             + 'machine were left untouched');
     }
     const inScope = (bare) => !contentOnly || WORKSPACE_CONTENT.has(bare);
-    // Replace-all WITHIN this workspace's logical scope: its own content
-    // keys plus (identity-carrying files only) install config. Other
-    // workspaces are untouchable.
+    // Replace-all within the unified archive's scope; legacy `ws:*`
+    // keys awaiting consolidation remain untouched.
     const toRemove = Object.keys(current).filter((k) => {
         if (isExcludedStorageKey(k)) return false;
-        if (k.startsWith('ws:')) {
-            return ws !== 'default' && k.startsWith(prefix)
-                && !isExcludedStorageKey(k.slice(prefix.length))
-                && inScope(k.slice(prefix.length));
-        }
-        if (ws !== 'default' && WORKSPACE_CONTENT.has(k)) return false;   // default ws's content
+        if (k.startsWith('ws:')) return false;
         return inScope(k);
     });
     if (toRemove.length) await areaRemove(area, toRemove);
     // Never write the excluded keys even if a hand-edited file smuggles them in.
     const clean = {};
     for (const [k, v] of Object.entries(entries || {})) {
-        if (isExcludedStorageKey(k)) {
+        if (isExcludedStorageKey(k) || k.startsWith('ws:')) {
             // Old backups (pre-B4) legitimately carry saved credentials.
             // Dropping one silently would read as "restored" — name it.
             if (CREDENTIAL_STORAGE_KEYS.includes(k)) {
@@ -426,7 +396,7 @@ async function applyStorage(entries, ws, warn = () => {}) {
             continue;
         }
         if (!inScope(k)) continue;
-        clean[mapK(k)] = v;
+        clean[k] = v;
     }
     if (Object.keys(clean).length) await areaSet(area, clean);
 }
@@ -470,14 +440,12 @@ async function collectDbVersions() {
  *   restore refuses it (merge is its path in).
  */
 export async function collectBackup({ includeSourceBytes = true, shareable = false } = {}) {
-    const ws = await Storage.verifiedWorkspaceId('backup export');   // JOURNAL 2026-09-25
     const databases = {};
     for (const name of WORKSPACE_DATABASES) {
         const skipStores = includeSourceBytes ? [] : (BYTE_STORES[name] || []);
-        await stillOn(ws, 'backup export');
         databases[name] = await dumpDatabase(name, { skipStores });
     }
-    let storage = await collectStorage(ws);
+    let storage = await collectStorage();
     if (shareable) {
         storage = Object.fromEntries(Object.entries(storage)
             .filter(([k]) => !IDENTITY_STORAGE_KEYS.includes(k)));
@@ -489,71 +457,6 @@ export async function collectBackup({ includeSourceBytes = true, shareable = fal
         dbVersions: await collectDbVersions(),
         includesSourceBytes: !!includeSourceBytes,
         ...(shareable ? { shareable: true } : {}),
-        storage,
-        databases
-    };
-}
-
-// Versionless open for a workspace snapshot dump: an EXISTING database
-// opens at its current version with its real schema; a missing one
-// would mint an empty v1 — irrelevant in the one flow that uses this
-// (delete-workspace backs up, then deletes the database anyway). Never
-// use this for the covered/active path — openCovered's warning applies.
-function openRaw(name) {
-    return new Promise((resolve, reject) => {
-        let open;
-        try {
-            const idb = globalThis.indexedDB || (typeof self !== 'undefined' && self.indexedDB);
-            if (!idb) { reject(new Error('no indexedDB')); return; }
-            open = idb.open(name);
-        } catch (err) { reject(err); return; }
-        open.onsuccess = () => resolve(open.result);
-        open.onerror = () => reject(open.error);
-    });
-}
-
-/**
- * Snapshot ONE workspace by id — the delete-flow backup (§7 Q2: delete
- * = typed confirm + automatic backup first), usable on a NON-active
- * workspace, which `collectBackup` cannot reach (the module openers
- * resolve the active namespace). Same `xray-backup/1` format with
- * LOGICAL names throughout, so the file restores into whatever
- * workspace is active at apply time.
- */
-export async function collectWorkspaceSnapshot(wsId) {
-    const ws = String(wsId || '');
-    if (!ws) throw new Error('collectWorkspaceSnapshot: workspace id required');
-    const prefix = `ws:${ws}:`;
-    const all = await areaGetAll(storageArea());
-    const storage = {};
-    for (const [k, v] of Object.entries(all)) {
-        if (ws === 'default') {
-            if (WORKSPACE_CONTENT.has(k)) storage[k] = v;
-        } else if (k.startsWith(prefix)) {
-            const bare = k.slice(prefix.length);
-            if (!isExcludedStorageKey(bare)) storage[bare] = v;
-        }
-    }
-    const databases = {};
-    const dbVersions = {};
-    for (const base of WORKSPACE_DATABASES) {
-        const db = await openRaw(workspaceDbName(base, ws)).catch(() => null);
-        if (!db) { databases[base] = {}; continue; }
-        dbVersions[base] = db.version;
-        const out = {};
-        for (const store of Array.from(db.objectStoreNames)) {
-            out[store] = toSerializable(await getAllRows(db, store));
-        }
-        try { db.close(); } catch (_) { /* snapshot handle */ }
-        databases[base] = out;
-    }
-    return {
-        format: BACKUP_FORMAT,
-        exportedAt: new Date().toISOString(),
-        xrayVersion: extensionVersion(),
-        dbVersions,
-        includesSourceBytes: true,
-        workspaceId: ws,
         storage,
         databases
     };
@@ -577,7 +480,7 @@ export function validateBackup(backup) {
 // indexes cannot see, and both clearAndFill and mergeRows would plant
 // them as silently-stranded data. Files without stamps (pre-T1) pass —
 // they cannot be newer than the schema that has existed all along.
-async function assertBackupNotNewer(backup) {
+export async function assertBackupNotNewer(backup) {
     const declared = backup && backup.dbVersions;
     if (!declared || typeof declared !== 'object') return;
     for (const name of WORKSPACE_DATABASES) {
@@ -606,19 +509,17 @@ export async function applyBackup(backup, { warn = () => {} } = {}) {
             + 'replace-all restore would ERASE the identities on this machine. '
             + 'Use "Import & merge" to bring its content in.');
     }
-    const ws = await Storage.verifiedWorkspaceId('backup restore');   // before anything opens or writes
     await assertBackupNotNewer(backup);
     // Under the keystore lock: this replaces `local_keys` wholesale, and
     // a key write in flight on another page (which read the store before
     // this) would otherwise land after it and put the old keys back
     // (JOURNAL 2026-09-24). Nothing inside calls a keystore or registry writer.
-    await withKeyStoreLock(() => withEntityStoreLock(() => applyStorage(backup.storage, ws, warn)));
+    await withKeyStoreLock(() => withEntityStoreLock(() => applyStorage(backup.storage, warn)));
     for (const [name, dump] of Object.entries(backup.databases || {})) {
         if (!WORKSPACE_DATABASES.includes(name)) {
             warn(`backup restore: database ${name} not covered — skipped`);
             continue;
         }
-        await stillOn(ws, 'backup restore');
         await restoreDatabase(name, dump, { warn });
     }
 }
@@ -695,12 +596,9 @@ export function mergeStorageValue(localRaw, incomingRaw) {
     return { added, value: local.wasString ? JSON.stringify(out) : out };
 }
 
-async function mergeStorage(entries, ws) {
-    await stillOn(ws, 'backup merge');
-    const prefix = `ws:${ws}:`;
+async function mergeStorage(entries) {
     const area = storageArea();
     const current = await areaGetAll(area);
-    const mapK = (k) => (ws !== 'default' && WORKSPACE_CONTENT.has(k)) ? prefix + k : k;
     const stats = { keysAdded: 0, keysMerged: 0, idsAdded: 0, keysUnchanged: 0, keysSkippedNonContent: 0 };
     const writes = {};
     for (const [k, v] of Object.entries(entries || {})) {
@@ -708,10 +606,9 @@ async function mergeStorage(entries, ws) {
             stats.keysSkippedNonContent += 1;   // config/identity/key material never merges
             continue;
         }
-        const liveKey = mapK(k);
-        const local = current[liveKey];
+        const local = current[k];
         if (local === undefined) {
-            writes[liveKey] = v;
+            writes[k] = v;
             stats.keysAdded += 1;
             // Count the RECORDS inside a wholly-new key too, or the
             // summary reports "1 item added" for a key carrying two
@@ -725,7 +622,7 @@ async function mergeStorage(entries, ws) {
             stats.keysUnchanged += 1;   // unmergeable shape or nothing new — local kept
             continue;
         }
-        writes[liveKey] = merged.value;
+        writes[k] = merged.value;
         stats.keysMerged += 1;
         stats.idsAdded += merged.added;
     }
@@ -783,7 +680,7 @@ function mergeRows(db, storeName, rows, deepMerge, normalize = null) {
     });
 }
 
-async function mergeIntoDatabase(name, dump, { warn = () => {}, onProgress = () => {} } = {}) {
+export async function mergeIntoDatabase(name, dump, { warn = () => {}, onProgress = () => {} } = {}) {
     const db = await openCovered(name);
     const live = new Set(Array.from(db.objectStoreNames));
     const deep = DEEP_MERGE_STORES[name] || {};
@@ -831,10 +728,9 @@ async function mergeIntoDatabase(name, dump, { warn = () => {}, onProgress = () 
 export async function mergeBackup(backup, { warn = () => {}, onProgress = () => {} } = {}) {
     const problems = validateBackup(backup);
     if (problems.length) throw new Error(`invalid backup: ${problems.join('; ')}`);
-    const ws = await Storage.verifiedWorkspaceId('backup merge');
     await assertBackupNotNewer(backup);
     // Under the registry lock, like the restore (it never merges `local_keys`).
-    const storage = await withEntityStoreLock(() => mergeStorage(backup.storage, ws));
+    const storage = await withEntityStoreLock(() => mergeStorage(backup.storage));
     const databases = {};
     // A merge has NO cross-stage rollback: storage commits before the
     // databases, and each store commits in its own transaction. So a
@@ -850,7 +746,6 @@ export async function mergeBackup(backup, { warn = () => {}, onProgress = () => 
             continue;
         }
         try {
-            await stillOn(ws, 'backup merge');   // a moved pointer fails THIS database, reported below
             databases[name] = await mergeIntoDatabase(name, dump, { warn, onProgress });
         } catch (err) {
             const message = (err && err.message) || String(err);

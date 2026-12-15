@@ -30,7 +30,6 @@ import { collectCaseData, buildCaseJson, buildCaseMarkdown } from '../shared/cas
 import { collectCaseBundle, buildCaseBundleJson, isCaseBundle, importCaseBundle } from '../shared/case-bundle.js';
 import { accountsForEntity, listUnlinkedAccounts, linkAccountToEntity, unlinkAccount } from '../shared/identity/account-registry.js';
 import { LocalKeyManager } from '../shared/local-key-manager.js';
-import { describeActiveContext } from '../shared/case-membership.js';
 import { Crypto } from '../shared/crypto.js';
 import { dedupeReplaceable } from '../shared/nostr-events.js';
 import { loadFlags, isEnabled } from '../shared/metadata/feature-flags.js';
@@ -1473,14 +1472,40 @@ async function handleImport(file) {
 // ------------------------------------------------------------------
 
 /**
- * What the user sees when the 🔒 Sync details block opens. Two
- * states: "needs identity" (no `xray:user` key stored yet) and
- * "ready" (key present; buttons enabled).
+ * Resolve the active sync identity: prefer the user's primary identity
+ * (`local_primary_identity`) so kind-30078 backups and kind-10002 relay lists
+ * sign with the same single author pubkey as everything else, falling back to
+ * the legacy `xray:user` slot only when no primary identity exists.
  */
-function renderSyncBody() {
+async function resolveSidepanelSyncKey() {
+    try {
+        const primary = await Storage.primaryIdentity.get();
+        if (primary && primary.privateKey && primary.pubkey) {
+            return {
+                privateKey: primary.privateKey,
+                pubkey: primary.pubkey,
+                npub: primary.npub || Crypto.hexToNpub(primary.pubkey),
+                nsec: primary.nsec || Crypto.hexToNsec(primary.privateKey),
+                source: 'primary'
+            };
+        }
+    } catch (_) { /* fall back to legacy sync key */ }
+    const legacy = LocalKeyManager.getKey(USER_KEY_NAME);
+    if (legacy && legacy.privateKey) {
+        return { ...legacy, source: 'legacy-sync' };
+    }
+    return null;
+}
+
+/**
+ * What the user sees when the 🔒 Sync details block opens. Two
+ * states: "needs identity" (neither primary nor legacy `xray:user` key
+ * stored yet) and "ready" (key present; buttons enabled).
+ */
+async function renderSyncBody() {
     const body = $('#xr-sync-body');
     const statusSpan = $('#xr-sync-status');
-    const userKey = LocalKeyManager.getKey(USER_KEY_NAME);
+    const userKey = await resolveSidepanelSyncKey();
 
     if (!userKey || !userKey.privateKey) {
         statusSpan.textContent = 'not configured';
@@ -1513,8 +1538,13 @@ function renderSyncBody() {
         return;
     }
 
-    statusSpan.textContent = userKey.npub.slice(0, 12) + '…';
+    statusSpan.textContent = userKey.npub.slice(0, 12) + '…' + (userKey.source === 'primary' ? ' (primary)' : ' (legacy)');
     statusSpan.className = 'xr-sync__status xr-sync__status--ok';
+    const forgetBtnHtml = userKey.source === 'legacy-sync'
+        ? `<button type="button" class="xr-side__ghost-btn xr-side__ghost-btn--danger" id="xr-sync-forget">
+             Forget legacy sync key
+           </button>`
+        : `<span class="xr-side__key-label" style="opacity:.75">Using your primary identity (Settings ▸ Signing)</span>`;
     body.innerHTML = `
       <div class="xr-sync__identity">
         <div class="xr-side__key-row">
@@ -1542,9 +1572,7 @@ function renderSyncBody() {
         <button type="button" class="xr-side__ghost-btn xr-side__ghost-btn--danger" id="xr-sync-clear">
           Clear remote (NIP-09 delete)
         </button>
-        <button type="button" class="xr-side__ghost-btn xr-side__ghost-btn--danger" id="xr-sync-forget">
-          Forget identity
-        </button>
+        ${forgetBtnHtml}
       </div>
 
       <div class="xr-sync__log" id="xr-sync-log" hidden></div>
@@ -1568,7 +1596,8 @@ function renderSyncBody() {
     $('#xr-sync-push').addEventListener('click',  () => runPush(userKey));
     $('#xr-sync-pull').addEventListener('click',  () => runPull(userKey));
     $('#xr-sync-clear').addEventListener('click', () => runClear(userKey));
-    $('#xr-sync-forget').addEventListener('click', forgetIdentity);
+    const forgetBtn = $('#xr-sync-forget');
+    if (forgetBtn) forgetBtn.addEventListener('click', forgetIdentity);
 }
 
 async function importNsec() {
@@ -1610,22 +1639,18 @@ async function generateIdentity() {
 }
 
 async function saveIdentity(privHex) {
-    // Reinstalling the identity is allowed, so this is the keystore's
-    // explicit overwrite path (createKey/importKey refuse an occupied
-    // name). It replaces only this name — every entity key stays.
-    await LocalKeyManager.upsertKeys([{
-        name: USER_KEY_NAME, privateKey: privHex,
-        metadata: { role: 'user-primary', source: 'sync-setup' }
-    }]);
-    renderSyncBody();
+    // Store in the unified primary identity slot so entity sync, entity
+    // derivation, and user signing all share one pubkey.
+    await Storage.primaryIdentity.set(privHex);
+    await renderSyncBody();
 }
 
 async function forgetIdentity() {
-    if (!confirm('Remove the user identity from this device? Pushed events stay on relays. Local entities + their keypairs are untouched.')) return;
+    if (!confirm('Remove the legacy sync key from this device? Pushed events stay on relays. Local entities + their keypairs are untouched.')) return;
     try {
         await LocalKeyManager.deleteKey(USER_KEY_NAME);
-        toast('Identity removed from this device', 'success');
-        renderSyncBody();
+        toast('Legacy sync key removed from this device', 'success');
+        await renderSyncBody();
     } catch (err) {
         toast('Remove failed: ' + (err.message || err), 'error');
     }
@@ -1697,19 +1722,14 @@ async function offerRelayListAdoption(userKey, currentRelays) {
     $('#xr-dismiss-relays').addEventListener('click', () => banner.remove());
 }
 
-async function configuredRelays() {
-    return new Promise((resolve) => {
-        chrome.storage.local.get(['preferences'], (res) => {
-            const raw = res && res.preferences;
-            let prefs = {};
-            try { prefs = typeof raw === 'string' ? JSON.parse(raw) : (raw || {}); }
-            catch (_) { prefs = {}; }
-            const relays = Array.isArray(prefs.default_relays) && prefs.default_relays.length > 0
-                ? prefs.default_relays
-                : ['wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.nostr.band'];
-            resolve(relays);
-        });
-    });
+async function configuredRelays(mode = 'all') {
+    try {
+        const urls = mode === 'write'
+            ? await Storage.relays.getWriteUrls()
+            : (mode === 'read' ? await Storage.relays.getReadUrls() : await Storage.relays.getUrls());
+        if (Array.isArray(urls) && urls.length > 0) return urls;
+    } catch (_) { /* fall back */ }
+    return ['wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.nostr.band'];
 }
 
 function setSyncLog(html) {
@@ -1722,7 +1742,7 @@ function setSyncLog(html) {
 async function runPush(userKey) {
     setSyncLog('<em>Pushing…</em>');
     try {
-        const relays = await configuredRelays();
+        const relays = await configuredRelays('write');
         const out = await pushEntities({ userPrivkey: userKey.privateKey, relays });
         // Also push the relay list (NIP-65 / kind 10002) so a pull on
         // another device can offer to adopt it. Best-effort — don't
@@ -1758,8 +1778,26 @@ async function runPush(userKey) {
 async function runPull(userKey) {
     setSyncLog('<em>Pulling…</em>');
     try {
-        const relays = await configuredRelays();
+        const relays = await configuredRelays('read');
         const out = await pullEntities({ userPrivkey: userKey.privateKey, relays });
+        // Backward-compat: if a legacy `xray:user` key differs from the
+        // primary identity, also pull & decrypt any older backups under it.
+        const legacy = LocalKeyManager.getKey(USER_KEY_NAME);
+        if (legacy && legacy.privateKey && legacy.pubkey && legacy.pubkey !== userKey.pubkey) {
+            try {
+                const legacyOut = await pullEntities({ userPrivkey: legacy.privateKey, relays });
+                out.fetched += legacyOut.fetched || 0;
+                out.added += legacyOut.added || 0;
+                out.updated += legacyOut.updated || 0;
+                out.unchanged += legacyOut.unchanged || 0;
+                out.malformed += legacyOut.malformed || 0;
+                out.failed += legacyOut.failed || 0;
+                out.invalid = (out.invalid || 0) + (legacyOut.invalid || 0);
+                out.nip44Total = (out.nip44Total || 0) + (legacyOut.nip44Total || 0);
+                out.nip04Total = (out.nip04Total || 0) + (legacyOut.nip04Total || 0);
+                out.legacyNip04 = (out.legacyNip04 || 0) + (legacyOut.legacyNip04 || 0);
+            } catch (_) { /* best-effort legacy read */ }
+        }
         const perRelay = Object.entries(out.byRelay || {}).map(([url, stat]) => {
             const dot = stat.eose ? '✓' : '⏱';
             return `<li>${dot} <code>${escapeHtml(url)}</code> — received ${stat.received}${stat.eose ? '' : ' (no EOSE)'}</li>`;
@@ -1773,7 +1811,7 @@ async function runPull(userKey) {
         toast(`Pull done: +${out.added} added, ${out.updated} updated`, out.failed === 0 && out.malformed === 0 ? 'success' : 'warning', 5000);
         await refreshEntities();
         renderList();
-        renderSyncBody();    // refresh the "Push N entities" count
+        await renderSyncBody();    // refresh the "Push N entities" count
         // Set the log AFTER renderSyncBody — renderSyncBody re-renders
         // the sync body and replaces the #xr-sync-log element, so any
         // log content set before this call is wiped.
@@ -2107,19 +2145,6 @@ async function init() {
         state.searchQuery = ev.target.value;
         renderList();
     });
-
-    // The active-case chip (kickoff §4: always visible). Read-only
-    // here — switching lives in Settings ▸ Cases, which the chip opens.
-    describeActiveContext().then((ctx) => {
-        const chip = $('#xr-case-chip');
-        if (!chip) return;
-        chip.textContent = `🗂 ${ctx.caseName || ctx.wsLabel}`;
-        if (ctx.profileLabel) chip.title = `Case "${ctx.caseName || ctx.wsLabel}" · profile "${ctx.profileLabel}" — manage cases in Settings.`;
-        chip.hidden = false;
-        chip.addEventListener('click', () => {
-            try { chrome.runtime.openOptionsPage(); } catch (_) { /* non-extension context */ }
-        });
-    }).catch(() => { /* chip stays hidden */ });
 
     // Header buttons.
     $('#xr-new-entity').addEventListener('click', openCreateModal);

@@ -8,9 +8,9 @@
     "dist/options.bundle.js": { "measured": 550092, "ceiling": 578560 },
     "dist/pdf-engine.bundle.js": { "measured": 858083, "ceiling": 901120 },
     "dist/pdf.worker.bundle.js": { "measured": 2340935, "ceiling": 2458624 },
-    "dist/portal.bundle.js": { "measured": 1409378, "ceiling": 1480704 },
+    "dist/portal.bundle.js": { "measured": 1611147, "ceiling": 1692672 },
     "dist/reader.bundle.js": { "measured": 1415271, "ceiling": 1486848 },
     "dist/sidepanel.bundle.js": { "measured": 698689, "ceiling": 734208 }
   },
-  "total": { "measured": 8980211, "ceiling": 9249792 }
+  "total": { "measured": 9181980, "ceiling": 9457664 }
 }

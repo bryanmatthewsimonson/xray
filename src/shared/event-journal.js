@@ -43,7 +43,6 @@
 // The v1→v2 migration recomputes every row's address under this rule.
 
 import { Utils } from './utils.js';
-import { resolveActiveDbName } from './workspace-keys.js';
 import { replaceableKey } from './nostr-events.js';
 
 const DB_NAME = 'xray-events';
@@ -88,28 +87,13 @@ function tx(transaction) {
 const nowSec = () => Math.floor(Date.now() / 1000);
 
 let _dbPromise = null;
-let _dbName = null;   // the on-disk name _dbPromise opened (28.1)
+let _db = null;
 
 export function openEventJournalDb() {
-    // 28.1: the DB name is workspace-suffixed; the memoized handle is
-    // keyed by name so a workspace switch in a live context re-opens
-    // the right database instead of reusing the old workspace's.
-    return resolveActiveDbName(DB_NAME).then((dbName) => {
-        if (_dbPromise && _dbName === dbName) return _dbPromise;
-        if (_dbPromise) {
-            _dbPromise.then((db) => { try { db.close(); } catch (_) { /* noop */ } }).catch(() => {});
-            _dbPromise = null;   // never let openNamed short-circuit onto the old workspace's handle
-        }
-        _dbName = dbName;
-        return openNamed(dbName);
-    });
-}
-
-function openNamed(dbName) {
     if (_dbPromise) return _dbPromise;
     _dbPromise = new Promise((resolve, reject) => {
         let open;
-        try { open = idb().open(dbName, DB_VERSION); }
+        try { open = idb().open(DB_NAME, DB_VERSION); }
         catch (err) { reject(err); return; }
 
         open.onupgradeneeded = (ev) => {
@@ -143,8 +127,17 @@ function openNamed(dbName) {
                 }
             }
         };
-        open.onsuccess = () => resolve(open.result);
-        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+            const db = open.result;
+            _db = db;
+            db.onversionchange = () => {
+                try { db.close(); } catch (_) { /* already closing */ }
+                if (_db === db) _db = null;
+                _dbPromise = null;
+            };
+            resolve(db);
+        };
+        open.onerror = () => { _dbPromise = null; reject(open.error); };
     });
     return _dbPromise;
 }
@@ -224,22 +217,47 @@ function relaySnapshot(results) {
     }));
 }
 
+function normalizeRelayCompare(url) {
+    if (typeof url !== 'string') return '';
+    let s = url.trim();
+    try {
+        const u = new URL(s);
+        u.hostname = u.hostname.toLowerCase();
+        u.protocol = u.protocol.toLowerCase();
+        s = u.toString();
+    } catch (_) { /* leave as-is */ }
+    return s.endsWith('/') ? s.slice(0, -1) : s;
+}
+
+/**
+ * True when `row` already carries a CONFIRMED (non-assumed) snapshot
+ * for `relayUrl` (normalized by scheme/host/trailing-slash).
+ */
+export function hasConfirmedRelay(row, relayUrl) {
+    if (!row || !Array.isArray(row.relays) || !relayUrl) return false;
+    const target = normalizeRelayCompare(relayUrl);
+    if (!target) return false;
+    return row.relays.some((r) => r && r.success && !r.assumed
+        && normalizeRelayCompare(r.url) === target);
+}
+
 /**
  * Merge a fresh attempt's per-relay snapshot into the stored one, by
- * relay url. A CONFIRMED (success && !assumed) entry is never
+ * normalized relay url. A CONFIRMED (success && !assumed) entry is never
  * downgraded by a later failed or assumed attempt against the same
  * relay — the relay HAS the event; history keeps that truth.
  */
 function mergeRelaySnapshots(existing, fresh) {
     const byUrl = new Map();
     for (const r of Array.isArray(existing) ? existing : []) {
-        if (r && r.url) byUrl.set(r.url, r);
+        if (r && r.url) byUrl.set(normalizeRelayCompare(r.url) || r.url, r);
     }
     for (const r of fresh) {
-        if (!r.url) continue;
-        const prior = byUrl.get(r.url);
+        if (!r || !r.url) continue;
+        const key = normalizeRelayCompare(r.url) || r.url;
+        const prior = byUrl.get(key);
         if (prior && prior.success && !prior.assumed) continue;   // confirmed stays confirmed
-        byUrl.set(r.url, r);
+        byUrl.set(key, r);
     }
     return [...byUrl.values()];
 }
@@ -406,6 +424,88 @@ export async function recordPublished(signedEvent, results, { articleUrl = null 
     return record;
 }
 
+/**
+ * Record verified signed events pulled from remote relays (verbatim,
+ * preserving original id, pubkey, created_at, and sig). Merges the
+ * source relays as confirmed provenance without overwriting existing
+ * signedAt, ledger descriptors, or previously confirmed relays.
+ * Runs in one IndexedDB transaction per call for bulk pull efficiency.
+ *
+ * @param {Array<{event: object, relays?: string[], articleUrl?: string|null}>} records
+ * @returns {Promise<{added: number, updated: number, skipped: number}>}
+ */
+export async function recordPulledEvents(records) {
+    const list = Array.isArray(records) ? records : [];
+    const out = { added: 0, updated: 0, skipped: 0 };
+    if (list.length === 0) return out;
+    const db = await openEventJournalDb();
+    const transaction = db.transaction(EVENTS_STORE, 'readwrite');
+    const store = transaction.objectStore(EVENTS_STORE);
+    const now = nowSec();
+
+    for (const rec of list) {
+        const ev = rec && rec.event;
+        if (!ev || !ev.id || !ev.sig || !ev.pubkey) { out.skipped++; continue; }
+        const existing = await req(store.get(ev.id));
+        const sourceUrls = Array.isArray(rec.relays) ? rec.relays.filter((u) => typeof u === 'string' && u) : [];
+        const freshRelays = sourceUrls.map((url) => ({ url, success: true, assumed: false }));
+        const articleUrl = rec.articleUrl || null;
+
+        if (existing) {
+            const mergedRelays = mergeRelaySnapshots(existing.relays, freshRelays);
+            const priorState = existing.flush && existing.flush.state;
+            const state = priorState === 'held' ? 'held'
+                : (snapshotConfirmed(mergedRelays) || priorState === 'flushed') ? 'flushed' : 'pending';
+            const updated = {
+                ...existing,
+                address: existing.address || replaceableKey(ev),
+                articleUrl: existing.articleUrl || articleUrl,
+                relays: mergedRelays,
+                flush: {
+                    state,
+                    attempts: (existing.flush && existing.flush.attempts) || (freshRelays.length ? 1 : 0),
+                    nextAttemptAt: state === 'pending' ? (existing.flush && existing.flush.nextAttemptAt) || now : null
+                }
+            };
+            store.put(updated);
+            out.updated++;
+        } else {
+            const confirmed = snapshotConfirmed(freshRelays);
+            const evTime = Number.isFinite(ev.created_at) ? ev.created_at : now;
+            store.put({
+                eventId: ev.id,
+                kind: ev.kind,
+                pubkey: ev.pubkey,
+                address: replaceableKey(ev),
+                createdAt: ev.created_at,
+                event: ev,
+                articleUrl,
+                signedAt: evTime,
+                publishedAt: confirmed ? evTime : null,
+                relays: freshRelays,
+                flush: {
+                    state: confirmed ? 'flushed' : 'pending',
+                    attempts: confirmed ? 1 : 0,
+                    nextAttemptAt: confirmed ? null : now
+                },
+                ledger: null
+            });
+            out.added++;
+        }
+    }
+    await tx(transaction);
+    return out;
+}
+
+/** Single-event convenience wrapper over `recordPulledEvents`. */
+export async function recordPulledEvent(signedEvent, sourceRelays = [], { articleUrl = null } = {}) {
+    if (!signedEvent || !signedEvent.id || !signedEvent.sig || !signedEvent.pubkey) {
+        throw new Error('event-journal: a SIGNED event (id + pubkey + sig) is required');
+    }
+    await recordPulledEvents([{ event: signedEvent, relays: sourceRelays, articleUrl }]);
+    return await getByEventId(signedEvent.id);
+}
+
 export async function getByEventId(eventId) {
     if (!eventId) return null;
     const db = await openEventJournalDb();
@@ -473,6 +573,7 @@ export async function clear() {
 
 /** Test hook: drop the memoized connection so a fresh fake DB attaches. */
 export function _resetForTests() {
+    if (_db) { try { _db.close(); } catch (_) { /* noop */ } _db = null; }
     if (_dbPromise) {
         _dbPromise.then((db) => { try { db.close(); } catch (_) { /* noop */ } })
             .catch((err) => Utils.error('event-journal: reset close failed', err));

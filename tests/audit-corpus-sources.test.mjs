@@ -91,16 +91,14 @@ test('R2 section: empty → empty string; entries → step-7 contract on the fac
 });
 
 // ------------------------------------------------------------------
-// Gather (reader path, injected io)
+// Gather (reader path, injected io — whole archive)
 // ------------------------------------------------------------------
 
 const GATHER_IO = (over = {}) => ({
-    resolveActiveCaseRef: async () => ({ caseId: 'entity_case1' }),
-    memberUrlSets: async () => ({ tagUrls: ['https://journal.org/paper'], claimUrls: [] }),
-    getArticle: async (url) => ({
-        url, articleHash: 'b'.repeat(64),
+    listArticles: async () => ([{
+        url: 'https://journal.org/paper', articleHash: 'b'.repeat(64),
         article: { title: 'The Paper', scholar: { doi: '10.1/x' } }
-    }),
+    }]),
     getArticleExtraction: async () => null,
     loadAliasMap: async () => ({}),
     resolveWithMap: (_m, u) => u,
@@ -109,7 +107,7 @@ const GATHER_IO = (over = {}) => ({
     ...over
 });
 
-test('R2 gather: link to a member resolves into an attached excerpt', async () => {
+test('R2 gather: link to an archived article resolves into an attached excerpt', async () => {
     const out = await gatherCorpusSources({
         article: { url: 'https://outlet.com/story',
             links: [{ url: 'https://journal.org/paper', text: 'the study', internal: false }] },
@@ -122,14 +120,14 @@ test('R2 gather: link to a member resolves into an attached excerpt', async () =
     assert.equal(out.entries[0].excerpt, 'The source body text.');
 });
 
-test('R2 gather: no active case / io failure → empty, never throws', async () => {
+test('R2 gather: empty archive / io failure → empty, never throws', async () => {
     const none = await gatherCorpusSources({
-        article: { links: [] }, io: GATHER_IO({ resolveActiveCaseRef: async () => null })
+        article: { links: [] }, io: GATHER_IO({ listArticles: async () => [] })
     });
     assert.deepEqual(none, { entries: [], memberCount: 0 });
     const boom = await gatherCorpusSources({
         article: { links: [] },
-        io: GATHER_IO({ memberUrlSets: async () => { throw new Error('boom'); } })
+        io: GATHER_IO({ listArticles: async () => { throw new Error('boom'); } })
     });
     assert.deepEqual(boom, { entries: [], memberCount: 0 });
 });

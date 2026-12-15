@@ -94,9 +94,6 @@
     "tests/case-dossier.test.mjs": {
       "no-unused-vars": 1
     },
-    "tests/cross-workspace-graph.test.mjs": {
-      "no-undef": 2
-    },
     "tests/diagnostics.test.mjs": {
       "no-unused-vars": 3
     },
@@ -122,7 +119,7 @@
       "no-unused-vars": 2
     },
     "tests/local-key-store.test.mjs": {
-      "no-undef": 8
+      "no-undef": 6
     },
     "tests/pdf-layout.test.mjs": {
       "no-unused-vars": 2

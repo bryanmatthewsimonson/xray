@@ -767,3 +767,59 @@ test('buildProfileEvent — boilerplate back-compat + enriched about + i tags', 
     assert.deepEqual(enriched.tags.find((t) => t[0] === 'refers_to'), ['refers_to', 'npub1canonical']);
     assert.deepEqual(enriched.tags.find((t) => t[0] === 'i'), ['i', 'wikidata:Q7817', '']);
 });
+
+// --- nostr-article-capture (v1.x–v4.2) reconstruction compatibility ---------
+
+test('extractArticleUrl & reconstructArticleFromEvent handle nostr-article-capture v1–v4 and header fallbacks', () => {
+    // 1. NAC v1.x article: no metadata header, client: nostr-article-capture.
+    const nacV1 = {
+        id: '1'.repeat(64),
+        kind: 30023,
+        pubkey: PUBKEY,
+        created_at: 1738400000,
+        tags: [
+            ['d', 'abcdef0123456789'],
+            ['title', 'Early v1 Capture'],
+            ['published_at', '1738300000000'], // ms tolerance
+            ['client', 'nostr-article-capture'],
+            ['r', 'https://example.org/v1-story'],
+            ['author', 'Jane Reporter']
+        ],
+        content: '# Early v1 Capture\n\nBody text captured in v1.12.'
+    };
+    const r1 = EventBuilder.reconstructArticleFromEvent(nacV1);
+    assert.equal(r1.url, 'https://example.org/v1-story');
+    assert.equal(r1.title, 'Early v1 Capture');
+    assert.equal(r1.byline, 'Jane Reporter');
+    assert.equal(r1.publishedAt, 1738300000, 'millisecond published_at normalized to seconds');
+    assert.equal(r1._clientTag, 'nostr-article-capture');
+    assert.match(r1.textContent, /Body text captured in v1\.12\./);
+
+    // 2. Legacy article missing `r` / `title` / `author` / `site_name` tags,
+    // rescued from the NAC v2.8–v4.2 `---` metadata header (CRLF tolerant).
+    const headerOnly = {
+        id: '2'.repeat(64),
+        kind: 30023,
+        pubkey: PUBKEY,
+        created_at: 1742000000,
+        tags: [
+            ['d', 'fedcba9876543210'],
+            ['client', 'nostr-article-capture']
+        ],
+        content: '---\r\n**Source**: [Header Rescued Title](https://example.com/from-header)\r\n'
+            + '**Publisher**: Example Gazette | **Author**: John Doe\r\n'
+            + '**Archived**: March 15, 2026\r\n---\r\n\r\nParagraph body.'
+    };
+    assert.equal(EventBuilder.extractArticleUrl(headerOnly), 'https://example.com/from-header');
+    const r2 = EventBuilder.reconstructArticleFromEvent(headerOnly);
+    assert.equal(r2.url, 'https://example.com/from-header');
+    assert.equal(r2.domain, 'example.com');
+    assert.equal(r2.title, 'Header Rescued Title');
+    assert.equal(r2.siteName, 'Example Gazette');
+    assert.equal(r2.byline, 'John Doe');
+    assert.equal(r2.textContent, 'Paragraph body.');
+
+    // 3. Fallback tags: url / source / http(s) d-tag.
+    assert.equal(EventBuilder.extractArticleUrl({ kind: 30023, tags: [['url', 'https://a.test/1']], content: '' }), 'https://a.test/1');
+    assert.equal(EventBuilder.extractArticleUrl({ kind: 30023, tags: [['d', 'https://b.test/2']], content: '' }), 'https://b.test/2');
+});

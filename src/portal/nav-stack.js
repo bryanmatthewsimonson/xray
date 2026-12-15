@@ -47,8 +47,7 @@ export function viewLabel(view) {
         case: 'Case',
         entity: 'Entity',
         'entity-dossier': 'Dossier',
-        'entity-corpus': 'Corpus',
-        'cross-workspace': 'Workspaces'
+        'entity-corpus': 'Corpus'
     };
     return names[(view && view.name) || 'library'] || 'Back';
 }

@@ -1,0 +1,35 @@
+{
+  "builder": {
+    "fn": "buildAuthEvent",
+    "module": "src/shared/event-builder.js"
+  },
+  "createdAt": 1700000000,
+  "event": {
+    "content": "",
+    "created_at": 1700000000,
+    "id": "1be62bcd157eacb73ce0f4e6212d49351d65e2c503119831841276607709606b",
+    "kind": 22242,
+    "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+    "sig": "2a8dd83ff3442f7de4dc602317e14b541368fe0f53a9babad97bd541c18248a574d755eb391919579ceb8d06fe0f9f26d52f31dd2b35becc8c5d21f448bc6414",
+    "tags": [
+      [
+        "relay",
+        "wss://relay.example"
+      ],
+      [
+        "challenge",
+        "fixture-challenge-001"
+      ]
+    ]
+  },
+  "inputs": {
+    "challenge": "fixture-challenge-001",
+    "relayUrl": "wss://relay.example",
+    "userPubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+  },
+  "kind": 22242,
+  "notes": "NIP-42 ephemeral client authentication event: sent via [\"AUTH\", event], never published or journaled.",
+  "rebuild": "exact",
+  "shape": "nip42-auth",
+  "signer": "TV1"
+}

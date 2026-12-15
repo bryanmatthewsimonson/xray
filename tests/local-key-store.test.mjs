@@ -216,7 +216,6 @@ async function reset() {
     _afterKeystoreWrite = null;
     await settle();
     _muted = false;
-    await Storage.setActiveWorkspaceId('default');
     await settle();
     _store.clear();
     A.keys.clear();
@@ -436,30 +435,23 @@ test('an environment without storage change events: init and writes still work',
 // writer's callback fires 1, 2, 3 turns later, or after everything
 // settled.
 
-for (const [label, unlockedWrite, expected] of [
-    ['another page switches workspace', () => rawSet({ active_workspace: JSON.stringify('wsb') }), ['entity:w']],
-    ['a raw local_keys write outside the lock', () => rawSet({
-        local_keys: JSON.stringify({ 'entity:r': keyRecord('entity:r', TV1) })
-    }), ['entity:r']]
-]) {
-    test(`a refresh superseded by a write still lands (${label}): the Map converges on storage`, async () => {
-        for (const wait of [1, 2, 3, 'settle']) {
-            await reset();
-            seedKeys({ 'entity:a': keyRecord('entity:a', TV2) });
-            seedKeys({ 'entity:w': keyRecord('entity:w', TV3) }, 'ws:wsb:local_keys');
-            await A.init();
-            _afterKeystoreWrite = async () => { await unlockedWrite(); await turns(wait); };
-            await A.installDerivedKey('entity:n', TV1.privateKey, {});
-            assert.equal(_afterKeystoreWrite, null, 'sanity: the hook fired');
-            await settle();
-            const ws = await Storage.activeWorkspaceId();
-            const rawKey = ws === 'default' ? 'local_keys' : `ws:${ws}:local_keys`;
-            assert.deepEqual(storedNames(rawKey), expected, `wait=${wait}: sanity — the unlocked change is what storage holds`);
-            assert.deepEqual([...A.keys.keys()].sort(), expected,
-                `wait=${wait}: the Map shows what the ACTIVE keystore holds, not what the write installed`);
-        }
-    });
-}
+test('a refresh superseded by a write still lands (a raw local_keys write outside the lock): the Map converges on storage', async () => {
+    for (const wait of [1, 2, 3, 'settle']) {
+        await reset();
+        seedKeys({ 'entity:a': keyRecord('entity:a', TV2) });
+        await A.init();
+        _afterKeystoreWrite = async () => {
+            await rawSet({ local_keys: JSON.stringify({ 'entity:r': keyRecord('entity:r', TV1) }) });
+            await turns(wait);
+        };
+        await A.installDerivedKey('entity:n', TV1.privateKey, {});
+        assert.equal(_afterKeystoreWrite, null, 'sanity: the hook fired');
+        await settle();
+        assert.deepEqual(storedNames('local_keys'), ['entity:r'], `wait=${wait}: sanity — the unlocked change is what storage holds`);
+        assert.deepEqual([...A.keys.keys()].sort(), ['entity:r'],
+            `wait=${wait}: the Map shows what the keystore holds, not what the write installed`);
+    }
+});
 
 // ---- hardening: fail closed on keystore read / write errors ---------------
 //
@@ -521,58 +513,6 @@ test('a keystore WRITE the browser reports failed (runtime.lastError) is a faile
     }
     assert.ok(_store.get('local_keys') === before, 'storage is unchanged');
     assert.deepEqual([...A.keys.keys()], ['entity:a'], 'the Map never claims a key that did not land');
-});
-
-// ---- the workspace face --------------------------------------------------
-
-test('workspace switch by ANOTHER page: A\'s map follows it, and A\'s next write never copies workspace-A keys into B', async () => {
-    await reset();
-    seedKeys({ 'entity:a': keyRecord('entity:a', TV2) });
-    await A.init();
-    assert.ok(A.getKey('entity:a'));
-    // The options page switches workspace — a raw pointer write, as
-    // seen from this page.
-    await new Promise((r) => chrome.storage.local.set({ active_workspace: JSON.stringify('wsb') }, r));
-    await settle();
-    assert.equal(A.keys.size, 0, 'A\'s map now shows workspace wsb\'s (empty) keystore');
-    await A.installDerivedKey('entity:n', TV3.privateKey, {});
-    assert.deepEqual(storedNames('ws:wsb:local_keys'), ['entity:n'], 'wsb holds only the key created in wsb');
-    assert.deepEqual(storedNames('local_keys'), ['entity:a'], 'the default workspace keystore is untouched');
-    samePriv('local_keys', 'entity:a', TV2, 'default-workspace key');
-
-    await new Promise((r) => chrome.storage.local.set({ active_workspace: JSON.stringify('default') }, r));
-    await settle();
-    assert.deepEqual([...A.keys.keys()], ['entity:a'], 'switching back reloads the default keystore');
-});
-
-test('workspace switch with the change event withheld: the write still reads the NEW workspace fresh', async () => {
-    await reset();
-    seedKeys({ 'entity:a': keyRecord('entity:a', TV2) });
-    await A.init();
-    muteEvents();
-    await Storage.setActiveWorkspaceId('wsb');
-    assert.ok(A.keys.has('entity:a'), 'precondition: A\'s map still holds workspace-default keys…');
-    assert.equal(A.getKey('entity:a'), null, '…but serves none of them while the page is on wsb (JOURNAL 2026-09-25)');
-    await A.installDerivedKey('entity:n', TV3.privateKey, {});
-    assert.deepEqual(storedNames('ws:wsb:local_keys'), ['entity:n'], 'no default-workspace key leaked into wsb');
-    assert.deepEqual(storedNames('local_keys'), ['entity:a']);
-    assert.deepEqual([...A.keys.keys()], ['entity:n'], 'A\'s map now reflects wsb');
-});
-
-test('a workspace switch landing BETWEEN a write\'s read and its write redoes the write in the new workspace', async () => {
-    await reset();
-    seedKeys({ 'entity:a': keyRecord('entity:a', TV2) });
-    await A.init();
-    muteEvents();
-    // The other page's switch lands exactly while A's write is reading:
-    // the read has taken its (default-workspace) snapshot, the pointer
-    // moves, then the read returns. Hooked at the storage area, so it
-    // does not depend on which Storage read the write path uses.
-    _onKeystoreRead = () => Storage.setActiveWorkspaceId('wsb');
-    await A.installDerivedKey('entity:n', TV3.privateKey, {});
-    assert.equal(_onKeystoreRead, null, 'sanity: the hook fired');
-    assert.deepEqual(storedNames('ws:wsb:local_keys'), ['entity:n'], 'the write landed in wsb alone');
-    assert.deepEqual(storedNames('local_keys'), ['entity:a'], 'default-workspace keys were neither copied nor touched');
 });
 
 // ---- restoreDerivedKeys ----------------------------------------------------

@@ -57,6 +57,32 @@ export function transcriptLangValue(lang, kind, role) {
   return `${clean(lang)}:${clean(kind)}:${clean(role)}`;
 }
 
+const HTTP_URL_RE = /^https?:\/\//i;
+
+function parseArticleMetadataHeader(content) {
+  const text = typeof content === 'string' ? content : '';
+  const m = text.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n\r?\n?/);
+  if (!m) return { matchedLength: 0, url: '', title: '', byline: '', siteName: '' };
+  const block = m[1];
+  let url = '';
+  let title = '';
+  let byline = '';
+  let siteName = '';
+  const src = block.match(/\*\*Source\*\*:\s*\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/i);
+  if (src) {
+    title = (src[1] || '').trim();
+    url = (src[2] || '').trim();
+  } else {
+    const bare = block.match(/\*\*(?:Source|URL)\*\*:\s*(https?:\/\/\S+)/i);
+    if (bare) url = bare[1].trim();
+  }
+  const pub = block.match(/\*\*Publisher\*\*:\s*([^|\r\n]+)/i);
+  if (pub) siteName = pub[1].trim();
+  const auth = block.match(/\*\*(?:Author|Channel)\*\*:\s*([^|\r\n]+)/i);
+  if (auth) byline = auth[1].trim();
+  return { matchedLength: m[0].length, url, title, byline, siteName };
+}
+
 export const EventBuilder = {
   transcriptLangValue,
 
@@ -720,6 +746,24 @@ export const EventBuilder = {
     };
   },
 
+  // Build a NIP-42 client authentication event (kind 22242). Ephemeral
+  // relay-handshake frame — sent via `["AUTH", signedEvent]`, never
+  // broadcast as `["EVENT", ...]` and never journaled.
+  buildAuthEvent: (relayUrl, challenge, userPubkey) => {
+    if (!relayUrl || typeof relayUrl !== 'string') throw new Error('buildAuthEvent: relayUrl required');
+    if (!challenge || typeof challenge !== 'string') throw new Error('buildAuthEvent: challenge required');
+    return {
+      kind: 22242,
+      pubkey: userPubkey,
+      created_at: Math.floor(Date.now() / 1000),
+      tags: [
+        ['relay', relayUrl],
+        ['challenge', challenge]
+      ],
+      content: ''
+    };
+  },
+
   // Build a NIP-65 relay-list event (kind 10002). Each relay becomes
   // an `r`-tag; we don't distinguish read/write since the X-Ray UI
   // has a single relay list. Replaces any prior 10002 from this
@@ -952,14 +996,18 @@ export const EventBuilder = {
     const key = get('d');
     const accountPubkey = pTag ? pTag[1] : null;
     const platform = get('account-platform');
-    const stableId = get('account-id');
+    const handle = get('account-username') || '';
+    // Predecessor nostr-article-capture (v3.2–v4.2) emitted kind-32126
+    // without an `account-id` tag (d: pacct_<hash>, account-platform,
+    // account-username). Fall back so legacy accounts still reconstruct.
+    const stableId = get('account-id') || handle.replace(/^@/, '').trim() || key;
     if (!key || !accountPubkey || !platform || !stableId) return null;
     return {
       key,
       accountPubkey,
       platform,
       stableId,
-      handle: get('account-username') || '',
+      handle,
       displayName: get('account-name') || '',
       profileUrl: get('r') || '',
       verified: get('account-verified') === 'true',
@@ -1016,6 +1064,28 @@ export const EventBuilder = {
     return refs;
   },
 
+  /**
+   * Extract the canonical source URL from a kind-30023 article event.
+   * Primary identity is always the first non-empty `r` tag; falls back to
+   * legacy `url`/`source`/`i` tags, the `**Source**: [Title](URL)` header
+   * written by nostr-article-capture v2.8–v4.2, or an http(s) `d` tag.
+   */
+  extractArticleUrl: (event) => {
+    if (!event) return '';
+    const tags = Array.isArray(event.tags) ? event.tags : [];
+    const firstR = tags.find((t) => Array.isArray(t) && t[0] === 'r' && String(t[1] || '').trim());
+    if (firstR) return String(firstR[1]).trim();
+    for (const name of ['url', 'source', 'i']) {
+      const hit = tags.find((t) => Array.isArray(t) && t[0] === name && HTTP_URL_RE.test(String(t[1] || '').trim()));
+      if (hit) return String(hit[1]).trim();
+    }
+    const hdr = parseArticleMetadataHeader(event.content);
+    if (hdr.url) return hdr.url;
+    const dTag = tags.find((t) => Array.isArray(t) && t[0] === 'd' && HTTP_URL_RE.test(String(t[1] || '').trim()));
+    if (dTag) return String(dTag[1]).trim();
+    return '';
+  },
+
   reconstructArticleFromEvent: (event) => {
     if (!event || event.kind !== 30023) return null;
 
@@ -1029,15 +1099,15 @@ export const EventBuilder = {
       tagArrays[key].push(values);
     }
 
-    // Extract markdown content, stripping our metadata header
+    // Extract markdown content, stripping our metadata header (capturing
+    // header fields first as fallbacks for legacy captures lacking tags).
     let markdown = event.content || '';
     let description = '';
     let transcript = '';
 
-    // Strip metadata header (between --- markers)
-    const headerMatch = markdown.match(/^---\n[\s\S]*?\n---\n\n?/);
-    if (headerMatch) {
-      markdown = markdown.substring(headerMatch[0].length);
+    const hdr = parseArticleMetadataHeader(markdown);
+    if (hdr.matchedLength > 0) {
+      markdown = markdown.substring(hdr.matchedLength);
     }
 
     // Extract ## Description section
@@ -1086,15 +1156,22 @@ export const EventBuilder = {
       htmlContent = markdown.split('\n\n').map(p => `<p>${p}</p>`).join('');
     }
 
+    const resolvedUrl = EventBuilder.extractArticleUrl(event);
+    const headingMatch = !tags['title'] && !hdr.title ? markdown.match(/^#\s+([^\r\n]+)/m) : null;
+    const rawPublishedAt = parseInt(tags['published_at'], 10);
+    const publishedAt = Number.isFinite(rawPublishedAt) && rawPublishedAt > 0
+      ? (rawPublishedAt > 10_000_000_000 ? Math.floor(rawPublishedAt / 1000) : rawPublishedAt)
+      : event.created_at;
+
     const article = {
-      url: tags['r'] || '',
+      url: resolvedUrl,
       content: htmlContent,
       textContent: markdown,
-      title: tags['title'] || '',
-      byline: tags['author'] || '',
-      siteName: tags['site_name'] || '',
-      domain: (tags['r'] || '').match(/https?:\/\/([^/]+)/)?.[1] || '',
-      publishedAt: parseInt(tags['published_at']) || event.created_at,
+      title: tags['title'] || hdr.title || (headingMatch ? headingMatch[1].trim() : ''),
+      byline: tags['author'] || hdr.byline || '',
+      siteName: tags['site_name'] || hdr.siteName || '',
+      domain: resolvedUrl.match(/https?:\/\/([^/]+)/)?.[1] || '',
+      publishedAt,
       featuredImage: tags['image'] || '',
       publicationIcon: tags['icon'] || '',
       excerpt: tags['summary'] || '',
@@ -1144,6 +1221,7 @@ export const EventBuilder = {
       _nostrEventId: event.id,
       _nostrCreatedAt: event.created_at,
       _nostrPubkey: event.pubkey,
+      _clientTag: tags['client'] || null,
       // Phase 13.4 — the canonical article hash the publisher computed
       // at build time (the `x` tag). Carried as published rather than
       // recomputed: a markdown→HTML→markdown round trip would not

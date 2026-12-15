@@ -34,6 +34,11 @@ the entry's heading anchor in its monthly file.
 
 <!-- journal-index:start -->
 
+## 2026-12
+
+- **2026-12-15** — [Bidirectional Relay Sync, Single-Pubkey Consolidation (kind 30071), and Predecessor NAC Sync](journal/2026-12.md#2026-12-15--bidirectional-relay-sync-single-pubkey-consolidation-kind-30071-and-predecessor-nac-sync) · sync, nostr, identity, wire-format, portal, relays
+- **2026-12-14** — [Undo case-bound workspaces: one unified archive for RAG-primary selection](journal/2026-12.md#2026-12-14--undo-case-bound-workspaces-one-unified-archive-for-rag-primary-selection) · design, architecture, store, portal, reader
+
 ## 2026-11
 
 - **2026-11-16** — [The content-changed banner read a published article as edited: its prior body came from a rendering, not from what was published](journal/2026-11.md#2026-11-16--the-content-changed-banner-read-a-published-article-as-edited-its-prior-body-came-from-a-rendering-not-from-what-was-published) · bug, reader, design

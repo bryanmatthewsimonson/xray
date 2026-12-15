@@ -928,6 +928,31 @@ This event publishes the **whole** extraction unit — every atom the run propos
 - `status` is REQUIRED on every assertion, source, and open question, and takes exactly one of `unreviewed` / `accepted` / `dismissed`. Consumers MUST treat any unrecognized or absent value as `unreviewed` — unknown must never read as endorsed.
 - An `unreviewed` row is **nobody's assertion**. It is a machine proposal the publisher has not ruled on, and a consumer MUST NOT render it as the publisher's claim, count it as agreement, or aggregate it as a judgment.
 - Model prose is confined to `model_`-prefixed fields — `model_note` (the extractor's rationale) and `model_proposed_text` (its proposed claim wording). It is NEVER `quote`, never `content`, and never the human's `why`. Consumers rendering these fields MUST attribute them to `generator.model`.
+
+## Kind 30071 — EntityRecord (primary-signed addressable entity record)
+
+Addressable. A creator's primary-signed record describing one subject entity in their archive (`d = entity_<16hex>`). Replaces mandatory per-entity `kind 0` profiles for single-pubkey private-relay compatibility while keeping deterministic entity reference pubkeys joinable across claims, articles, findings, and accounts (`docs/ENTITY_IDENTITY_DESIGN.md`). Signed by the **creator's primary key**:
+
+```jsonc
+{
+  "kind": 30071,
+  "tags": [
+    ["d", "entity_<16hex>"],                          // deterministic entity id
+    ["name", "<entity name>"],
+    ["entity-type", "<person|organization|…|case>"],
+    ["p", "<entity reference pubkey>", "", "entity"], // optional: joins claim/article/finding p-tags
+    ["refers_to", "<canonical npub>"],                // optional: alias → canonical npub
+    ["canonical", "<canonical entity id>"],           // optional: alias → canonical entity id
+    ["i", "<external id>", ""],                       // optional: NIP-73/NIP-39 external identifiers
+    ["client", "xray"]
+  ],
+  "content": "{ \"name\", \"type\", \"about\", \"description\", \"nip05\", \"entity_pubkey\", \"canonical_id\" }"
+}
+```
+
+- **Single-pubkey compatible:** 100% of an operator's entity registry publishes under one `npub` and fetches in the same `REQ { authors: [pubkey] }` as articles and claims.
+- **Deterministic custody recovery:** When a consumer holds the creator's primary secret and `HKDF(primary, "xray-entity-v1", d)` matches `entity_pubkey`, full owned entity custody recovers from `kind 30071` without requiring a separate `kind 30078` backup.
+- **Legacy `kind 0` coexistence:** Consumers read both `kind 30071` and legacy `kind 0` profiles; per-entity `kind 0` publishing is opt-in for open public relays.
 - `why` / `why_by` are the **human's** rationale and appear only on an `accepted` row. Consumers MUST ignore them on any other row.
 
 ### Endorsement is a pointer, never a payload

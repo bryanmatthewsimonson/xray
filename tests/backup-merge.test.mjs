@@ -352,30 +352,16 @@ test('mergeBackup: a failing database stage is COLLECTED, not thrown — partial
         'what landed before the failure stays landed — re-running is idempotent');
 });
 
-test('mergeBackup: under a NON-default workspace, content merges into THAT workspace only', async () => {
-    const { Storage } = await import('../src/shared/storage.js');
+test('mergeBackup: merges into unified archive and leaves legacy ws:* keys untouched', async () => {
     await seedLocal();
-    // Another workspace's content must be untouchable, and the active
-    // workspace's content lives under ws:<id>: prefixes.
-    _stateStore.set('ws:ws_other:article_claims', JSON.stringify({ claim_other: { id: 'claim_other' } }));
-    await Storage.setActiveWorkspaceId('ws_mine');
-    _stateStore.set('ws:ws_mine:article_claims', JSON.stringify({
-        claim_shared: { id: 'claim_shared', text: 'MINE under ws_mine' }
-    }));
+    _stateStore.set('ws:ws_legacy:article_claims', JSON.stringify({ claim_legacy: { id: 'claim_legacy' } }));
     try {
         await mergeBackup(foreignBackup());
-        const mine = JSON.parse(_stateStore.get('ws:ws_mine:article_claims'));
-        assert.equal(mine.claim_shared.text, 'MINE under ws_mine', 'local wins inside the active workspace');
-        assert.ok(mine.claim_foreign, 'the foreign claim accrued under the ACTIVE workspace prefix');
-        assert.equal(_stateStore.get('ws:ws_other:article_claims'),
-            JSON.stringify({ claim_other: { id: 'claim_other' } }), 'another workspace is untouched');
-        // The bare (default-workspace) key must not gain the foreign content.
-        assert.ok(!JSON.parse(_stateStore.get('article_claims')).claim_foreign,
-            'the default workspace\'s content is not written while ws_mine is active');
+        assert.ok(JSON.parse(_stateStore.get('article_claims')).claim_foreign, 'foreign claim accrued into unified store');
+        assert.equal(_stateStore.get('ws:ws_legacy:article_claims'),
+            JSON.stringify({ claim_legacy: { id: 'claim_legacy' } }), 'legacy ws:* key untouched');
     } finally {
-        await Storage.setActiveWorkspaceId('default');
-        _stateStore.delete('ws:ws_mine:article_claims');
-        _stateStore.delete('ws:ws_other:article_claims');
+        _stateStore.delete('ws:ws_legacy:article_claims');
     }
 });
 

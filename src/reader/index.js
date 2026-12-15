@@ -97,7 +97,6 @@ import { runDraftPass } from '../shared/transcriber-client.js';
 import { localBlockedByHealth } from '../shared/companion-status.js';
 import { Storage } from '../shared/storage.js';
 import { Crypto } from '../shared/crypto.js';
-import { resolveActiveCaseRef, describeActiveContext, memberUrlSets } from '../shared/case-membership.js';
 import { gatherCorpusSources, corpusSourcesChars } from '../shared/audit/corpus-sources.js';
 import {
     ensureArticleExtract, articleSourceForExtract, claimProposalsFromExtract,
@@ -111,7 +110,7 @@ import {
     MentionLedger, MENTION_NOTE_CAP_PER_ARTICLE
 } from '../shared/mention-notes.js';
 import {
-    buildOwnedKeysManifest, mintDelegationTag, entityDelegationConditions
+    buildOwnedKeysManifest, buildEntityRecordEvent, mintDelegationTag, entityDelegationConditions
 } from '../shared/identity-builders.js';
 import { renderLensSetup, renderJurisdictionCard, renderJurisdictionFailure, renderPanelSummary } from './lens-section.js';
 
@@ -453,24 +452,6 @@ async function adoptArticle(article, stored) {
                 }
             } catch (err) {
                 console.warn('[X-Ray Reader] hash check failed:', err);
-            }
-            // 28.3 — a capture lands in the ACTIVE workspace's bound
-            // case automatically. The ref goes into the IN-MEMORY
-            // article BEFORE the save, so every later save/publish of
-            // this article carries it and no archive-side write can be
-            // clobbered by a reader-side save. Same ref shape as the
-            // case-membership writer; idempotent on re-opens.
-            try {
-                const binding = await resolveActiveCaseRef();
-                if (binding) {
-                    if (!Array.isArray(state.article.entities)) state.article.entities = [];
-                    if (!state.article.entities.some((e) => e && e.entity_id === binding.ref.entity_id)) {
-                        state.article.entities.push(binding.ref);
-                        refreshEntitiesBar().catch(() => {});
-                    }
-                }
-            } catch (err) {
-                console.warn('[X-Ray Reader] case auto-tag skipped:', err);
             }
             // Attach the computed hash so the archive row records the
             // same identity the reader displays — archive-cache would
@@ -4081,9 +4062,6 @@ async function runSuggestPass({ force = false } = {}) {
     let extractModel = '';
     let canonicalText = '';
     try {
-        // 28.3 — the active workspace's case frames the fold provenance.
-        const binding = await resolveActiveCaseRef().catch(() => null);
-
         // UA.2 — ONE call: the article extract (cache-first fetch-or-run
         // of the corpus map, corpus-v9) carries claims AND entities with
         // native about-links, so the whole Suggest surface is one
@@ -4105,9 +4083,7 @@ async function runSuggestPass({ force = false } = {}) {
             articleHash: src.articleHash,
             url: state.article.url || '',
             title: src.title,
-            frame: binding
-                ? { caseName: binding.caseName || '', scopeQuestion: binding.scopeQuestion || '' }
-                : {},
+            frame: {},
             sendMessage: (msg) => browserApi.runtime.sendMessage(msg),
             // A long-form capture (transcript, book) can hold this one
             // call for minutes — keep the SW alive for its duration.
@@ -4621,7 +4597,7 @@ async function runAuditFromReader(mode = 'single') {
     }
 
     // R2 — corpus-held cited sources for the source-quality call:
-    // resolved from the active case (url/alias/DOI identity, never
+    // resolved across the whole archive (url/alias/DOI identity, never
     // similarity), disclosed in the confirm BEFORE any spend. News
     // family only — the opinion roster has no source_quality module.
     let corpusSources = [];
@@ -4630,9 +4606,7 @@ async function runAuditFromReader(mode = 'single') {
             article: state.article,
             selfHash: state.articleHash || '',
             io: {
-                resolveActiveCaseRef,
-                memberUrlSets,
-                getArticle: ArchiveCache.getArticle,
+                listArticles: ArchiveCache.listArticles,
                 getArticleExtraction,
                 loadAliasMap,
                 resolveWithMap,
@@ -6332,58 +6306,58 @@ async function publish() {
             }
         }
 
-        // Entity kind-0 events — one per never-before-published tagged
-        // entity. Signed *locally* with the entity's own keypair (not
-        // the user's NIP-07 signer), so each entity publishes as its
-        // own NOSTR identity. Aliases include a `refers_to` tag
-        // pointing at the canonical entity's npub.
+        // Shared 1C helper: publishes canonical primary-signed kind-30071 EntityRecord
+        // and optionally legacy per-entity kind-0 when `publish_entity_kind0` is enabled.
         const entityBatchBase = 1 + commentList.length;  // article + comments already done
         const relays = await getConfiguredRelays();
+        const entityPrefs = await Storage.preferences.get().catch(() => ({}));
+        const emitLegacyKind0 = !!(entityPrefs && entityPrefs.publish_entity_kind0);
+        const entityPrimary = await Storage.primaryIdentity.get().catch(() => null);
+        const sendEntityRecord = async ({ entity, canonicalNpub, about, ledger, targetRelays }) => {
+            let signed = null;
+            let resp = null;
+            const extIds = entity.external_ids || [];
+            if (entityPrimary && entityPrimary.privateKey) {
+                const u = buildEntityRecordEvent({ entity, userPubkey: entityPrimary.pubkey, canonicalNpub, about, externalIds: extIds });
+                signed = await Crypto.signEvent(u, entityPrimary.privateKey);
+                try {
+                    const g = await gatePublish({ signedEvent: signed, relays: targetRelays, publish: relayPublishTransport(), ledger, articleUrl: publishArticleUrl(), legacyJournalOnSuccess: false });
+                    resp = { ok: true, results: g.results, journaled: g.journaled };
+                } catch (err) { resp = { ok: false, error: (err && err.message) || null }; }
+            }
+            if (!entityPrimary || !entityPrimary.privateKey || emitLegacyKind0) {
+                const u0 = EventBuilder.buildProfileEvent(entity, canonicalNpub, about, extIds);
+                await attachCreatorBinding(u0, entity.keypair && entity.keypair.pubkey);
+                const s0 = await LocalKeyManager.signEvent(u0, entity.keyName);
+                let r0;
+                try {
+                    const g0 = await gatePublish({ signedEvent: s0, relays: targetRelays, publish: relayPublishTransport(), ledger, articleUrl: publishArticleUrl(), legacyJournalOnSuccess: false });
+                    r0 = { ok: true, results: g0.results, journaled: g0.journaled };
+                } catch (err) { r0 = { ok: false, error: (err && err.message) || null }; }
+                if (!signed) { signed = s0; resp = r0; }
+                else if (r0 && r0.ok && r0.results) { recordRelayResults(r0.results); await publishOk({ ...r0, signedEvent: s0 }); }
+            }
+            return { signed, resp };
+        };
         const entityResults = { ok: 0, fail: 0, errors: [] };
         if (entitiesToPublish.length > 0) {
             for (let i = 0; i < entitiesToPublish.length; i++) {
                 const entity = entitiesToPublish[i];
                 btn.textContent = `Publishing (${entityBatchBase + i + 1}/${totalEvents})…`;
-
                 try {
-                    // Look up canonical entity if this is an alias — its
-                    // npub goes into the `refers_to` tag on our kind-0.
                     let canonicalNpub = null;
                     if (entity.canonical_id) {
                         const canonical = await EntityModel.get(entity.canonical_id);
                         if (canonical && canonical.keypair) canonicalNpub = canonical.keypair.npub;
                     }
-
-                    const unsignedProfile = EventBuilder.buildProfileEvent(entity, canonicalNpub, null, entity.external_ids || []);
-                    await attachCreatorBinding(unsignedProfile, entity.keypair && entity.keypair.pubkey);
-                    const signed = await LocalKeyManager.signEvent(unsignedProfile, entity.keyName);
-
-                    // Locally-signed → the gate runs HERE (29.1), with
-                    // the SW's relay pool injected as the transport.
-                    let resp;
-                    try {
-                        const gated = await gatePublish({
-                            signedEvent: signed,
-                            relays,
-                            publish: relayPublishTransport(),
-                            ledger: { model: 'entity', localId: entity.id, extra: null },
-                            articleUrl: publishArticleUrl(),
-                            legacyJournalOnSuccess: false   // flag-off journaling stays in publishOk
-                        });
-                        resp = { ok: true, results: gated.results, journaled: gated.journaled };
-                    } catch (err) {
-                        resp = { ok: false, error: (err && err.message) || null };
-                    }
-
+                    const { signed, resp } = await sendEntityRecord({
+                        entity, canonicalNpub, about: null, targetRelays: relays,
+                        ledger: { model: 'entity', localId: entity.id, extra: null }
+                    });
                     if (resp && resp.ok && resp.results) {
                         recordRelayResults(resp.results);
-                        // The relay transport carries no signedEvent —
-                        // attach the locally-signed one so publishOk's
-                        // legacy journal write gets its verbatim copy.
                         if (await publishOk({ ...resp, signedEvent: signed })) {
                             entityResults.ok++;
-                            // Only mark as published if at least one relay
-                            // CONFIRMED it — otherwise it'll retry next publish.
                             try { await EntityModel.markPublished(entity.id, signed.id); }
                             catch (err) { console.warn('[X-Ray Reader] entity publish mark failed:', entity.id, err); }
                         } else {
@@ -6399,12 +6373,8 @@ async function publish() {
                     entityResults.errors.push(`${entity.name}: ${err.message || String(err)}`);
                     console.warn('[X-Ray Reader] entity publish failed:', entity.name, err);
                 }
-
                 setProgress(entityBatchBase + i + 1, totalEvents);
-
-                if (i < entitiesToPublish.length - 1) {
-                    await sleep(BATCH_PUBLISH_DELAY_MS);
-                }
+                if (i < entitiesToPublish.length - 1) await sleep(BATCH_PUBLISH_DELAY_MS);
             }
         }
 
@@ -7365,34 +7335,14 @@ async function publish() {
             let cStep = 0;
             for (const sel of corpusSel) {
                 const { entity } = sel;
-                const canonicalNpub = null;   // roots only — never an alias here
                 try {
                     btn.textContent = `Publishing (${corpusBase + (++cStep)}/${totalEvents})…`;
-                    const unsigned = EventBuilder.buildProfileEvent(entity, canonicalNpub, sel.about, entity.external_ids || []);
-                    await attachCreatorBinding(unsigned, entity.keypair && entity.keypair.pubkey);
-                    const signed = await LocalKeyManager.signEvent(unsigned, entity.keyName);
-                    // Locally-signed → the gate runs HERE (29.1).
-                    let resp;
-                    try {
-                        const gated = await gatePublish({
-                            signedEvent: signed,
-                            relays: await getConfiguredRelays(),
-                            publish: relayPublishTransport(),
-                            ledger: {
-                                model: 'entity-profile', localId: entity.id,
-                                extra: { profileHash: sel.aboutHash }
-                            },
-                            articleUrl: publishArticleUrl(),
-                            legacyJournalOnSuccess: false   // flag-off journaling stays in publishOk
-                        });
-                        resp = { ok: true, results: gated.results, journaled: gated.journaled };
-                    } catch (err) {
-                        resp = { ok: false, error: (err && err.message) || null };
-                    }
+                    const { signed, resp } = await sendEntityRecord({
+                        entity, canonicalNpub: null, about: sel.about,
+                        targetRelays: await getConfiguredRelays(),
+                        ledger: { model: 'entity-profile', localId: entity.id, extra: { profileHash: sel.aboutHash } }
+                    });
                     if (resp && resp.ok && resp.results) recordRelayResults(resp.results);
-                    // signedEvent attached so publishOk's legacy journal
-                    // write gets its verbatim copy (the entity-batch
-                    // precedent).
                     if (resp && resp.ok && await publishOk({ ...resp, signedEvent: signed })) {
                         corpusResults.ok++;
                         try {
@@ -8044,19 +7994,6 @@ async function init() {
     try { await LocalKeyManager.init(); } catch (err) {
         console.warn('[X-Ray Reader] LocalKeyManager init failed:', err);
     }
-
-    // The active-case chip (kickoff §4: always visible) — the case this
-    // capture and its tags belong to. Read-only; Settings owns switching.
-    describeActiveContext().then((ctx) => {
-        const chip = document.getElementById('xr-case-chip');
-        if (!chip) return;
-        chip.textContent = `🗂 ${ctx.caseName || ctx.wsLabel}`;
-        if (ctx.profileLabel) chip.title = `Case "${ctx.caseName || ctx.wsLabel}" · profile "${ctx.profileLabel}" — manage cases in Settings.`;
-        chip.hidden = false;
-        chip.addEventListener('click', () => {
-            try { chrome.runtime.openOptionsPage(); } catch (_) { /* non-extension context */ }
-        });
-    }).catch(() => { /* chip stays hidden */ });
 
     try {
         const loaded = await loadArticle();
