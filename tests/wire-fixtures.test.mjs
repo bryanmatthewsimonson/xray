@@ -78,7 +78,7 @@ const BUILDER_MODULES = [
     'src/shared/event-builder.js', 'src/shared/metadata/builders.js', 'src/shared/audit/builders.js',
     'src/shared/truth-builders.js', 'src/shared/corpus-publish.js', 'src/shared/entity-page-publish.js',
     'src/shared/extraction-publish.js', 'src/shared/identity-builders.js', 'src/shared/mention-notes.js',
-    'src/shared/entity-sync.js'
+    'src/shared/entity-sync.js', 'src/shared/blossom.js'
 ];
 // `kind: N` literals outside the builder modules that are NOT emissions
 // (file → kinds), so a new emitter elsewhere is a red.

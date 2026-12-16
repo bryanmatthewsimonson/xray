@@ -15,12 +15,12 @@ import { loadFlags, isEnabled } from '../shared/metadata/feature-flags.js';
 import { markReady } from '../shared/smoke-anchors.js';
 import { FollowModel } from '../shared/follow-model.js';
 import { NETWORK_FEED_KINDS, buildAuthorFilters, assembleNetworkFeed, widenRelays } from '../shared/network-feed.js';
-import { normalizeRelayUrl } from '../shared/entity-sync.js';
+import { normalizeRelayUrl, pullRelayListFor } from '../shared/entity-sync.js';
+import { hydrateNetworkBlossomMedia } from './blossom-card.js';
 import { Storage } from '../shared/storage.js';
 import { Crypto } from '../shared/crypto.js';
 import { EntityModel } from '../shared/entity-model.js';
 import { adoptForeignEntity } from '../shared/adopt-entity.js';
-import { pullRelayListFor } from '../shared/entity-sync.js';
 import {
     saveRecords, loadRecords, getMeta, setMeta, getProfile, setProfile,
     clearAll, LAST_LOOKED_KEY
@@ -490,7 +490,7 @@ function renderFeed() {
             </div>
             <ol class="xr-network__rows">
                 ${rows.map((item) => `
-                <li class="xr-network__row">
+                <li class="xr-network__row" data-ev-id="${escapeHtml(item.event.id || '')}">
                     <div class="xr-network__row-line">
                         <span class="xr-network__kind">${escapeHtml(KIND_LABELS[item.event.kind] || String(item.event.kind))}</span>
                         <span class="xr-network__row-title">${escapeHtml(rowTitle(item))}</span>
@@ -530,9 +530,7 @@ function renderFeed() {
         return;
     }
     $('#xr-feed').innerHTML = content;
-
-    // Looking at the rendered feed advances the cursor — the strip
-    // shows this batch's news once, then resets on the next look.
+    hydrateNetworkBlossomMedia($('#xr-feed'), items);
     setMeta(LAST_LOOKED_KEY, Math.floor(Date.now() / 1000)).catch(() => { /* best-effort */ });
 }
 

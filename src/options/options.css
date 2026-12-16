@@ -13,6 +13,7 @@
 html, body {
   margin: 0;
   padding: 0;
+  color-scheme: dark;
   background: var(--xr-bg);
   color: var(--xr-text);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;

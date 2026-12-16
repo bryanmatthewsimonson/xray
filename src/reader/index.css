@@ -3,6 +3,7 @@
  * Reader typography is optimized for 680px content width. */
 
 :root {
+  color-scheme: dark;
   /* tokens kept in sync with popup/options so the three surfaces share a look */
   --xr-bg: #1a1a1a;
   --xr-surface: #242424;
@@ -25,6 +26,7 @@
 
 @media (prefers-color-scheme: light) {
   :root {
+    color-scheme: light;
     --xr-bg: #fafafa;
     --xr-surface: #ffffff;
     --xr-surface-2: #f3f4f6;

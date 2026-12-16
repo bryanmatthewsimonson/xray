@@ -19,8 +19,9 @@ from typing import Any, Optional
 
 from . import config, providers
 
-STAGES = ("downloading", "uploading", "transcribing", "aligning", "diarizing")
+STAGES = ("downloading", "remuxing", "hashing", "uploading", "transcribing", "aligning", "diarizing")
 TERMINAL_STATUSES = ("done", "failed", "cancelled")
+ACTIVE_STATUSES = ("queued", "running", "awaiting_auth")
 
 
 def _now() -> datetime:
@@ -42,7 +43,22 @@ class Job:
     # excluded from repr, never in snapshots, never in spec.json — it
     # reaches the worker child through its process environment.
     api_key: Optional[str] = field(default=None, repr=False)
-    status: str = "queued"  # queued | running | done | failed | cancelled
+    # Job kind: "transcribe" (default) or "media" (Blossom binary archive).
+    kind: str = "transcribe"
+    quality: Optional[str] = None
+    also_transcribe: bool = False
+    transcribe_provider: Optional[str] = None
+    # Media Phase-A metadata (set once status enters "awaiting_auth").
+    prepared: Optional[dict] = None
+    prepared_at: Optional[datetime] = None
+    server_url: Optional[str] = None
+    # One-time Blossom Authorization: Nostr <b64> header(s). MEMORY ONLY:
+    # excluded from repr, never in snapshots, never in spec.json — reaches
+    # the upload child via BLOSSOM_AUTH_HEADER / BLOSSOM_UPLOAD_TARGETS env
+    # vars and is cleared immediately on spawn.
+    auth_header: Optional[str] = field(default=None, repr=False)
+    upload_targets: Optional[list] = field(default=None, repr=False)
+    status: str = "queued"  # queued | running | awaiting_auth | done | failed | cancelled
     stage: Optional[str] = None  # one of STAGES, or None
     progress: float = 0.0
     created_at: datetime = field(default_factory=_now)
@@ -77,8 +93,17 @@ class JobStore:
         with self.lock:
             for existing in self._jobs.values():
                 if (
-                    existing.media_key == job.media_key
-                    and existing.status in ("queued", "running")
+                    existing.kind == job.kind
+                    and existing.media_key == job.media_key
+                    and (
+                        job.kind != "media"
+                        or (
+                            existing.quality == job.quality
+                            and existing.also_transcribe == job.also_transcribe
+                            and existing.transcribe_provider == job.transcribe_provider
+                        )
+                    )
+                    and existing.status in ACTIVE_STATUSES
                 ):
                     return existing, False
             self._jobs[job.job_id] = job
@@ -94,14 +119,14 @@ class JobStore:
             self._jobs.pop(job_id, None)
 
     def active_count(self) -> int:
-        """Number of queued + running jobs (the /health queue_depth)."""
+        """Number of queued + running + awaiting_auth jobs (the /health queue_depth)."""
         with self.lock:
             return sum(
-                1 for j in self._jobs.values() if j.status in ("queued", "running")
+                1 for j in self._jobs.values() if j.status in ACTIVE_STATUSES
             )
 
     def active_count_in_pool(self, cloud: bool) -> int:
-        """Active jobs in ONE pool (local vs cloud) — the 429 cap unit.
+        """Active transcribe jobs in ONE pool (local vs cloud) — the 429 cap unit.
 
         The pools drain independently, so a full local backlog must not
         reject cloud submissions that idle cloud workers could run
@@ -110,8 +135,18 @@ class JobStore:
             return sum(
                 1
                 for j in self._jobs.values()
-                if j.status in ("queued", "running")
+                if j.kind == "transcribe"
+                and j.status in ("queued", "running")
                 and providers.is_cloud(j.provider) == cloud
+            )
+
+    def active_media_count(self) -> int:
+        """Active media-archive jobs (queued, running, or awaiting_auth)."""
+        with self.lock:
+            return sum(
+                1
+                for j in self._jobs.values()
+                if j.kind == "media" and j.status in ACTIVE_STATUSES
             )
 
     # --- update ----------------------------------------------------------
@@ -129,9 +164,58 @@ class JobStore:
             if job.status != "queued" or job.cancel_requested:
                 return False
             job.status = "running"
-            job.stage = "downloading"
+            job.stage = "uploading" if (job.kind == "media" and job.prepared is not None) else "downloading"
             job.progress = 0.0
             return True
+
+    def begin_media_upload(
+        self,
+        job_id: str,
+        server_url: str,
+        auth_header: str,
+        upload_targets: Optional[list] = None,
+    ) -> "tuple[Optional[Job], Optional[str]]":
+        """Atomically transition an awaiting_auth media job to queued for upload.
+
+        Returns ``(job, None)`` on success, ``(None, reason)`` on mismatch.
+        """
+        with self.lock:
+            job = self._jobs.get(job_id)
+            if job is None or job.kind != "media":
+                return None, "unknown media job id"
+            if job.status != "awaiting_auth" or not job.prepared:
+                return None, f"media job is in state {job.status!r}, not 'awaiting_auth'"
+            job.server_url = server_url
+            job.auth_header = auth_header
+            job.upload_targets = upload_targets
+            job.status = "queued"
+            job.stage = None
+            job.progress = 0.0
+            return job, None
+
+    def expire_stale_prepared(self, ttl_s: int) -> "list[str]":
+        """Mark awaiting_auth jobs older than ``ttl_s`` failed and return their ids."""
+        now = _now()
+        cutoff = timedelta(seconds=max(1, int(ttl_s)))
+        expired_ids = []
+        with self.lock:
+            for job in self._jobs.values():
+                if (
+                    job.kind == "media"
+                    and job.status == "awaiting_auth"
+                    and job.prepared_at is not None
+                    and now - job.prepared_at > cutoff
+                ):
+                    job.status = "failed"
+                    job.stage = None
+                    job.auth_header = None
+                    job.upload_targets = None
+                    job.error = "prepared media expired before upload authorization; prepare again"
+                    job.finished_at = now
+                    expired_ids.append(job.job_id)
+            if expired_ids:
+                self._prune_locked()
+        return expired_ids
 
     def update(self, job: Job, **fields: Any) -> None:
         """Apply field updates; stamps finished_at on terminal transitions."""
@@ -155,15 +239,19 @@ class JobStore:
             job = self._jobs.get(job_id)
             if job is None:
                 return None
-            if job.status == "queued":
+            if job.status in ("queued", "awaiting_auth"):
                 job.cancel_requested = True
                 job.status = "cancelled"
                 job.stage = None
+                job.auth_header = None
+                job.upload_targets = None
                 job.finished_at = _now()
             elif job.status == "running":
                 job.cancel_requested = True
                 job.status = "cancelled"
                 job.stage = None
+                job.auth_header = None
+                job.upload_targets = None
                 job.finished_at = _now()
                 proc = job.process
             status = job.status
@@ -182,7 +270,7 @@ class JobStore:
             position = (
                 self._queue_position_locked(job) if job.status == "queued" else None
             )
-            return {
+            snap = {
                 "job_id": job.job_id,
                 "status": job.status,
                 "stage": job.stage,
@@ -195,16 +283,31 @@ class JobStore:
                 "error": job.error,
                 "result": job.result,
             }
+            if job.kind == "media":
+                snap["kind"] = "media"
+                snap["quality"] = job.quality
+                snap["also_transcribe"] = bool(job.also_transcribe)
+                if job.transcribe_provider:
+                    snap["transcribe_provider"] = job.transcribe_provider
+                snap["prepared"] = job.prepared
+            return snap
 
     def _queue_position_locked(self, job: Job) -> int:
         """1-based position among queued jobs OF THE SAME POOL; 1 means
-        next to run.  Local and cloud queues drain independently, so a
-        queued cloud job must not count local jobs that never gate it
-        (and vice versa)."""
+        next to run.  Local, cloud, and media queues drain independently."""
+        if job.kind == "media":
+            position = 1
+            for other in self._jobs.values():
+                if other.status != "queued" or other.kind != "media":
+                    continue
+                if other is job:
+                    break
+                position += 1
+            return position
         cloud = providers.is_cloud(job.provider)
         position = 1
         for other in self._jobs.values():
-            if other.status != "queued" or providers.is_cloud(other.provider) != cloud:
+            if other.status != "queued" or other.kind != "transcribe" or providers.is_cloud(other.provider) != cloud:
                 continue
             if other is job:
                 break

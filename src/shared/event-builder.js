@@ -14,6 +14,7 @@ import { ContentExtractor } from './content-extractor.js';
 import { buildRespondsToTag, RESPONDS_TO_RELATIONSHIPS } from './metadata/builders.js';
 import { articleHash } from './audit/article-hash.js';
 import { generateEntityId, canonicalIdOf } from './entity-model.js';
+import { buildImetaTag, parseImetaTags, isPublicBlossomUrl } from './blossom.js';
 
 // Phase 23.1 — the source-type whitelist, inlined (the `media` pattern)
 // to keep event-builder free of a truth-taxonomy import edge. Kept in
@@ -183,6 +184,28 @@ export const EventBuilder = {
     }
     dateParts.push(`**Archived**: ${new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })}`);
     metadataHeader += dateParts.join(' | ') + '\n';
+
+    // When a primary video/audio binary is archived on a routable public
+    // HTTPS Blossom server, include the bare URL inside the metadata header
+    // (which stripMetadataHeader removes before computing the canonical `x`
+    // article hash). This satisfies NIP-92 (every `imeta` URL referenced in
+    // `content`) so external NOSTR clients auto-embed a playable player
+    // directly inside the published post without altering the article hash
+    // or leaking local loopback/LAN URLs.
+    const primaryArchived = Array.isArray(article.mediaArchive)
+      ? article.mediaArchive.find((e) => {
+          if (!e || typeof e !== 'object') return false;
+          const m = String(e.mime || '').toLowerCase();
+          return (e.role || 'primary') === 'primary' && (m.startsWith('video/') || m.startsWith('audio/'));
+        })
+      : null;
+    const publicMediaUrl = primaryArchived
+      ? ([primaryArchived.url, ...(Array.isArray(primaryArchived.fallbacks) ? primaryArchived.fallbacks : [])]
+          .find((u) => isPublicBlossomUrl(u)) || null)
+      : null;
+    if (publicMediaUrl) {
+      metadataHeader += `\n${headerField(publicMediaUrl)}\n`;
+    }
 
     metadataHeader += '---\n\n';
 
@@ -543,6 +566,16 @@ export const EventBuilder = {
       if (article.evidence.screenshotHash)    tags.push(['screenshot_sha256', article.evidence.screenshotHash]);
       if (article.evidence.screenshotUrl)     tags.push(['screenshot_url',    article.evidence.screenshotUrl]);
       if (article.evidence.htmlSnapshotHash)  tags.push(['html_snapshot_sha256', article.evidence.htmlSnapshotHash]);
+    }
+
+    // Blossom binary media archive (Slice B.1, docs/BLOSSOM_ARCHIVING_KICKOFF.md):
+    // Additive NIP-92 `imeta` tags binding archived binaries by SHA-256.
+    // Top-level `x` (canonical article hash) and `d` derivation are untouched.
+    if (Array.isArray(article.mediaArchive) && article.mediaArchive.length > 0) {
+      for (const entry of article.mediaArchive) {
+        const imeta = buildImetaTag(entry);
+        if (imeta) tags.push(imeta);
+      }
     }
 
     // Add topic tags
@@ -1325,6 +1358,12 @@ export const EventBuilder = {
         screenshotUrl:     tags['screenshot_url']       || null,
         htmlSnapshotHash:  tags['html_snapshot_sha256'] || null
       };
+    }
+
+    // Blossom archived binary media (NIP-92 `imeta` tags, Slice B.1).
+    const mediaArchive = parseImetaTags(event.tags);
+    if (mediaArchive.length > 0) {
+      article.mediaArchive = mediaArchive;
     }
 
     return article;

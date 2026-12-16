@@ -98,6 +98,51 @@ def _ffprobe_duration(path: Path) -> Optional[float]:
         return None
 
 
+_JS_RUNTIME_CANDIDATES = (
+    ("deno", "deno"),
+    ("node", "node"),
+    ("bun", "bun"),
+    ("quickjs", "qjs"),
+)
+
+
+def detect_js_runtimes() -> dict:
+    """Return available yt-dlp JS runtimes found on PATH.
+
+    yt-dlp 2026+ defaults `js_runtimes` to `{'deno': {}}` only. On macOS /
+    developer machines where `node` is installed (for X-Ray's build) without
+    `deno`, yt-dlp cannot solve YouTube's n-challenge and YouTube responds
+    with HTTP 403 Forbidden. Detecting every installed runtime unlocks YouTube
+    challenge solving out of the box.
+    """
+    found = {}
+    for name, binary in _JS_RUNTIME_CANDIDATES:
+        resolved = shutil.which(binary)
+        if resolved:
+            found[name] = {"path": resolved}
+    return found or {"deno": {}}
+
+
+def yt_dlp_base_opts(url: str) -> dict:
+    """Shared yt-dlp options for both audio transcription and Blossom archiving."""
+    opts: dict = {
+        "quiet": True,
+        "no_warnings": True,
+        "noplaylist": True,
+        "color": "no_color",
+        "js_runtimes": detect_js_runtimes(),
+        # Allow yt-dlp to download & cache its own SHA3-512-verified YouTube
+        # EJS challenge solver when the optional `yt-dlp-ejs` wheel is absent.
+        "remote_components": ["ejs:github"],
+    }
+    # Cookies are a credential: only for hosts the user named
+    # (TRANSCRIBER_COOKIES_HOSTS, default YouTube) — never for every URL
+    # the widened funnel now admits.  See media_url.cookies_allowed_for.
+    if config.COOKIES_FILE and media_url.cookies_allowed_for(url, config.COOKIES_HOSTS):
+        opts["cookiefile"] = config.COOKIES_FILE
+    return opts
+
+
 def download_audio(url: str, tmp_dir: Path, emit: Emit) -> "tuple[dict, Path]":
     """Probe metadata, enforce the duration cap, download bestaudio.
 
@@ -108,12 +153,7 @@ def download_audio(url: str, tmp_dir: Path, emit: Emit) -> "tuple[dict, Path]":
 
     emit({"stage": "downloading", "progress": 0.0})
 
-    base_opts = {"quiet": True, "no_warnings": True, "noplaylist": True}
-    # Cookies are a credential: only for hosts the user named
-    # (TRANSCRIBER_COOKIES_HOSTS, default YouTube) — never for every URL
-    # the widened funnel now admits.  See media_url.cookies_allowed_for.
-    if config.COOKIES_FILE and media_url.cookies_allowed_for(url, config.COOKIES_HOSTS):
-        base_opts["cookiefile"] = config.COOKIES_FILE
+    base_opts = yt_dlp_base_opts(url)
 
     with yt_dlp.YoutubeDL(dict(base_opts)) as ydl:
         info = ydl.extract_info(url, download=False)

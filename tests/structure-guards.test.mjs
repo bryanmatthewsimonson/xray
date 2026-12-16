@@ -301,6 +301,9 @@ const HANDLERS_BACKGROUND = [
     'xray:scholar:fetch', 'xray:scholar:crossref', 'xray:media:lookup', 'xray:screenshot:capture',
     'xray:archive:reconstruct', 'xray:relay:query', 'xray:relay:publish', 'xray:notify',
     'xray:llm:job:start', 'xray:llm:job:status', 'xray:llm:job:find', 'xray:llm:job:ack',   // #374 LLM jobs (eight passes since 2026-09-25)
+    'xray:blossom:config', 'xray:blossom:probe', 'xray:blossom:prepare', 'xray:blossom:status',
+    'xray:blossom:head', 'xray:blossom:upload', 'xray:blossom:cancel', 'xray:blossom:uploadBlob',
+    'xray:blossom:mirror', 'xray:blossom:syncServers',   // Slices B.1–B.4 Blossom media & asset archiving
 ];
 const HANDLERS_CONTENT = ['xray:capture', 'xray:capture:transcribe', 'xray:getPubkey', 'xray:sign'];
 const FORWARD_PREFIX = 'xray:forward:';   // background/index.js:479 wildcard; ROAD_TO_1_0 K4 open, single sender options/index.js:1863
@@ -324,7 +327,8 @@ const NON_MESSAGE_LITERALS = [
     'xray:open-network', 'xray:open-pdf', 'xray:open-settings', 'xray:capture-tips', 'xray:separator-1', // :168
     'xray:platform-account:v1',          // KDF domain — shared/identity/platform-account.js:52
     'xray:toggle',                       // COMMAND ID — manifest.json; compared at background/index.js:1405
-    'xray:llm-job'                       // local prefix — shared/llm-jobs.js:51 (#374 LLM job records)
+    'xray:llm-job',                      // local prefix — shared/llm-jobs.js:51 (#374 LLM job records)
+    'xray:blossom:servers', 'xray:blossom:quality', 'xray:blossom:job'   // shared/blossom.js (Slice B.1 Blossom archiving)
 ];
 const HANDLERS = new Set([...HANDLERS_BACKGROUND, ...HANDLERS_CONTENT]);
 const LITERAL_RX = /xray:[A-Za-z0-9:_.-]+/g;

@@ -79,6 +79,7 @@ const IB = await import('../../src/shared/identity-builders.js');
 const MN = await import('../../src/shared/mention-notes.js');
 const ES = await import('../../src/shared/entity-sync.js');
 const PA = await import('../../src/shared/identity/platform-account.js');
+const BL = await import('../../src/shared/blossom.js');
 
 export const GENERATOR = 'tests/tools/gen-wire-fixtures.mjs';
 export const FIXTURE_DIR = join(REPO_ROOT, 'tests', 'fixtures', 'wire');
@@ -628,6 +629,38 @@ export const SPECS = [
         inputs: { relayUrl: RELAY, challenge: 'fixture-challenge-001', userPubkey: TV1.pubkey },
         build(i, createdAt) {
             return { ...EventBuilder.buildAuthEvent(i.relayUrl, i.challenge, i.userPubkey), created_at: createdAt };
+        }
+    },
+    {
+        kind: 24242, shape: 'blossom-auth', signer: 'TV1', rebuild: 'exact',
+        builder: { module: 'src/shared/blossom.js', fn: 'buildBlossomAuthEvent' },
+        notes: 'BUD-02 ephemeral Blossom HTTP authorization event: base64-encoded in Authorization: Nostr header, never published to relays.',
+        inputs: { action: 'upload', sha256: H['input-hash'], expirationSec: 600, content: 'Upload fixture blob', userPubkey: TV1.pubkey },
+        build(i, createdAt) {
+            return BL.buildBlossomAuthEvent({
+                action: i.action,
+                sha256: i.sha256,
+                pubkey: i.userPubkey,
+                createdAt,
+                expirationSec: i.expirationSec,
+                content: i.content
+            });
+        }
+    },
+    {
+        kind: 10063, shape: 'blossom-server-list', signer: 'TV1', rebuild: 'exact',
+        builder: { module: 'src/shared/blossom.js', fn: 'buildBlossomServerListEvent' },
+        notes: 'BUD-03 replaceable Blossom user server list: emits public https:// server tags only (local/LAN servers excluded by design).',
+        inputs: {
+            servers: [
+                { url: 'https://example.com', enabled: true },
+                { url: 'https://example.org', enabled: true },
+                { url: 'http://example.com', enabled: true }
+            ],
+            userPubkey: TV1.pubkey
+        },
+        build(i, createdAt) {
+            return BL.buildBlossomServerListEvent(i.servers, { pubkey: i.userPubkey, createdAt });
         }
     }
 ];

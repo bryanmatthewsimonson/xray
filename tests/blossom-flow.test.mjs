@@ -1,0 +1,253 @@
+// State-machine unit tests for src/reader/blossom-flow.js (Slice B.1).
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+    runBlossomArchiveFlow,
+    blossomJobRecordKey,
+    describeBlossomProgress
+} from '../src/reader/blossom-flow.js';
+
+const SHA = 'c'.repeat(64);
+const SERVER = { url: 'http://127.0.0.1:3000', allowLan: false, scope: 'loopback' };
+
+function makeStubIo(overrides = {}) {
+    const storage = new Map();
+    const calls = { prepare: [], status: [], head: [], upload: [], cancel: [] };
+    const io = {
+        prepare: async (args) => { calls.prepare.push(args); return { ok: true, jobId: 'job-1' }; },
+        status: async (id) => { calls.status.push(id); return { ok: true, job: { status: 'done' } }; },
+        head: async (args) => { calls.head.push(args); return { ok: true, exists: false }; },
+        upload: async (args) => { calls.upload.push(args); return { ok: true, status: 'queued' }; },
+        cancel: async (id) => { calls.cancel.push(id); return { ok: true, status: 'cancelled' }; },
+        storageGet: async (keys) => {
+            const out = {};
+            for (const k of keys) if (storage.has(k)) out[k] = storage.get(k);
+            return out;
+        },
+        storageSet: async (obj) => { for (const [k, v] of Object.entries(obj)) storage.set(k, v); },
+        storageRemove: async (keys) => { for (const k of keys) storage.delete(k); },
+        sleep: async () => {},
+        onProgress: () => {},
+        ...overrides
+    };
+    return { io, storage, calls };
+}
+
+test('full two-phase flow: prepare -> awaiting_auth -> HEAD miss -> confirm -> upload -> done + reap key', async () => {
+    const prepared = {
+        sha256: SHA, size: 2048, mime: 'video/mp4', ext: 'mp4',
+        width: 1280, height: 720, dim: '1280x720', duration: 10.5,
+        quality: '720', faststart: true
+    };
+    const statusSeq = [
+        { ok: true, job: { status: 'running', stage: 'downloading', progress: 0.4 } },
+        { ok: true, job: { status: 'awaiting_auth', prepared } },
+        { ok: true, job: { status: 'running', stage: 'uploading', progress: 0.7 } },
+        { ok: true, job: { status: 'done', result: { ...prepared, url: `http://127.0.0.1:3000/${SHA}.mp4`, server: SERVER.url } } }
+    ];
+    let idx = 0;
+    const seenStages = [];
+    const { io, storage, calls } = makeStubIo({
+        status: async (id) => { calls.status.push(id); return statusSeq[idx++]; },
+        onProgress: (j) => seenStages.push(j.stage || j.status)
+    });
+
+    let confirmedWith = null;
+    const out = await runBlossomArchiveFlow({
+        mediaUrl: 'https://www.youtube.com/watch?v=abc123DEF45',
+        mediaKey: 'abc123DEF45',
+        quality: '720',
+        server: SERVER,
+        captureId: 'cap-1',
+        io,
+        confirmUpload: async (info) => { confirmedWith = info; return true; }
+    });
+
+    assert.equal(out.ok, true);
+    assert.equal(out.deduped, false);
+    assert.equal(out.entry.sha256, SHA);
+    assert.equal(out.entry.faststart, true);
+    assert.equal(confirmedWith.prepared.size, 2048);
+    assert.equal(calls.prepare.length, 1);
+    assert.equal(calls.head.length, 1);
+    assert.equal(calls.upload.length, 1);
+    assert.equal(calls.upload[0].captureId, 'cap-1');
+    assert.equal(storage.has(blossomJobRecordKey('abc123DEF45')), false, 'job key reaped on done');
+    assert.ok(seenStages.includes('downloading') && seenStages.includes('uploading'));
+});
+
+test('HEAD hit dedupes: skips confirm & upload and cancels companion job to sweep temp dir', async () => {
+    const prepared = { sha256: SHA, size: 4096, mime: 'video/mp4', ext: 'mp4', dim: '1280x720', quality: '720', faststart: true };
+    const { io, storage, calls } = makeStubIo({
+        status: async () => ({ ok: true, job: { status: 'awaiting_auth', prepared } }),
+        head: async (args) => {
+            calls.head.push(args);
+            return { ok: true, exists: true, url: `http://127.0.0.1:3000/${SHA}.mp4` };
+        }
+    });
+    let confirmCalled = false;
+    const out = await runBlossomArchiveFlow({
+        mediaUrl: 'https://www.youtube.com/watch?v=abc123DEF45',
+        mediaKey: 'abc123DEF45',
+        quality: '720',
+        server: SERVER,
+        io,
+        confirmUpload: async () => { confirmCalled = true; return true; }
+    });
+
+    assert.equal(out.ok, true);
+    assert.equal(out.deduped, true);
+    assert.equal(confirmCalled, false);
+    assert.equal(calls.upload.length, 0);
+    assert.deepEqual(calls.cancel, ['job-1']);
+    assert.equal(storage.size, 0);
+});
+
+test('user cancelling at confirm modal cancels companion job and cleans storage', async () => {
+    const prepared = { sha256: SHA, size: 999999999, mime: 'video/mp4', ext: 'mp4', quality: '2160' };
+    const { io, storage, calls } = makeStubIo({
+        status: async () => ({ ok: true, job: { status: 'awaiting_auth', prepared } })
+    });
+    const out = await runBlossomArchiveFlow({
+        mediaUrl: 'https://www.youtube.com/watch?v=abc123DEF45',
+        mediaKey: 'abc123DEF45',
+        quality: '2160',
+        server: SERVER,
+        io,
+        confirmUpload: async () => false
+    });
+    assert.equal(out.ok, false);
+    assert.equal(out.cancelled, true);
+    assert.deepEqual(calls.cancel, ['job-1']);
+    assert.equal(calls.upload.length, 0);
+    assert.equal(storage.size, 0);
+});
+
+test('resumes matching in-flight quality job without calling prepare again; different quality starts fresh', async () => {
+    const prepared = { sha256: SHA, size: 512, mime: 'video/mp4', ext: 'mp4', quality: 'max', faststart: false };
+    const { io, storage, calls } = makeStubIo({
+        status: async () => ({ ok: true, job: { status: 'awaiting_auth', prepared } }),
+        head: async () => ({ ok: true, exists: true, url: `http://127.0.0.1:3000/${SHA}.mp4` })
+    });
+    storage.set(blossomJobRecordKey('abc123DEF45'), { jobId: 'existing-job', quality: 'max', startedAt: Date.now() });
+
+    const out = await runBlossomArchiveFlow({
+        mediaUrl: 'https://www.youtube.com/watch?v=abc123DEF45',
+        mediaKey: 'abc123DEF45',
+        quality: 'max',
+        server: SERVER,
+        io,
+        confirmUpload: async () => true
+    });
+    assert.equal(out.ok, true);
+    assert.equal(calls.prepare.length, 0, 'resumed existing job instead of double-preparing');
+    assert.deepEqual(calls.cancel, ['existing-job']);
+});
+
+test('describeBlossomProgress formats stages honestly', () => {
+    assert.match(describeBlossomProgress({ status: 'queued', queue_position: 2 }), /2 media jobs/);
+    assert.match(describeBlossomProgress({ status: 'running', stage: 'remuxing', progress: 0.72 }), /faststart MP4.*72%/);
+    assert.match(describeBlossomProgress({ status: 'running', stage: 'uploading', progress: 0.5 }), /Uploading to Blossom.*50%/);
+});
+
+test('ANSI color escape codes from yt-dlp errors are stripped cleanly before surfacing', async () => {
+    const { io } = makeStubIo({
+        status: async () => ({
+            ok: true,
+            job: { status: 'failed', error: '[0;31mERROR: [0m unable to download video data: HTTP Error 403: Forbidden' }
+        })
+    });
+    const out = await runBlossomArchiveFlow({
+        mediaUrl: 'https://www.youtube.com/watch?v=abc123DEF45',
+        mediaKey: 'abc123DEF45',
+        quality: '720',
+        server: SERVER,
+        io
+    });
+    assert.equal(out.ok, false);
+    assert.equal(out.error, 'ERROR: unable to download video data: HTTP Error 403: Forbidden');
+});
+
+
+test('B.2 multi-server mirroring and alsoTranscribe flow surface fallbacks and transcription', async () => {
+    const MIRROR = { url: 'https://r2.example.org', allowLan: false, scope: 'public' };
+    const tx = { language: 'en', segments: [{ start: 0, end: 2, speaker: 'SPEAKER_00', text: 'Hello' }] };
+    const prepared = {
+        sha256: SHA, size: 1024, mime: 'video/mp4', ext: 'mp4',
+        dim: '1280x720', quality: '720', faststart: true, transcription: tx
+    };
+    const statusSeq = [
+        { ok: true, job: { status: 'awaiting_auth', prepared } },
+        {
+            ok: true,
+            job: {
+                status: 'done',
+                result: {
+                    ...prepared,
+                    url: `http://127.0.0.1:3000/${SHA}.mp4`,
+                    fallbacks: [`https://r2.example.org/${SHA}.mp4`],
+                    mirror_errors: [],
+                    server: SERVER.url
+                }
+            }
+        }
+    ];
+    let idx = 0;
+    const { io, calls } = makeStubIo({
+        status: async (id) => { calls.status.push(id); return statusSeq[idx++]; }
+    });
+    const out = await runBlossomArchiveFlow({
+        mediaUrl: 'https://example.com/podcast/episode-1.mp3',
+        mediaKey: 'u_abc',
+        quality: 'audio',
+        server: SERVER,
+        mirrorServers: [MIRROR],
+        alsoTranscribe: true,
+        captureId: 'cap-2',
+        io,
+        confirmUpload: async ({ mirrorServers }) => {
+            assert.equal(mirrorServers.length, 1);
+            return true;
+        }
+    });
+    assert.equal(out.ok, true);
+    assert.equal(calls.prepare[0].alsoTranscribe, true);
+    assert.deepEqual(calls.upload[0].mirrorServers, [{ url: 'https://r2.example.org', allowLan: false }]);
+    assert.deepEqual(out.entry.fallbacks, [`https://r2.example.org/${SHA}.mp4`]);
+    assert.deepEqual(out.transcription, tx);
+});
+
+
+test('B.2 combined archive+transcribe threads transcribeProvider and never resumes a mismatched archive-only job', async () => {
+    const prepared = {
+        sha256: SHA, size: 1024, mime: 'video/mp4', ext: 'mp4',
+        dim: '1280x720', quality: '720', faststart: true,
+        transcription: { language: 'en', segments: [{ start: 0, end: 1, speaker: 'SPEAKER_00', text: 'Hi' }] }
+    };
+    const { io, storage, calls } = makeStubIo({
+        status: async () => ({ ok: true, job: { status: 'awaiting_auth', prepared } }),
+        head: async () => ({ ok: true, exists: true, url: `http://127.0.0.1:3000/${SHA}.mp4` })
+    });
+    // Pre-existing archive-only job for same mediaKey & quality MUST NOT be resumed when alsoTranscribe is true.
+    storage.set(blossomJobRecordKey('abc123DEF45'), {
+        jobId: 'old-archive-only', quality: '720', alsoTranscribe: false, transcribeProvider: null, startedAt: Date.now()
+    });
+
+    const out = await runBlossomArchiveFlow({
+        mediaUrl: 'https://www.youtube.com/watch?v=abc123DEF45',
+        mediaKey: 'abc123DEF45',
+        quality: '720',
+        server: SERVER,
+        alsoTranscribe: true,
+        transcribeProvider: 'assemblyai',
+        io,
+        confirmUpload: async () => true
+    });
+    assert.equal(out.ok, true);
+    assert.equal(calls.prepare.length, 1, 'started a fresh combined prepare instead of reusing archive-only job');
+    assert.equal(calls.prepare[0].alsoTranscribe, true);
+    assert.equal(calls.prepare[0].provider, 'assemblyai');
+    assert.equal(out.transcription.segments.length, 1);
+});

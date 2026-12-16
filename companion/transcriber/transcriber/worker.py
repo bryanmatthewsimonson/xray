@@ -87,17 +87,41 @@ def main() -> None:
 
         # Heavy imports (torch / whisperx / yt-dlp) happen inside the
         # provider runners, here in the child only — the server process
-        # never pays for them.  Cloud runners never import torch at
-        # all, so a cloud child starts fast and holds zero VRAM.
+        # never pays for them.  Cloud runners and media-archive runners
+        # never import torch at all, so they start fast and hold zero VRAM.
         from . import config, providers
 
-        runner = providers.get_runner(spec.get("provider") or "local")
-        result = runner(spec, emit)
-        _write_result(config, spec["job_id"], result)
-        emit({"stage": "done", "progress": 1.0})
+        mode = spec.get("mode") or "transcribe"
+        if mode == "media_prepare":
+            from . import media_archive
+
+            prepared = media_archive.prepare_media(spec, emit)
+            _write_prepared(config, spec["job_id"], prepared)
+            emit({"stage": "awaiting_auth", "progress": 1.0})
+        elif mode == "media_upload":
+            from . import media_archive
+
+            result = media_archive.upload_prepared_media(spec, emit)
+            _write_result(config, spec["job_id"], result)
+            emit({"stage": "done", "progress": 1.0})
+        else:
+            runner = providers.get_runner(spec.get("provider") or "local")
+            result = runner(spec, emit)
+            _write_result(config, spec["job_id"], result)
+            emit({"stage": "done", "progress": 1.0})
     except Exception as exc:  # the whole job funnels through here
         emit({"error": str(exc) or exc.__class__.__name__})
         sys.exit(1)
+
+
+def _write_prepared(config, job_id: str, prepared: dict) -> None:
+    """Atomically write Phase-A prepared metadata into tmp/<job_id>/prepared.json."""
+    job_tmp = config.TMP_DIR / job_id
+    job_tmp.mkdir(parents=True, exist_ok=True)
+    path = job_tmp / "prepared.json"
+    tmp_path = job_tmp / "prepared.json.tmp"
+    tmp_path.write_text(json.dumps(prepared, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp_path, path)
 
 
 def _write_result(config, job_id: str, result: dict) -> None:

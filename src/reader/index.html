@@ -54,6 +54,13 @@
       </button>
       <button class="xr-reader__btn xr-reader__btn--ghost xr-engine-caret" id="xr-transcribe-engine" hidden
               title="Choose the transcription engine for this media">▾</button>
+      <!-- Blossom binary archiving (Slice B.1): hidden unless blossomArchiving
+           flag is on AND this capture is a YouTube video. Prepares faststart
+           MP4 in the companion, signs kind-24242 in X-Ray, uploads to Blossom. -->
+      <button class="xr-reader__btn xr-reader__btn--ghost" id="xr-blossom-archive" hidden
+              title="Archive video binary to NOSTR Blossom (BUD-01/02)">
+        📦 Archive video…
+      </button>
       <!-- Speaker identification: visible on any capture with transcript
            speakers. Binds each detected voice to a person entity (the
            claim provenance for spoken words); same entity on two labels

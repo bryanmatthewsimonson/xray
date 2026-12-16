@@ -43,6 +43,7 @@ import { ForensicModel, ForensicBaseline } from '../shared/forensic-model.js';
 import { openFindingModal, openBaselineModal } from '../shared/forensic-modal.js';
 import { renderFindingsBar } from './findings-section.js';
 import { renderExtractionBar } from './extraction-bar.js';
+import { createReaderBlossomController } from './blossom-flow.js';
 import {
     recordArticleExtraction, suggestExtractFromProposals, assertionClaimCoverage
 } from '../shared/map-artifacts.js';
@@ -449,6 +450,12 @@ async function adoptArticle(article, stored) {
                                 .catch((err) => console.warn('[X-Ray Reader] rehydrate failed:', err));
                         }
                     }
+                }
+                const priorMedia = prior && prior.article && prior.article.mediaArchive;
+                if ((!Array.isArray(state.article.mediaArchive) || state.article.mediaArchive.length === 0)
+                        && Array.isArray(priorMedia) && priorMedia.length > 0) {
+                    state.article.mediaArchive = priorMedia;
+                    if (_blossomCtrl) { _blossomCtrl.renderPlayer(); _blossomCtrl.refreshButtonLabel(); }
                 }
             } catch (err) {
                 console.warn('[X-Ray Reader] hash check failed:', err);
@@ -2090,6 +2097,7 @@ async function adoptDiarizedTranscript(result) {
         }).catch((err) => console.warn('[X-Ray Reader] archive save failed:', err));
     }
     renderReader();
+    if (_blossomCtrl) _blossomCtrl.refreshButtonLabel();
     setupTranscriptClaimDraftsControl().catch(() => {});
     // The adoption just gave this capture speakers — surface the
     // identification control without waiting for a reload. The media
@@ -2945,6 +2953,7 @@ function renderReader() {
         ${renderInstagramHeader(a)}
         ${renderFacebookHeader(a)}
         ${a.featuredImage && !isYouTubeArticle(a) && !isTikTokArticle(a) && !isInstagramArticle(a) && !isFacebookArticle(a) ? `<img class="xr-article__featured" src="${escapeHtml(a.featuredImage)}" alt="" loading="lazy" />` : ''}
+        <div id="xr-blossom-player-host" hidden></div>
         <div class="xr-article__body" contenteditable="true" spellcheck="true" data-field="content"></div>
       </article>
     `;
@@ -2952,6 +2961,7 @@ function renderReader() {
     // Readability which already sanitizes to a safe HTML fragment.
     const body = $('.xr-article__body');
     body.innerHTML = state.htmlDraft;
+    if (_blossomCtrl) _blossomCtrl.renderPlayer();
 
     // Rehydrate entity marks for any refs the article was loaded with.
     // Best-effort: marks that can't be matched back to their source text
@@ -5573,9 +5583,11 @@ function renderPreview() {
             ${previewField('URL',         a.url)}
           </div>
         </header>
+        <div id="xr-blossom-player-host" hidden></div>
         <div class="xr-article__body">${roundtripHtml}</div>
       </article>
     `;
+    if (_blossomCtrl) _blossomCtrl.renderPlayer();
 }
 
 function previewField(label, value) {
@@ -5964,7 +5976,13 @@ function publishArticleUrl() {
     return (state.article && state.article.url) || null;
 }
 
+let _blossomCtrl = null;
+
 async function publish() {
+    if (_blossomCtrl) {
+        const proceed = await _blossomCtrl.maybeArchiveBeforePublish();
+        if (!proceed) return;
+    }
     const btn = $('#xr-publish');
     const originalLabel = btn.textContent;
     btn.disabled = true;
@@ -8125,6 +8143,19 @@ async function init() {
     // claim-drafts button once a diarized transcript exists.
     setupTranscribeControl().catch((err) => console.warn('[X-Ray Reader] transcribe setup failed:', err));
     setupTranscriptClaimDraftsControl().catch((err) => console.warn('[X-Ray Reader] claim-drafts setup failed:', err));
+    _blossomCtrl = createReaderBlossomController({
+        chromeApi: browserApi,
+        getState: () => state,
+        saveArchivedArticle: (art) => ArchiveCache.saveArticle({ article: art, source: 'capture' }),
+        adoptTranscript: adoptDiarizedTranscript,
+        isTranscribeRunning: () => _transcribeRunning,
+        setTranscribeBanner: (msg, tone) => renderTranscribeBanner(msg, tone),
+        clearTranscribeBanner: removeTranscribeBanner,
+        onTranscribeAdopted: () => refreshTranscribeCfg().catch(() => {}),
+        toast,
+        buttonEl: $('#xr-blossom-archive')
+    });
+    _blossomCtrl.setup().catch(() => {});
 
     // In-extension epistemic auditor (the LLM execution path). Same
     // gating as Suggest; absent unless llmAssist is on. Publishing the
