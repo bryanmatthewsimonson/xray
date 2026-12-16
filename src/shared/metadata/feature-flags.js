@@ -234,7 +234,18 @@ export const FLAGS_DEFAULTS = Object.freeze({
   // default: archiving uploads binary media to a configured Blossom
   // server (local self-hosted or remote HTTPS) and attaches additive
   // NIP-92 `imeta` metadata to published kind-30023 events.
-  blossomArchiving: false
+  blossomArchiving: false,
+
+  // TypeSafe Jev fast classification (Slices J.1–J.2): gates X-Ray's
+  // opt-in "System One" triage and classification surfaces (news vs.
+  // opinion source-type suggestions, canonical beats-v1 topic tags,
+  // paywall/broken-capture flags) backed by `api.typesafe.ai`. Off by
+  // default, AND requires a user-supplied TypeSafe API key under
+  // `xray:jev:key` (a second consent gate, since capture excerpts
+  // leave the device). Produces non-binding local suggestions only —
+  // never auto-saves, never auto-publishes, and never writes wire
+  // judgment kinds.
+  jevAssist: false
 });
 
 /**

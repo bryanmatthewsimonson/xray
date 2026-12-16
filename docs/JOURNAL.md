@@ -36,6 +36,8 @@ the entry's heading anchor in its monthly file.
 
 ## 2026-12
 
+- **2026-12-16** — [TypeSafe Jev Slices J.3–J.6: semantic entity resolution, citation roles, SponsorBlock/Jev sponsors, ad cleanup, and Vision pre-triage](journal/2026-12.md#2026-12-16--typesafe-jev-slices-j3j6-semantic-entity-resolution-citation-roles-sponsorblockjev-sponsors-ad-cleanup-and-vision-pre-triage) · implementation, jev, entities, citations, sponsors, cleanup, vision, reader, sidepanel
+- **2026-12-15** — [TypeSafe Jev fast classification & capture triage (Slices J.1–J.2)](journal/2026-12.md#2026-12-15--typesafe-jev-fast-classification--capture-triage-slices-j1j2) · implementation, jev, classification, triage, reader, options, security
 - **2026-12-15** — [Blossom binary archiving complete (Slices B.1–B.4 + embedded Reader/Portal player)](journal/2026-12.md#2026-12-15--blossom-binary-archiving-complete-slices-b1b4--embedded-readerportal-player) · implementation, media, blossom, reader, portal, companion, wire-format
 - **2026-12-15** — [Blossom binary media archiving kickoff (Slice B.0): protocol, hosting posture, quality presets, and one-way doors](journal/2026-12.md#2026-12-15--blossom-binary-media-archiving-kickoff-slice-b0-protocol-hosting-posture-quality-presets-and-one-way-doors) · design, architecture, media, blossom, wire-format, rag
 - **2026-12-15** — [Bidirectional Relay Sync, Single-Pubkey Consolidation (kind 30071), and Predecessor NAC Sync](journal/2026-12.md#2026-12-15--bidirectional-relay-sync-single-pubkey-consolidation-kind-30071-and-predecessor-nac-sync) · sync, nostr, identity, wire-format, portal, relays

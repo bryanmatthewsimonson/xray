@@ -53,6 +53,7 @@ import { withEntityStoreLock } from './entity-model.js';
 import { Storage } from './storage.js';
 import { WORKSPACE_CONTENT_KEYS, StoreRefusedError } from './workspace-keys.js';
 import { LLM_KEY_STORAGE, LLM_DISCOVERED_MODELS_STORAGE } from './llm-prompts.js';
+import { JEV_KEY_STORAGE } from './jev-config.js';
 import { isLlmJobKey } from './llm-jobs.js';
 import { isBlossomJobKey } from './blossom.js';
 import {
@@ -112,6 +113,7 @@ export const BACKUP_FORMAT = 'xray-backup/1';
 // of the exclusion; the guard test asserts the class stays covered.
 export const CREDENTIAL_STORAGE_KEYS = Object.freeze([
     LLM_KEY_STORAGE,             // Anthropic API key (its module forbids export)
+    JEV_KEY_STORAGE,             // TypeSafe Jev API key (never exported)
     TRANSCRIBER_TOKEN_STORAGE,   // companion shared secret
     ASSEMBLYAI_KEY_STORAGE,      // cloud transcription keys
     DEEPGRAM_KEY_STORAGE

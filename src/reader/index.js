@@ -44,6 +44,7 @@ import { openFindingModal, openBaselineModal } from '../shared/forensic-modal.js
 import { renderFindingsBar } from './findings-section.js';
 import { renderExtractionBar } from './extraction-bar.js';
 import { createReaderBlossomController } from './blossom-flow.js';
+import { createReaderJevTriageController } from './jev-triage.js';
 import {
     recordArticleExtraction, suggestExtractFromProposals, assertionClaimCoverage
 } from '../shared/map-artifacts.js';
@@ -1033,13 +1034,13 @@ function timeRangeOfQuote(quote) {
  *                        paywall unlock).
  *   'never'            — skip the check entirely.
  */
-async function checkArchiveAvailability() {
+async function checkArchiveAvailability({ forceRelay = false } = {}) {
     const url = state.article && state.article.url;
     if (!url) return;
 
     const prefs = await loadPreferences();
     const mode = prefs.archive_banner_sensitivity || 'always';
-    if (mode === 'never') return;
+    if (!forceRelay && mode === 'never') return;
 
     const currentBody = state.article.content || '';
     const currentLen = currentBody.length;
@@ -1089,7 +1090,7 @@ async function checkArchiveAvailability() {
     // 2. Always probe relay reconstruction in 'always' mode; in
     //    'richer' mode keep the prior <1500-char paywall-shaped guard
     //    to avoid pinging relays for full-length captures.
-    const probeRelay = mode === 'always' || currentLen < 1500;
+    const probeRelay = forceRelay || mode === 'always' || currentLen < 1500;
     if (probeRelay) {
         try {
             const resp = await browserApi.runtime.sendMessage({
@@ -2962,6 +2963,7 @@ function renderReader() {
     const body = $('.xr-article__body');
     body.innerHTML = state.htmlDraft;
     if (_blossomCtrl) _blossomCtrl.renderPlayer();
+    if (_jevTriageCtrl) _jevTriageCtrl.applySponsorFolding(body);
 
     // Rehydrate entity marks for any refs the article was loaded with.
     // Best-effort: marks that can't be matched back to their source text
@@ -2991,6 +2993,7 @@ function renderReader() {
     if (state._taggerUninstall) state._taggerUninstall();
     state._taggerUninstall = installEntityTagger({
         container: body,
+        onClassifySelection: (info) => (_jevTriageCtrl ? _jevTriageCtrl.classifySelection(info) : null),
         onTag: (ref) => {
             // De-dup: same entity_id + context → ignore. Avoids accidental
             // double-tagging when the user re-selects the same text.
@@ -3524,7 +3527,7 @@ function setupMediaControl() {
         // button ONLY when true, so an off flag means the affordance
         // never exists rather than existing-but-erroring on click.
         await refreshTranscribeCfg();
-        const result = await openMediaModal(state.article, { canTranscribe: _transcribeCfg.enabled });
+        const result = await openMediaModal(state.article, { canTranscribe: _transcribeCfg.enabled, jevTriage: _jevTriageCtrl ? _jevTriageCtrl.getTriage() : null, suggestCitationRoles: (_jevTriageCtrl && _jevTriageCtrl.isReady()) ? (links) => _jevTriageCtrl.suggestCitationRoles(links) : null });
         if (result) {
             await applyMediaResult(result);
             // Metadata first, THEN the job: adoption re-hashes, and a
@@ -3572,7 +3575,7 @@ function refreshMediaNudge() {
             // Same fresh flag read as the plain Media button — the nudge
             // opens the same modal and must gate the same button.
             await refreshTranscribeCfg();
-            const result = await openMediaModal(state.article, { autoFind: true, canTranscribe: _transcribeCfg.enabled });
+            const result = await openMediaModal(state.article, { autoFind: true, canTranscribe: _transcribeCfg.enabled, jevTriage: _jevTriageCtrl ? _jevTriageCtrl.getTriage() : null, suggestCitationRoles: (_jevTriageCtrl && _jevTriageCtrl.isReady()) ? (links) => _jevTriageCtrl.suggestCitationRoles(links) : null });
             if (result) {
                 await applyMediaResult(result);
                 // Metadata first, THEN the job — same ordering as the
@@ -3673,6 +3676,7 @@ async function applyMediaResult(result) {
         // Metadata-only: the hash is untouched — persist the row and stop.
         scheduleTagSave();
         refreshMediaNudge();
+        if (_jevTriageCtrl) _jevTriageCtrl.refresh();
         toast('Media metadata saved', 'success', 2000);
         return;
     }
@@ -3895,6 +3899,7 @@ async function runVisionFlow() {
             images: withThumbs,
             model: cfg.model || '',
             keepalive: startSwKeepalive,
+            preFilterOne: (_jevTriageCtrl && _jevTriageCtrl.isReady()) ? (img) => _jevTriageCtrl.preFilterVisionImage(img) : null,
             runOne: (img) => browserApi.runtime.sendMessage({
                 type: 'xray:vision:describe',
                 ref: img.ref, alt: img.alt, captionText: img.captionText,
@@ -4211,6 +4216,7 @@ async function reviewSuggestions(proposals, model, opts = {}) {
         proposals,
         model,
         articleText,
+        resolveEntitiesWithJev: (_jevTriageCtrl && _jevTriageCtrl.isReady()) ? (items) => _jevTriageCtrl.resolveEntities(items) : null,
         sourceUrl:  state.article.url || '',
         articleHash: claimArticleHash() || '',
         // PDF page anchors for accepted claims (null for non-PDFs).
@@ -5588,6 +5594,7 @@ function renderPreview() {
       </article>
     `;
     if (_blossomCtrl) _blossomCtrl.renderPlayer();
+    if (_jevTriageCtrl) _jevTriageCtrl.applySponsorFolding();
 }
 
 function previewField(label, value) {
@@ -5977,6 +5984,7 @@ function publishArticleUrl() {
 }
 
 let _blossomCtrl = null;
+let _jevTriageCtrl = null;
 
 async function publish() {
     if (_blossomCtrl) {
@@ -8156,6 +8164,25 @@ async function init() {
         buttonEl: $('#xr-blossom-archive')
     });
     _blossomCtrl.setup().catch(() => {});
+    _jevTriageCtrl = createReaderJevTriageController({
+        chromeApi: browserApi, getState: () => state,
+        getBodyText: () => EventBuilder.assembleArticleBody(hashableArticle(state.article)),
+        getBodyEl: () => $('.xr-article__body'),
+        onTagsChanged: () => { scheduleTagSave(); },
+        onCheckRelays: () => checkArchiveAvailability({ forceRelay: true }),
+        onOpenMedia: () => { const m = $('#xr-media-btn'); if (m) m.click(); },
+        onApplyCleanedMarkdown: (cleanedMd, removedCount, applyFn) => applyFn(cleanedMd, removedCount, {
+            state, markdownToHtml: (m) => ContentExtractor.markdownToHtml(m),
+            assembleBody: (a) => EventBuilder.assembleArticleBody(hashableArticle(a)),
+            hashBody: canonicalArticleHash, sliceAuditable: auditableSlice,
+            onHashUpdated: () => { updateHashLine(); refreshAuditStatus().catch(() => {}); },
+            saveArchive: (art) => ArchiveCache.saveArticle({ article: art, source: 'capture' }),
+            rerender: () => { if (state.viewMode === 'markdown') renderMarkdown(); else if (state.viewMode === 'preview') renderPreview(); else renderReader(); },
+            toast
+        }),
+        toast, buttonEl: $('#xr-jev-classify'), hostEl: $('#xr-jev-triage-host')
+    });
+    _jevTriageCtrl.setup().catch(() => {});
 
     // In-extension epistemic auditor (the LLM execution path). Same
     // gating as Suggest; absent unless llmAssist is on. Publishing the

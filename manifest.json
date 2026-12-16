@@ -53,6 +53,8 @@
   "host_permissions": [
     "<all_urls>",
     "https://api.anthropic.com/*",
+    "https://api.typesafe.ai/*",
+    "https://sponsor.ajay.app/*",
     "http://127.0.0.1/*",
     "http://localhost/*",
     "https://api.assemblyai.com/*",

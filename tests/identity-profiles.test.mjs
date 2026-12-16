@@ -64,6 +64,7 @@ test('WORKSPACE_KEEP_KEYS is pinned exactly', () => {
         'preferences', 'local_primary_identity', 'identity_profiles',
         'xr_signing_state', 'xray:flags', 'xray:llm:key',
         'xray:llm:model', 'xray:llm:suggest_kinds',
+        'xray:jev:key', 'xray:jev:model', 'xray:jev:auto_triage',
         // Local transcription (transcriber-client.js) — config, not
         // content: the companion port + optional shared secret + the
         // loopback-pinned LM Studio pair.
