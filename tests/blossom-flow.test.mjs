@@ -6,7 +6,10 @@ import assert from 'node:assert/strict';
 import {
     runBlossomArchiveFlow,
     blossomJobRecordKey,
-    describeBlossomProgress
+    describeBlossomProgress,
+    isBlossomArchivableArticle,
+    isAudioPrimaryCapture,
+    buildPendingDirectAssetJobs
 } from '../src/reader/blossom-flow.js';
 
 const SHA = 'c'.repeat(64);
@@ -250,4 +253,68 @@ test('B.2 combined archive+transcribe threads transcribeProvider and never resum
     assert.equal(calls.prepare[0].alsoTranscribe, true);
     assert.equal(calls.prepare[0].provider, 'assemblyai');
     assert.equal(out.transcription.segments.length, 1);
+});
+
+
+test('isBlossomArchivableArticle offers video/audio ONLY for primary media captures, not text articles with embeds/audio-reader', () => {
+    // Substack text essay with an embedded YouTube clip and audio read-aloud player -> NOT a primary media capture!
+    assert.equal(isBlossomArchivableArticle({
+        url: 'https://example.substack.com/p/does-china-still-control-tiktoks',
+        platform: 'substack',
+        contentType: 'article',
+        mediaHints: { audio: true, video: false, embeds: ['youtube'] }
+    }), false);
+
+    // News article with embedded video hint -> NOT a primary media capture
+    assert.equal(isBlossomArchivableArticle({
+        url: 'https://example.com/news/story',
+        contentType: 'article',
+        mediaHints: { video: true, embeds: ['vimeo'] }
+    }), false);
+
+    // YouTube, TikTok, direct MP4/MP3, and explicitly declared podcast/video -> YES
+    assert.equal(isBlossomArchivableArticle({
+        url: 'https://www.youtube.com/watch?v=abc123DEF45',
+        platform: 'youtube'
+    }), true);
+    assert.equal(isAudioPrimaryCapture({
+        url: 'https://www.youtube.com/watch?v=abc123DEF45',
+        platform: 'youtube'
+    }), false);
+
+    assert.equal(isBlossomArchivableArticle({
+        url: 'https://www.tiktok.com/@user/video/123456',
+        platform: 'tiktok'
+    }), true);
+
+    const podcast = {
+        url: 'https://example.substack.com/p/episode-42',
+        platform: 'substack',
+        media: 'podcast'
+    };
+    assert.equal(isBlossomArchivableArticle(podcast), true);
+    assert.equal(isAudioPrimaryCapture(podcast), true);
+
+    const mp3 = { url: 'https://cdn.example.org/episodes/ep1.mp3' };
+    assert.equal(isBlossomArchivableArticle(mp3), true);
+    assert.equal(isAudioPrimaryCapture(mp3), true);
+});
+
+test('buildPendingDirectAssetJobs collects featured/body images and small assets, skipping already archived ones', () => {
+    const state = {
+        htmlDraft: '<p>Text</p><img src="https://cdn.example.com/chart.png" alt="Chart 1" /><img src="xray-figure:' + 'a'.repeat(64) + '" alt="Fig A" />',
+        article: {
+            url: 'https://example.substack.com/p/test',
+            platform: 'substack',
+            title: 'Test Essay',
+            featuredImage: 'https://cdn.example.com/cover.jpg',
+            evidence: { screenshot: 'data:image/png;base64,iVBORw0KGgo=' },
+            mediaArchive: [
+                { role: 'image', sha256: '1'.repeat(64), sourceRef: 'https://cdn.example.com/cover.jpg' }
+            ]
+        }
+    };
+    const jobs = buildPendingDirectAssetJobs(state, { skipArchived: true });
+    assert.deepEqual(jobs.map((j) => j.payload.kind), ['screenshot', 'image-url', 'figure']);
+    assert.equal(jobs[1].payload.url, 'https://cdn.example.com/chart.png', 'cover.jpg skipped because already archived');
 });

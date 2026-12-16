@@ -1,20 +1,18 @@
 // Blossom media & asset archiving flow — reader-side orchestration (Slices B.1–B.3).
 //
-// Pure state machine + injectable `io` (mirroring ./transcribe-flow.js):
-//   - Persists job handle under `xray:blossom:job:<mediaKey>` scoped by
-//     (quality, alsoTranscribe, transcribeProvider) so closing/reloading the
-//     reader resumes matching runs without hijacking archive-only jobs.
-//   - Integrates directly with X-Ray's existing Transcription system: honors
-//     configured engines & API keys, drives the Reader transcription banner
-//     while combined transcription runs, locks the standalone Transcribe button
-//     to prevent duplicate parallel runs, adopts diarized transcripts in the
-//     proper order (preserving mediaArchive), refreshes Speakers / Claim Drafts
-//     / Transcribe tooltip, and updates the session record for F5 reload safety.
-//   - Supports B.3 direct SW asset archiving (screenshots, PDF/EPUB source docs,
-//     extracted figures, article images, WebVTT transcript sidecars, local files)
-//     on ANY capture with zero companion needed.
-//   - Renders the embedded playable `<video>`/`<audio>` player via
-//     `./blossom-player.js` outside `.xr-article__body`.
+// UX policy:
+//   - Images and other small page assets (featured image, article images,
+//     extracted PDF/EPUB figures, captured screenshots, source PDFs/EPUBs,
+//     WebVTT transcripts) archive AUTOMATICALLY in the background (and finish
+//     before Publish) whenever `blossomArchiving` is enabled and a Blossom
+//     server is configured — zero modal nagging on text articles like Substack.
+//   - Large streamable video/audio binaries are ONLY offered (in the toolbar
+//     modal and pre-publish prompt) when the capture itself IS a primary
+//     video/audio capture (YouTube, TikTok, dedicated video hosts, direct
+//     media files, or explicitly declared video/podcast captures) — never on
+//     normal text articles that merely contain an embedded clip or audio player.
+//
+// Pure state machine + injectable `io` (mirroring ./transcribe-flow.js).
 
 import {
     BLOSSOM_JOB_PREFIX,
@@ -28,13 +26,17 @@ import { mediaKeyForUrl, youtubeVideoId } from '../shared/media-key.js';
 import { collectArticleImages } from '../shared/vision-notes.js';
 import { bytesToBase64 } from '../shared/vision-image.js';
 import { localBlockedByHealth } from '../shared/companion-status.js';
-import { cleanProviderError, providerPhrase, hasMediaSignal, transcribeSourceUrl } from './transcribe-flow.js';
+import { cleanProviderError, providerPhrase, isFetchableMediaUrl, transcribeSourceUrl } from './transcribe-flow.js';
 import { openBlossomStartModal, openBlossomConfirmModal } from './blossom-modal.js';
 import { renderBlossomPlayer } from './blossom-player.js';
 
 export const BLOSSOM_JOB_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const BLOSSOM_POLL_INTERVAL_MS = 2500;
 export const BLOSSOM_MAX_UNREACHABLE_POLLS = 5;
+
+const DIRECT_VIDEO_EXT_RE = /\.(mp4|m4v|webm|mov)$/i;
+const DIRECT_AUDIO_EXT_RE = /\.(mp3|m4a|aac|ogg|oga|opus|wav|flac)$/i;
+const VIDEO_WATCH_HOST_RE = /(?:^|\.)(?:vimeo\.com|rumble\.com|odysee\.com|dailymotion\.com|bitchute\.com)$/i;
 
 export function blossomJobRecordKey(mediaKey) {
     return BLOSSOM_JOB_PREFIX + String(mediaKey || '');
@@ -341,10 +343,43 @@ export function chromeBlossomIo(chromeApi, onProgress) {
     };
 }
 
-/** True when `article` carries streamable video/audio the companion can download. */
+/**
+ * True ONLY when `article` itself IS a primary streamable video or audio
+ * capture (YouTube, TikTok, dedicated video hosts, direct audio/video file
+ * URLs, or explicitly declared video/podcast captures).
+ *
+ * Deliberately excludes normal text articles (such as Substack essays or
+ * news posts) that merely contain an audio read-aloud player or an embedded
+ * clip in `mediaHints` — those should never pop up a video-archiving modal.
+ */
 export function isBlossomArchivableArticle(article) {
-    if (!article || !article.url) return false;
-    return article.platform === 'youtube' || !!youtubeVideoId(article.url) || hasMediaSignal(article);
+    if (!article || !article.url || !isFetchableMediaUrl(article.url)) return false;
+    if (article.platform === 'youtube' || !!youtubeVideoId(article.url)) return true;
+    if (article.platform === 'tiktok') return true;
+    if (article.contentType === 'video' || article.contentType === 'audio') return true;
+    if (article.media === 'video' || article.media === 'podcast') return true;
+    if (article.podcast && Object.keys(article.podcast).length > 0) return true;
+    try {
+        const parsed = new URL(article.url);
+        if (VIDEO_WATCH_HOST_RE.test(parsed.hostname)) return true;
+        const path = parsed.pathname || '';
+        if (DIRECT_VIDEO_EXT_RE.test(path) || DIRECT_AUDIO_EXT_RE.test(path)) return true;
+    } catch (_) { /* ignore */ }
+    return false;
+}
+
+/** True when a primary media capture is audio-only (podcast or direct audio file). */
+export function isAudioPrimaryCapture(article) {
+    if (!article) return false;
+    if (article.media === 'podcast' || article.contentType === 'audio') return true;
+    if (article.podcast && Object.keys(article.podcast).length > 0 && article.media !== 'video' && article.contentType !== 'video') {
+        return true;
+    }
+    try {
+        const path = new URL(String(article.url || '')).pathname || '';
+        if (DIRECT_AUDIO_EXT_RE.test(path)) return true;
+    } catch (_) { /* ignore */ }
+    return false;
 }
 
 /** Return the primary archived media entry on `article`, or null. */
@@ -353,18 +388,37 @@ export function primaryMediaArchiveOf(article) {
     return article.mediaArchive.find((e) => e && (e.role || 'primary') === 'primary' && e.sha256) || null;
 }
 
-function collectDirectCandidates(state) {
+/**
+ * Collect small page assets eligible for direct SW Blossom archiving
+ * (WebVTT transcript, screenshot, source PDF/EPUB, featured image, extracted
+ * figures, and inline article images).
+ */
+export function collectDirectCandidates(state) {
     const a = (state && state.article) || {};
     const body = (state && state.htmlDraft) || a.content || a.markdown || '';
     const isHtml = Boolean((state && state.htmlDraft) || a.content);
-    let images = [];
+    const seenImg = new Set();
+    const images = [];
+    const pushImg = (img) => {
+        if (!img || !img.ref) return;
+        const ref = String(img.ref).trim();
+        if (!ref || seenImg.has(ref)) return;
+        if (ref.startsWith('data:')) {
+            if (ref.length <= 300 || /^data:image\/svg\+xml/i.test(ref)) return;
+        } else if (!ref.startsWith('xray-figure:') && !/^https?:\/\//i.test(ref)) {
+            return;
+        }
+        seenImg.add(ref);
+        images.push({ ref, alt: img.alt || '', captionText: img.captionText || '' });
+    };
+
+    // Include hero/featured image on non-video articles (e.g. Substack cover art).
+    if (a.featuredImage && /^https?:\/\//i.test(a.featuredImage) && !isBlossomArchivableArticle(a)) {
+        pushImg({ ref: a.featuredImage, alt: a.title ? `Featured image: ${a.title}` : 'Featured image' });
+    }
     try {
-        images = collectArticleImages(body, { isHtml }).filter((img) => {
-            if (!img || !img.ref) return false;
-            if (img.ref.startsWith('data:')) return img.ref.length > 300;
-            return img.ref.startsWith('xray-figure:') || /^https?:\/\//i.test(img.ref);
-        });
-    } catch (_) { images = []; }
+        for (const img of collectArticleImages(body, { isHtml })) pushImg(img);
+    } catch (_) { /* keep featured image if any */ }
 
     const hasSourceDoc = Boolean(a.extraction && a.extraction.source_hash);
     const sourceDocLabel = a.extraction && a.extraction.source_format === 'epub'
@@ -377,6 +431,78 @@ function collectDirectCandidates(state) {
         sourceDocLabel,
         images
     };
+}
+
+/**
+ * Build the list of direct small-asset upload jobs for `article`, skipping
+ * anything already archived in `article.mediaArchive` when `skipArchived` is true.
+ */
+export function buildPendingDirectAssetJobs(state, {
+    skipArchived = true,
+    includeImages = true,
+    includeScreenshot = true,
+    includeSourceDoc = true,
+    includeTranscriptVtt = true,
+    explicitImages = null
+} = {}) {
+    const a = (state && state.article) || {};
+    const existing = Array.isArray(a.mediaArchive) ? a.mediaArchive.filter((e) => e && e.sha256) : [];
+    const hasRole = (role) => existing.some((e) => (e.role || 'primary') === role);
+    const archivedRefs = new Set(existing.map((e) => e.sourceRef).filter(Boolean));
+
+    const cand = collectDirectCandidates(state);
+    const jobs = [];
+
+    if (includeTranscriptVtt && cand.hasTranscriptVtt && (!skipArchived || !hasRole('transcript'))) {
+        const vttText = buildWebVttFromSegments(a.transcription.segments);
+        if (vttText) {
+            jobs.push({
+                label: 'transcript WebVTT',
+                payload: { kind: 'transcript-vtt', text: vttText, role: 'transcript', alt: 'Diarized transcript (WebVTT)' }
+            });
+        }
+    }
+    if (includeScreenshot && cand.hasScreenshot && (!skipArchived || !hasRole('screenshot'))) {
+        jobs.push({
+            label: 'screenshot',
+            payload: { kind: 'screenshot', dataUrl: a.evidence.screenshot, role: 'screenshot', alt: 'Captured page screenshot' }
+        });
+    }
+    if (includeSourceDoc && cand.hasSourceDoc && (!skipArchived || !hasRole('source-doc'))) {
+        jobs.push({
+            label: 'source document',
+            payload: {
+                kind: 'source-doc',
+                hash: a.extraction.source_hash,
+                role: 'source-doc',
+                alt: `Source ${a.extraction.source_format || 'document'}`
+            }
+        });
+    }
+    const imgs = explicitImages != null ? explicitImages : (includeImages ? cand.images : []);
+    for (const img of imgs) {
+        if (!img || !img.ref) continue;
+        const sourceRef = img.ref.startsWith('data:') ? 'data-inline' : img.ref;
+        if (skipArchived && archivedRefs.has(sourceRef)) continue;
+        if (img.ref.startsWith('xray-figure:')) {
+            const hash = img.ref.slice('xray-figure:'.length);
+            jobs.push({
+                label: img.alt || 'figure',
+                payload: { kind: 'figure', hash, role: 'figure', alt: img.alt || img.captionText || 'Extracted figure', sourceRef }
+            });
+        } else if (img.ref.startsWith('data:')) {
+            jobs.push({
+                label: img.alt || 'inline image',
+                payload: { kind: 'screenshot', dataUrl: img.ref, role: 'image', alt: img.alt || 'Embedded image', sourceRef }
+            });
+        } else if (/^https?:\/\//i.test(img.ref)) {
+            jobs.push({
+                label: img.alt || 'image',
+                payload: { kind: 'image-url', url: img.ref, role: 'image', alt: img.alt || img.captionText || 'Article image', sourceRef }
+            });
+        }
+    }
+    return jobs;
 }
 
 async function persistSessionArticle(chromeApi, captureId, article) {
@@ -393,8 +519,9 @@ async function persistSessionArticle(chromeApi, captureId, article) {
 }
 
 /**
- * Wire the reader's "📦 Archive…" button, embedded playable media player, and
- * optional pre-publish prompt (keeping reader/index.js tiny under rule 5).
+ * Wire the reader's "📦 Archive…" button, automatic background small-asset
+ * archiving, embedded playable media player, and pre-publish hook (for
+ * primary video/audio captures only).
  */
 export function createReaderBlossomController({
     chromeApi,
@@ -410,6 +537,7 @@ export function createReaderBlossomController({
 }) {
     let _cfg = { enabled: false, servers: [], quality: '720' };
     let _busy = false;
+    let _autoArchivePromise = null;
 
     const sendMsg = (msg) => new Promise((resolve) => {
         try {
@@ -438,13 +566,13 @@ export function createReaderBlossomController({
             buttonEl.title = `Archived to Blossom (${existing.sha256.slice(0, 12)}…) — click to archive more assets or re-archive`;
         } else if (archive.length > 0) {
             buttonEl.textContent = `📦 Archived (${archive.length})`;
-            buttonEl.title = `${archive.length} Blossom asset${archive.length === 1 ? '' : 's'} attached — click to archive more`;
+            buttonEl.title = `${archive.length} Blossom asset${archive.length === 1 ? '' : 's'} archived — click to attach local files or manage assets`;
         } else if (isBlossomArchivableArticle(art)) {
-            buttonEl.textContent = '📦 Archive media…';
+            buttonEl.textContent = isAudioPrimaryCapture(art) ? '📦 Archive audio…' : '📦 Archive video…';
             buttonEl.title = 'Archive video/audio and page assets to NOSTR Blossom (BUD-01/02)';
         } else {
             buttonEl.textContent = '📦 Archive assets…';
-            buttonEl.title = 'Archive page images, PDF/EPUB, screenshot, or local files to NOSTR Blossom';
+            buttonEl.title = 'Images & small media archive automatically; click to attach local files';
         }
     };
 
@@ -492,6 +620,60 @@ export function createReaderBlossomController({
         };
     };
 
+    /**
+     * Silently auto-archive any unarchived small page assets (images, figures,
+     * screenshots, source PDF/EPUB, WebVTT transcript) to the primary enabled
+     * Blossom server. Safe to call on capture open and again right before Publish
+     * (idempotent; skips already-archived assets).
+     */
+    const autoArchiveSmallAssets = async () => {
+        if (_autoArchivePromise) return _autoArchivePromise;
+        const run = (async () => {
+            const st = getState();
+            if (!st || st.readOnlyOpen || !st.article) return { uploaded: 0 };
+            const cfg = await loadConfig();
+            const activeServers = cfg.servers.filter((s) => s && s.enabled !== false);
+            if (!cfg.enabled || activeServers.length === 0) return { uploaded: 0 };
+
+            const jobs = buildPendingDirectAssetJobs(st, { skipArchived: true });
+            if (jobs.length === 0) return { uploaded: 0 };
+
+            const io = chromeBlossomIo(chromeApi, () => {});
+            const targetServers = [activeServers[0]];
+            let uploaded = 0;
+
+            for (let i = 0; i < jobs.length; i++) {
+                const job = jobs[i];
+                if (buttonEl && !_busy) {
+                    buttonEl.textContent = `⏳ Archiving ${i + 1}/${jobs.length}…`;
+                }
+                const resp = await io.uploadBlob({
+                    ...job.payload,
+                    servers: targetServers,
+                    captureId: st.id || null
+                });
+                if (resp && resp.ok && resp.entry) {
+                    uploaded++;
+                    st.article.mediaArchive = upsertMediaArchiveEntry(st.article.mediaArchive, resp.entry);
+                    if (resp.entry.role === 'screenshot' && isPublicBlossomUrl(resp.entry.url)) {
+                        st.article.evidence = { ...(st.article.evidence || {}), screenshotUrl: resp.entry.url };
+                    }
+                }
+            }
+
+            if (uploaded > 0) {
+                await saveArchivedArticle(st.article);
+                await persistSessionArticle(chromeApi, st.id, st.article);
+                renderPlayer();
+            }
+            if (!_busy) refreshButtonLabel();
+            return { uploaded };
+        })();
+
+        _autoArchivePromise = run.finally(() => { _autoArchivePromise = null; });
+        return _autoArchivePromise;
+    };
+
     const executeArchive = async (choice) => {
         const st = getState();
         if (!st || !st.article) return { ok: false, error: 'No article loaded' };
@@ -510,12 +692,15 @@ export function createReaderBlossomController({
             return { ok: false, error: 'Transcription already running' };
         }
 
+        // Let any background small-asset upload settle before mutating mediaArchive.
+        if (_autoArchivePromise) {
+            try { await _autoArchivePromise; } catch (_) { /* ignore */ }
+        }
+
         const targetServers = [server, ...mirrorServers].filter((s) => s && s.url);
         _busy = true;
         if (buttonEl) buttonEl.disabled = true;
 
-        // Park the standalone Transcribe controls while a combined archive+transcribe runs
-        // so the user cannot start two competing transcription jobs on the same capture.
         const txBtn = alsoTranscribe && typeof document !== 'undefined' ? document.getElementById('xr-transcribe') : null;
         const txCaret = alsoTranscribe && typeof document !== 'undefined' ? document.getElementById('xr-transcribe-engine') : null;
         const txBtnOrigLabel = txBtn ? txBtn.textContent : '';
@@ -538,7 +723,7 @@ export function createReaderBlossomController({
         let adoptedTxSummary = '';
 
         try {
-            // 1. Companion two-phase streamable media archive (if selected).
+            // 1. Companion two-phase streamable media archive (if selected on a primary media capture).
             if (archiveMedia && isBlossomArchivableArticle(st.article)) {
                 if (buttonEl) buttonEl.textContent = '⏳ Preparing media…';
                 if (alsoTranscribe && typeof setTranscribeBanner === 'function') {
@@ -563,13 +748,10 @@ export function createReaderBlossomController({
                     clearTranscribeBanner();
                 }
 
-                // Attach primary mediaArchive FIRST (when upload succeeded) so adoptTranscript's
-                // ArchiveCache save + renderReader() include BOTH the video and the transcript!
                 if (mediaRes && mediaRes.ok && mediaRes.entry) {
                     st.article.mediaArchive = upsertMediaArchiveEntry(st.article.mediaArchive, mediaRes.entry);
                 }
 
-                // Adopt any freshly produced diarized transcript (even if user cancelled upload).
                 if (mediaRes && mediaRes.transcription && typeof adoptTranscript === 'function') {
                     try {
                         await adoptTranscript(mediaRes.transcription);
@@ -601,54 +783,15 @@ export function createReaderBlossomController({
                 }
             }
 
-            // 2. Direct SW asset uploads (Slice B.3 + B.2 WebVTT transcript sidecar).
-            const directJobs = [];
-            if (direct.transcriptVtt && st.article.transcription && Array.isArray(st.article.transcription.segments) && st.article.transcription.segments.length > 0) {
-                const vttText = buildWebVttFromSegments(st.article.transcription.segments);
-                if (vttText) {
-                    directJobs.push({
-                        label: 'transcript WebVTT',
-                        payload: { kind: 'transcript-vtt', text: vttText, role: 'transcript', alt: 'Diarized transcript (WebVTT)' }
-                    });
-                }
-            }
-            if (direct.screenshot && st.article.evidence && st.article.evidence.screenshot) {
-                directJobs.push({
-                    label: 'screenshot',
-                    payload: { kind: 'screenshot', dataUrl: st.article.evidence.screenshot, role: 'screenshot', alt: 'Captured page screenshot' }
-                });
-            }
-            if (direct.sourceDoc && st.article.extraction && st.article.extraction.source_hash) {
-                directJobs.push({
-                    label: 'source document',
-                    payload: {
-                        kind: 'source-doc',
-                        hash: st.article.extraction.source_hash,
-                        role: 'source-doc',
-                        alt: `Source ${st.article.extraction.source_format || 'document'}`
-                    }
-                });
-            }
-            for (const img of (direct.images || [])) {
-                if (!img || !img.ref) continue;
-                if (img.ref.startsWith('xray-figure:')) {
-                    const hash = img.ref.slice('xray-figure:'.length);
-                    directJobs.push({
-                        label: img.alt || 'figure',
-                        payload: { kind: 'figure', hash, role: 'figure', alt: img.alt || img.captionText || 'Extracted figure', sourceRef: img.ref }
-                    });
-                } else if (img.ref.startsWith('data:')) {
-                    directJobs.push({
-                        label: img.alt || 'inline image',
-                        payload: { kind: 'screenshot', dataUrl: img.ref, role: 'image', alt: img.alt || 'Embedded image', sourceRef: 'data-inline' }
-                    });
-                } else if (/^https?:\/\//i.test(img.ref)) {
-                    directJobs.push({
-                        label: img.alt || 'image',
-                        payload: { kind: 'image-url', url: img.ref, role: 'image', alt: img.alt || img.captionText || 'Article image', sourceRef: img.ref }
-                    });
-                }
-            }
+            // 2. Direct SW asset uploads (Slice B.3 + B.2 WebVTT transcript sidecar + local files).
+            const directJobs = buildPendingDirectAssetJobs(st, {
+                skipArchived: false,
+                includeTranscriptVtt: Boolean(direct.transcriptVtt),
+                includeScreenshot: Boolean(direct.screenshot),
+                includeSourceDoc: Boolean(direct.sourceDoc),
+                includeImages: Array.isArray(direct.images) && direct.images.length > 0,
+                explicitImages: Array.isArray(direct.images) ? direct.images : []
+            });
             for (const file of (direct.files || [])) {
                 if (!file) continue;
                 const buf = await file.arrayBuffer();
@@ -729,6 +872,14 @@ export function createReaderBlossomController({
         buttonEl.hidden = false;
         buttonEl.disabled = false;
         refreshButtonLabel();
+
+        // Automatically archive images & small page assets in the background
+        // whenever Blossom archiving is enabled and a server is configured.
+        const activeServers = cfg.servers.filter((s) => s && s.enabled !== false);
+        if (activeServers.length > 0) {
+            autoArchiveSmallAssets().catch(() => {});
+        }
+
         buttonEl.onclick = async () => {
             if (_busy) return;
             const latest = await loadConfig();
@@ -741,7 +892,7 @@ export function createReaderBlossomController({
             const choice = await openBlossomStartModal({
                 article: art,
                 servers: latest.servers,
-                defaultQuality: latest.quality,
+                defaultQuality: isAudioPrimaryCapture(art) ? 'audio' : latest.quality,
                 existingArchive: primaryMediaArchiveOf(art),
                 existingCount: archive.length,
                 hasStreamable,
@@ -756,18 +907,32 @@ export function createReaderBlossomController({
         };
     };
 
+    /**
+     * Pre-publish hook:
+     *   1. Always finish auto-archiving any pending images / small page assets
+     *      silently (no modal!) when Blossom archiving is enabled.
+     *   2. ONLY prompt with the video/audio archive modal when this capture is
+     *      genuinely a primary video or audio capture (YouTube, TikTok, podcast,
+     *      direct media file) whose primary binary has not been archived yet.
+     */
     const maybeArchiveBeforePublish = async () => {
         const st = getState();
-        if (!st || st.readOnlyOpen || !isBlossomArchivableArticle(st.article)) return true;
-        if (primaryMediaArchiveOf(st.article)) return true;
+        if (!st || st.readOnlyOpen || !st.article) return true;
         const cfg = await loadConfig();
         const activeServers = cfg.servers.filter((s) => s && s.enabled !== false);
         if (!cfg.enabled || activeServers.length === 0) return true;
 
+        // 1. Silently archive any remaining images / small media assets first.
+        try { await autoArchiveSmallAssets(); } catch (_) { /* best-effort; never block publish */ }
+
+        // 2. Prompt ONLY for genuine primary video/audio captures not yet archived.
+        if (!isBlossomArchivableArticle(st.article)) return true;
+        if (primaryMediaArchiveOf(st.article)) return true;
+
         const choice = await openBlossomStartModal({
             article: st.article,
             servers: activeServers,
-            defaultQuality: cfg.quality,
+            defaultQuality: isAudioPrimaryCapture(st.article) ? 'audio' : cfg.quality,
             existingArchive: null,
             hasStreamable: true,
             mode: 'publish'
@@ -778,5 +943,5 @@ export function createReaderBlossomController({
         return !!res.ok;
     };
 
-    return { setup, maybeArchiveBeforePublish, refreshButtonLabel, renderPlayer };
+    return { setup, maybeArchiveBeforePublish, refreshButtonLabel, renderPlayer, autoArchiveSmallAssets };
 }

@@ -69,6 +69,7 @@ function ensureStyles() {
     --xr-b-link: #5b21b6;
   }
 }
+.xr-blossom [hidden] { display: none !important; }
 .xr-blossom__backdrop { position: absolute; inset: 0; background: rgba(6, 8, 12, 0.68); }
 .xr-blossom__card {
   position: relative; z-index: 1; width: min(560px, 94vw); max-height: 88vh; overflow: auto;
@@ -236,7 +237,9 @@ export function openBlossomStartModal({
         card.setAttribute('aria-modal', 'true');
 
         const titleText = mode === 'publish'
-            ? 'Archive media to Blossom before publishing?'
+            ? (initialQuality === 'audio'
+                ? 'Archive audio to Blossom before publishing?'
+                : 'Archive video to Blossom before publishing?')
             : (hasStreamable ? 'Archive media & assets to Blossom' : 'Archive page assets to Blossom');
         card.appendChild(el('h3', 'xr-blossom__title', titleText));
         card.appendChild(el('p', 'xr-blossom__hint',

@@ -43,6 +43,7 @@ from . import config
 from .download import (
     _check_duration_after_download,
     _check_duration_before_download,
+    patch_yt_dlp_extractors,
     yt_dlp_base_opts,
 )
 from .providers import http as provider_http
@@ -312,6 +313,7 @@ def download_media(url: str, tmp_dir: Path, quality: str, emit: Emit) -> "tuple[
     """Probe metadata, enforce duration cap, and download media via yt-dlp."""
     import yt_dlp
 
+    patch_yt_dlp_extractors()
     q = normalize_quality(quality)
     emit({"stage": "downloading", "progress": 0.0})
 
