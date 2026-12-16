@@ -70,6 +70,7 @@ function ensurePlayerStyles() {
     --xr-bp-err-border: #f59e0b;
   }
 }
+.xr-bplayer [hidden] { display: none !important; }
 .xr-bplayer__stage { background: #0c0e14; display: flex; align-items: center; justify-content: center; }
 .xr-bplayer__video { width: 100%; max-height: 540px; display: block; background: #000; }
 .xr-bplayer__audio-wrap { padding: 14px 16px; background: var(--xr-bp-surface); }
@@ -260,9 +261,11 @@ export function renderBlossomPlayer(hostEl, article, configuredServers = [], { b
 
     if (others.length > 0) {
         const details = el('details', 'xr-bplayer__assets');
-        details.open = !primary;
+        // Keep the assets strip compact/collapsed by default so text articles
+        // (e.g. Substack with auto-archived images) stay uncluttered above the body.
+        details.open = false;
         details.appendChild(el('summary', null,
-            `📦 Archived Blossom assets (${others.length})`));
+            `📦 Archived to Blossom (${others.length} asset${others.length === 1 ? '' : 's'})`));
         const list = el('div', 'xr-bplayer__asset-list');
         for (const item of others) {
             const row = el('div', 'xr-bplayer__asset-row');

@@ -13,6 +13,7 @@ providers.
 
 import json
 import logging
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -143,6 +144,57 @@ def yt_dlp_base_opts(url: str) -> dict:
     return opts
 
 
+_SUBSTACK_PRELOADS_SCRIPT_RE = re.compile(
+    r'<script\b[^>]*\bid=["\']preloads-json["\'][^>]*>(.*?)</script>',
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def extract_substack_preloads_json(webpage: str) -> Optional[str]:
+    """Return raw JSON from Substack's ``<script id="preloads-json">`` tag.
+
+    Substack moved ``window._preloads`` from an inline ``JSON.parse("...")``
+    string literal to ``JSON.parse(document.querySelector(
+    'script#preloads-json[type="application/json"]').textContent)``, breaking
+    yt-dlp's ``SubstackIE._real_extract`` (``Unable to extract json string``)
+    through at least yt-dlp 2026.12.12.
+    """
+    match = _SUBSTACK_PRELOADS_SCRIPT_RE.search(webpage or "")
+    if not match:
+        return None
+    payload = match.group(1).strip()
+    return payload or None
+
+
+def patch_yt_dlp_extractors() -> None:
+    """Apply runtime compatibility shims to yt-dlp extractors (idempotent).
+
+    Kept function-local so importing this module never pulls in ``yt_dlp``.
+    Tries yt-dlp's built-in extraction first, so once upstream yt-dlp ships a
+    fix this shim becomes a harmless no-op.
+    """
+    from yt_dlp.extractor.substack import SubstackIE
+    from yt_dlp.utils import ExtractorError
+
+    if getattr(SubstackIE._search_json, "_xray_substack_preloads_patched", False):
+        return
+
+    orig_search_json = SubstackIE._search_json
+
+    def _patched_search_json(self, start_pattern, string, name, video_id, **kwargs):
+        try:
+            return orig_search_json(self, start_pattern, string, name, video_id, **kwargs)
+        except ExtractorError:
+            if name == "json string" and "_preloads" in str(start_pattern):
+                payload = extract_substack_preloads_json(string)
+                if payload is not None:
+                    return payload
+            raise
+
+    _patched_search_json._xray_substack_preloads_patched = True
+    SubstackIE._search_json = _patched_search_json
+
+
 def download_audio(url: str, tmp_dir: Path, emit: Emit) -> "tuple[dict, Path]":
     """Probe metadata, enforce the duration cap, download bestaudio.
 
@@ -151,6 +203,7 @@ def download_audio(url: str, tmp_dir: Path, emit: Emit) -> "tuple[dict, Path]":
     """
     import yt_dlp
 
+    patch_yt_dlp_extractors()
     emit({"stage": "downloading", "progress": 0.0})
 
     base_opts = yt_dlp_base_opts(url)

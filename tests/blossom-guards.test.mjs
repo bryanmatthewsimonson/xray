@@ -84,3 +84,12 @@ test('guard: Blossom UI stylesheets use real X-Ray theme tokens and define light
             `${rel} must set color-scheme for both dark and light modes`);
     }
 });
+
+
+test('guard: Blossom overlays and players force [hidden] { display: none !important }', () => {
+    for (const rel of ['src/reader/blossom-modal.js', 'src/reader/blossom-player.js']) {
+        const src = readFileSync(join(REPO_ROOT, rel), 'utf8');
+        assert.match(src, /\[hidden\]\s*\{\s*display:\s*none\s*!important/,
+            `${rel} must enforce [hidden] { display: none !important } so display:flex boxes actually hide`);
+    }
+});
