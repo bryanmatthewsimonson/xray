@@ -31,6 +31,7 @@ import { ASSESSMENT_LABEL_NAMESPACE } from '../../src/shared/assessment-taxonomy
 import { serializeEntityForSync, deserializeEntityFromSync } from '../../src/shared/entity-sync.js';
 import { Crypto } from '../../src/shared/crypto.js';
 import { stripMetadataHeader, articleHash } from '../../src/shared/audit/article-hash.js';
+import { parseBlossomServerListEvent } from '../../src/shared/blossom.js';
 
 const tag = (ev, name) => (ev.tags.find((t) => t[0] === name) || [])[1] ?? null;
 const tags = (ev, name) => ev.tags.filter((t) => t[0] === name);
@@ -318,7 +319,22 @@ export const PARSERS = {
         ['challenge tag', tag(ev, 'challenge'), f.inputs.challenge],
         ['empty content', ev.content, ''],
         ['user-signed', ev.pubkey, f.inputs.userPubkey]
-    ] })
+    ] }),
+    '24242-blossom-auth': (f, ev) => ({ parsed: { action: tag(ev, 't'), sha256: tag(ev, 'x'), expiration: tag(ev, 'expiration') }, checks: [
+        ['t action tag', tag(ev, 't'), f.inputs.action],
+        ['x sha256 tag', tag(ev, 'x'), f.inputs.sha256],
+        ['expiration tag', tag(ev, 'expiration'), String(f.createdAt + f.inputs.expirationSec)],
+        ['content', ev.content, f.inputs.content],
+        ['user-signed', ev.pubkey, f.inputs.userPubkey]
+    ] }),
+    '10063-blossom-server-list': (f, ev) => {
+        const urls = parseBlossomServerListEvent(ev);
+        return { parsed: urls, checks: [
+            ['public https servers only (loopback omitted)', urls, ['https://example.com', 'https://example.org']],
+            ['empty content', ev.content, ''],
+            ['user-signed', ev.pubkey, f.inputs.userPubkey]
+        ] };
+    }
 };
 
 /** The three aggregation-only 1985 mirrors share the feed row reader. */

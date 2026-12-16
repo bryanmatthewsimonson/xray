@@ -21,6 +21,7 @@ import { Signer } from '../shared/signer.js';
 import { gatePublish, relayPublishTransport } from '../shared/publish-gate.js';
 import { getArticle } from '../shared/archive-cache.js';
 import { openArchivedInReader } from './open-archived.js';
+import { renderPortalBlossomSection } from './blossom-view.js';
 
 // Audit section (13.7): every run anchored to this article —
 // side-by-side, never averaged (PHILOSOPHY P8) — with module results
@@ -536,6 +537,12 @@ export function renderInspector(host, item, { status = 'no-ledger', onClose, aud
         }
     }
     host.appendChild(actions);
+
+    // Blossom media archive (Slices B.1–B.4): playable preview, HEAD health,
+    // and one-click local -> remote (e.g. Cloudflare R2) mirroring.
+    if (item.kind === 30023) {
+        renderPortalBlossomSection(host, item);
+    }
 
     // 13.7: the audit record for articles, when any run anchors here.
     if (audit && audit.runs && audit.runs.length > 0) {

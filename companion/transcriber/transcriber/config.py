@@ -76,6 +76,19 @@ QUEUE_MAX: int = 10  # queued jobs beyond this get HTTP 429
 # Cloud jobs hold no GPU, so a few may run at once; local jobs stay
 # strictly serialized regardless (the VRAM discipline).
 CLOUD_CONCURRENCY: int = _int_env("TRANSCRIBER_CLOUD_CONCURRENCY", 3)
+# Media-archive jobs (yt-dlp + faststart remux + Blossom upload) run in
+# their own pool so large video downloads/uploads never block GPU jobs.
+MEDIA_CONCURRENCY: int = _int_env("TRANSCRIBER_MEDIA_CONCURRENCY", 2)
+# Seconds a prepared video waits in `awaiting_auth` before its temp file
+# is automatically swept from disk.
+MEDIA_AUTH_TTL_S: int = _int_env("TRANSCRIBER_MEDIA_AUTH_TTL_S", 1800)
+# Opt-in allowance for private LAN Blossom servers (e.g. 192.168.x.x /
+# *.local). Loopback (127.0.0.1 / localhost / ::1) is always allowed for
+# local self-hosted Blossom; public hosts always require https://.
+ALLOW_LAN_BLOSSOM: bool = (
+    os.environ.get("TRANSCRIBER_ALLOW_LAN_BLOSSOM", "").strip().lower()
+    in ("1", "true", "yes")
+)
 
 
 def _base_dir() -> Path:

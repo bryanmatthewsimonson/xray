@@ -277,6 +277,134 @@ export async function getJobStatus(jobId, { port, fetchFn = fetch } = {}) {
 }
 
 /**
+ * POST /media/prepare — Phase A of two-phase Blossom archival (download,
+ * faststart remux, ffprobe, streaming SHA-256, plus optional Slice-B.2
+ * combined transcription on the already-downloaded audio). Capability-gated
+ * on `/health` reporting `media_archive: true` (and `media_archive_v2: true`
+ * when `alsoTranscribe` is requested).
+ */
+export async function prepareMediaArchive(
+    mediaUrl,
+    { quality = '720', alsoTranscribe = false, provider = null, port, fetchFn = fetch } = {}
+) {
+    const probe = await companionFetch('/health', { port, fetchFn, timeoutMs: 3000 });
+    if (probe.ok && !(probe.body && probe.body.media_archive)) {
+        return {
+            ok: false,
+            error: 'This companion service does not support Blossom media archiving yet. '
+                + 'If you already updated X-Ray, RESTART the companion service; otherwise git pull, '
+                + 'run `uv sync` in companion/transcriber/, and restart it.'
+        };
+    }
+    const body = { url: String(mediaUrl || ''), quality: String(quality || '720') };
+    if (alsoTranscribe) {
+        if (probe.ok && !(probe.body && probe.body.media_archive_v2)) {
+            return {
+                ok: false,
+                error: 'Restart your companion service (`uv run xray-transcriber`) to enable combined download + transcription.'
+            };
+        }
+        body.also_transcribe = true;
+        const mapDirectToCompanion = (val) => {
+            const s = String(val || '').trim().toLowerCase();
+            if (s === 'assemblyai-direct') return 'assemblyai';
+            if (s === 'deepgram-direct') return 'deepgram';
+            return s;
+        };
+        let chosen = null;
+        if (provider != null && provider !== '') {
+            chosen = normalizeEngine(mapDirectToCompanion(provider));
+        } else {
+            const res = await storageGet([TRANSCRIBER_ENGINE_STORAGE]);
+            const stored = res[TRANSCRIBER_ENGINE_STORAGE];
+            chosen = (stored == null || stored === '') ? null : normalizeEngine(mapDirectToCompanion(stored));
+        }
+        if (chosen === 'ask') chosen = null;
+        if (chosen) {
+            body.provider = chosen;
+            if (chosen !== 'local') {
+                const apiKey = await storedProviderKey(chosen);
+                if (!apiKey) {
+                    const label = chosen === 'assemblyai' ? 'AssemblyAI' : 'Deepgram';
+                    return {
+                        ok: false,
+                        missingKey: chosen,
+                        error: `No ${label} API key saved. Add one in Settings → Advanced → Transcription, or pick a different engine.`
+                    };
+                }
+                body.api_key = apiKey;
+            }
+        }
+    }
+    const res = await companionFetch('/media/prepare', {
+        port,
+        fetchFn,
+        init: {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(body)
+        }
+    });
+    if (!res.ok) return res;
+    const jobId = res.body && res.body.job_id;
+    if (!jobId) return { ok: false, error: 'Companion returned no media job id.' };
+    return {
+        ok: true,
+        jobId,
+        quality: (res.body && res.body.quality) || quality,
+        status: (res.body && res.body.status) || 'queued'
+    };
+}
+
+/**
+ * POST /media/jobs/<id>/upload — Phase B of two-phase Blossom archival.
+ * Passes the already-signed single-hash BUD-02 Authorization header
+ * (never a private key) so the companion can stream from disk to Blossom
+ * (and optional mirror servers in Slice B.2).
+ */
+export async function uploadPreparedMedia(
+    jobId,
+    serverUrl,
+    authorization,
+    { mirrors = null, port, fetchFn = fetch } = {}
+) {
+    if (!jobId) return { ok: false, error: 'missing job id' };
+    const payload = {
+        server_url: String(serverUrl || ''),
+        authorization: String(authorization || '')
+    };
+    if (Array.isArray(mirrors) && mirrors.length > 0) {
+        payload.mirrors = mirrors.map((m) => ({
+            server_url: String(m.serverUrl || m.server_url || ''),
+            authorization: String(m.authorization || authorization || '')
+        }));
+    }
+    const res = await companionFetch(`/media/jobs/${encodeURIComponent(jobId)}/upload`, {
+        port,
+        fetchFn,
+        init: {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(payload)
+        }
+    });
+    if (!res.ok) return res;
+    return { ok: true, jobId, status: (res.body && res.body.status) || 'queued' };
+}
+
+/** POST /jobs/<id>/cancel — cancel an active or awaiting_auth job and sweep temp files. */
+export async function cancelCompanionJob(jobId, { port, fetchFn = fetch } = {}) {
+    if (!jobId) return { ok: false, error: 'missing job id' };
+    const res = await companionFetch(`/jobs/${encodeURIComponent(jobId)}/cancel`, {
+        port,
+        fetchFn,
+        init: { method: 'POST' }
+    });
+    if (!res.ok) return res;
+    return { ok: true, status: (res.body && res.body.status) || 'cancelled' };
+}
+
+/**
  * GET /health with a short timeout — the reachability probe.
  *
  * With `probeAuth`, follows a healthy answer with one authenticated

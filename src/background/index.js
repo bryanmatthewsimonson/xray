@@ -28,6 +28,7 @@ import { fetchSubstackPost, fetchSubstackComments } from '../shared/platforms/su
 import { handleScreenshotCapture } from '../shared/screenshot.js';
 import { runAuditModulePass, getLlmConfig, runLensPass, getLensConfig, getCorpusConfig, runExtractPass, runVisionPass, getVisionConfig } from '../shared/llm-client.js';
 import { respondLlmJob, fromExtensionPage } from './llm-jobs.js';
+import { respondBlossom } from './blossom-handlers.js';
 import { respondLlmModels } from './llm-models.js';
 import { putSessionArticle } from '../shared/session-articles.js';
 import { getSourceDocument } from '../shared/archive-cache.js';
@@ -816,6 +817,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message.type === 'xray:llm:job:status') return respondLlmJob('status', message, sendResponse, sender);
     if (message.type === 'xray:llm:job:find') return respondLlmJob('find', message, sendResponse, sender);
     if (message.type === 'xray:llm:job:ack') return respondLlmJob('ack', message, sendResponse, sender);
+
+    // Extension pages → worker: Blossom binary media archiving (Slice B.1).
+    if (message.type === 'xray:blossom:config') return respondBlossom('config', message, sendResponse, sender);
+    if (message.type === 'xray:blossom:probe') return respondBlossom('probe', message, sendResponse, sender);
+    if (message.type === 'xray:blossom:prepare') return respondBlossom('prepare', message, sendResponse, sender);
+    if (message.type === 'xray:blossom:status') return respondBlossom('status', message, sendResponse, sender);
+    if (message.type === 'xray:blossom:head') return respondBlossom('head', message, sendResponse, sender);
+    if (message.type === 'xray:blossom:upload') return respondBlossom('upload', message, sendResponse, sender);
+    if (message.type === 'xray:blossom:cancel') return respondBlossom('cancel', message, sendResponse, sender);
+    if (message.type === 'xray:blossom:uploadBlob') return respondBlossom('uploadBlob', message, sendResponse, sender);
+    if (message.type === 'xray:blossom:mirror') return respondBlossom('mirror', message, sendResponse, sender);
+    if (message.type === 'xray:blossom:syncServers') return respondBlossom('syncServers', message, sendResponse, sender);
     if (message.type === 'xray:llm:corpus-config') {
         getCorpusConfig().then(
             (cfg) => sendResponse({ ok: true, ...cfg }),

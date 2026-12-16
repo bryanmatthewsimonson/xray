@@ -54,6 +54,7 @@ import { Storage } from './storage.js';
 import { WORKSPACE_CONTENT_KEYS, StoreRefusedError } from './workspace-keys.js';
 import { LLM_KEY_STORAGE, LLM_DISCOVERED_MODELS_STORAGE } from './llm-prompts.js';
 import { isLlmJobKey } from './llm-jobs.js';
+import { isBlossomJobKey } from './blossom.js';
 import {
     TRANSCRIBER_TOKEN_STORAGE, ASSEMBLYAI_KEY_STORAGE, DEEPGRAM_KEY_STORAGE
 } from './transcriber-client.js';
@@ -140,7 +141,7 @@ const EXCLUDED_STORAGE_KEYS = [...CREDENTIAL_STORAGE_KEYS, 'workspaces', 'active
 // either — a file can't smuggle a "finished" result into the pickup
 // path.
 function isExcludedStorageKey(key) {
-    return EXCLUDED_STORAGE_KEYS.includes(key) || isLlmJobKey(key);
+    return EXCLUDED_STORAGE_KEYS.includes(key) || isLlmJobKey(key) || isBlossomJobKey(key);
 }
 
 // Keys holding PRIVATE KEY material, dropped from a shareable copy.

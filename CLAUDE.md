@@ -110,7 +110,8 @@ extension approves in-context.
 `xray:youtube:fetchTranscript`, `xray:screenshot:capture`,
 `xray:llm:job:{start,status,find,ack}`, `xray:llm:models`, `xray:audit:module`,
 `xray:transcribe:{start,status,config,ping,claims}`,
-`xray:transcribe:direct:{start,status}`, `xray:vision:describe`). When adding a cross-context
+`xray:transcribe:direct:{start,status}`, `xray:vision:describe`,
+`xray:blossom:{config,probe,prepare,status,head,upload,cancel,uploadBlob,mirror,syncServers}`). When adding a cross-context
 call, add an `xray:*` message rather than reaching across contexts directly.
 **A pass that can run past a few minutes must be a job, never a single
 held-open message** — the transcribe and LLM-job families are the precedents.

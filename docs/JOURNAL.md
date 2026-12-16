@@ -36,6 +36,8 @@ the entry's heading anchor in its monthly file.
 
 ## 2026-12
 
+- **2026-12-15** — [Blossom binary archiving complete (Slices B.1–B.4 + embedded Reader/Portal player)](journal/2026-12.md#2026-12-15--blossom-binary-archiving-complete-slices-b1b4--embedded-readerportal-player) · implementation, media, blossom, reader, portal, companion, wire-format
+- **2026-12-15** — [Blossom binary media archiving kickoff (Slice B.0): protocol, hosting posture, quality presets, and one-way doors](journal/2026-12.md#2026-12-15--blossom-binary-media-archiving-kickoff-slice-b0-protocol-hosting-posture-quality-presets-and-one-way-doors) · design, architecture, media, blossom, wire-format, rag
 - **2026-12-15** — [Bidirectional Relay Sync, Single-Pubkey Consolidation (kind 30071), and Predecessor NAC Sync](journal/2026-12.md#2026-12-15--bidirectional-relay-sync-single-pubkey-consolidation-kind-30071-and-predecessor-nac-sync) · sync, nostr, identity, wire-format, portal, relays
 - **2026-12-14** — [Undo case-bound workspaces: one unified archive for RAG-primary selection](journal/2026-12.md#2026-12-14--undo-case-bound-workspaces-one-unified-archive-for-rag-primary-selection) · design, architecture, store, portal, reader
 

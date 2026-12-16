@@ -227,3 +227,116 @@ def cookies_allowed_for(url: str, allowed_hosts: str) -> bool:
         if h.strip()
     }
     return host in allowed
+
+
+_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+def _classify_ip(ip) -> str:
+    """Classify one IP address (unwrapping NAT64 / IPv4-mapped) as one of:
+    'loopback', 'private', 'global', or 'forbidden' (link-local, metadata,
+    multicast, unspecified, reserved)."""
+    target = ip
+    embedded = _embedded_ipv4(ip)
+    if embedded is not None:
+        target = embedded
+    elif isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        target = ip.ipv4_mapped
+    if target.is_link_local or target.is_multicast or target.is_unspecified:
+        return "forbidden"
+    if target.is_loopback:
+        return "loopback"
+    if target.is_global:
+        return "global"
+    if target.is_private:
+        return "private"
+    return "forbidden"
+
+
+def validate_blossom_url(
+    url: str,
+    *,
+    allow_lan: bool = False,
+    resolver=None,
+) -> str:
+    """Validate and normalize a user-configured Blossom server base URL.
+
+    Security contract (docs/BLOSSOM_ARCHIVING_KICKOFF.md §7, THREAT_MODEL B14):
+    - Embedded credentials are always refused.
+    - Link-local / cloud metadata (169.254.0.0/16, fe80::/10), multicast,
+      and unspecified addresses are ALWAYS refused (even with allow_lan).
+    - Loopback (127.0.0.1, localhost, [::1]) permits http:// and https://
+      out of the box for local self-hosted Blossom servers.
+    - Private LAN (RFC1918 / *.local) requires allow_lan=True (opt-in via
+      TRANSCRIBER_ALLOW_LAN_BLOSSOM=1); permits http:// or https://.
+    - Public/global hosts require https:// (never cleartext http://).
+    """
+    candidate = str(url or "").strip()
+    if not candidate:
+        raise ValueError("no Blossom server URL given")
+    parsed = _safe_parse(candidate)
+    if parsed is None:
+        raise ValueError("Blossom server URL is not valid")
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in ("http", "https"):
+        raise ValueError("Blossom server URL must use https:// (or http:// for loopback)")
+    if parsed.username or parsed.password:
+        raise ValueError("Blossom server URLs with embedded credentials are not accepted")
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if not host:
+        raise ValueError("Blossom server URL has no host")
+
+    # Determine address classes for every resolved IP.
+    classes = set()
+    if host in _LOOPBACK_HOSTS:
+        classes.add("loopback")
+    else:
+        try:
+            literal_ip = ipaddress.ip_address(host)
+        except ValueError:
+            literal_ip = None
+        if literal_ip is not None:
+            classes.add(_classify_ip(literal_ip))
+        else:
+            port = parsed.port or (443 if scheme == "https" else 80)
+            resolve_fn = resolver or socket.getaddrinfo
+            try:
+                infos = resolve_fn(host, port, 0, socket.SOCK_STREAM)
+            except Exception:
+                raise ValueError(f"could not resolve Blossom host {host!r}")
+            addresses = [
+                info[4][0] for info in infos if info and len(info) >= 5 and info[4]
+            ]
+            if not addresses:
+                raise ValueError(f"could not resolve Blossom host {host!r}")
+            for addr in addresses:
+                try:
+                    ip = ipaddress.ip_address(addr)
+                except ValueError:
+                    classes.add("forbidden")
+                    continue
+                classes.add(_classify_ip(ip))
+
+    if "forbidden" in classes or not classes:
+        raise ValueError(
+            f"Blossom host {host} resolves to a forbidden address (link-local/metadata/reserved)"
+        )
+    if classes == {"loopback"}:
+        pass  # http:// or https:// both allowed for local self-hosted Blossom
+    elif "private" in classes or host.endswith(".local"):
+        if not allow_lan:
+            raise ValueError(
+                f"Blossom host {host} is on a private LAN; set TRANSCRIBER_ALLOW_LAN_BLOSSOM=1 "
+                "on the companion to allow LAN Blossom servers"
+            )
+    else:
+        # Global public host — require TLS.
+        if scheme != "https":
+            raise ValueError(
+                f"public Blossom server {host} must use https:// (cleartext http:// is allowed only for loopback/LAN)"
+            )
+
+    # Normalize: strip query, fragment, and trailing slash on path.
+    clean_path = parsed.path.rstrip("/")
+    netloc = parsed.netloc
+    return urlunparse((scheme, netloc, clean_path, "", "", ""))

@@ -33,6 +33,7 @@ import {
 } from '../shared/workspace-consolidation.js';
 import { EntityModel } from '../shared/entity-model.js';
 import { LocalKeyManager } from '../shared/local-key-manager.js';
+import { loadBlossomOptions, saveBlossomOptions, bindBlossomOptions } from './blossom-section.js';
 
 // Phase 24.3 — the previously-silent consequences of changing the
 // primary identity, surfaced before every switch/generate/import
@@ -197,6 +198,7 @@ async function loadRelays() {
         _relayState = DEFAULT_RELAYS.map((r) => ({ ...r }));
     }
     renderRelays();
+    await loadBlossomOptions(browserApi);
 }
 
 function renderRelays() {
@@ -267,6 +269,7 @@ async function saveRelays() {
         .filter((r) => r.enabled && r.write)
         .map((r) => r.url);
     await storageSet('preferences', prefs);
+    await saveBlossomOptions();
     flash(status, 'Saved.');
 }
 
@@ -1821,6 +1824,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.getElementById('transcriber-token-clear').addEventListener('click',
         clearTranscriberKey(TRANSCRIBER_TOKEN_STORAGE, 'pref-transcriber-token',
             'transcriber-token-status', 'token'));
+    bindBlossomOptions(browserApi);
     document.getElementById('clear-all').addEventListener('click', clearAll);
 
     // Last act of init: the browser smoke waits for this stamp

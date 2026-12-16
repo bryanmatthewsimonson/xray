@@ -56,6 +56,58 @@
         <button class="xr-opt__btn" id="relays-open-sync" title="Pull content from remote relays or push local content to a target relay">⇄ Relay sync…</button>
         <span class="xr-opt__status" id="relays-status"></span>
       </div>
+
+      <hr style="margin: 24px 0" />
+      <h2>Media archiving (Blossom)</h2>
+      <label class="xr-opt__field xr-opt__field--inline">
+        <input type="checkbox" id="pref-blossom-archiving" />
+        <span>Enable binary media archiving to NOSTR Blossom (BUD-01/02)</span>
+      </label>
+      <p class="xr-opt__hint" style="margin-top:-8px">
+        Off by default. Lets you archive video/audio binaries (YouTube, podcasts,
+        video pages) via your local companion (<code>yt-dlp</code> + lossless
+        <code>ffmpeg -movflags +faststart</code> remux for HTTP range-request
+        clipping) AND archive page images, figures, PDFs/EPUBs, screenshots,
+        WebVTT transcripts, and attached files directly from X-Ray to Blossom
+        servers you configure, attaching additive NIP-92 <code>imeta</code> tags
+        to published <code>kind: 30023</code> events. Your Nostr signing key never
+        leaves X-Ray. <strong>Visibility notice:</strong> public Blossom servers
+        serve uploaded blobs to anyone holding the SHA-256 and often expose
+        <code>/list/&lt;pubkey&gt;</code>, and third-party hosts may remove
+        copyrighted video; use a local self-hosted or access-controlled Blossom
+        server for sensitive unpublished casework.
+      </p>
+      <div class="xr-opt__field">
+        <span>Blossom servers</span>
+        <div id="blossom-servers-list"></div>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:4px;">
+          <input type="text" id="pref-blossom-server-input" style="flex:1; min-width:220px;"
+                 placeholder="http://127.0.0.1:3000 or https://blossom.example.com" />
+          <button class="xr-opt__btn" id="blossom-server-add" type="button">Add server</button>
+        </div>
+        <label class="xr-opt__field xr-opt__field--inline" style="margin-top:4px;">
+          <input type="checkbox" id="pref-blossom-allow-lan" />
+          <span>Allow private LAN server (e.g. 192.168.x.x / *.local; also set <code>TRANSCRIBER_ALLOW_LAN_BLOSSOM=1</code> on companion)</span>
+        </label>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:6px;">
+          <button class="xr-opt__btn" id="blossom-sync-pull" type="button" title="Fetch your BUD-03 kind 10063 Blossom server list from configured relays and merge it">Pull server list (kind 10063)</button>
+          <button class="xr-opt__btn" id="blossom-sync-publish" type="button" title="Publish your enabled public https:// Blossom servers as a BUD-03 kind 10063 list (local/LAN servers are never published)">Publish HTTPS servers (kind 10063)</button>
+        </div>
+        <span class="xr-opt__hint" id="blossom-server-status"></span>
+      </div>
+      <label class="xr-opt__field">
+        <span>Default video quality (overridable per capture &amp; at publish time)</span>
+        <select id="pref-blossom-quality"></select>
+        <span class="xr-opt__hint">
+          Defaults to <strong>720p</strong> (~400–800 MB/hr). 4K and Original
+          are available here or as a one-off override when archiving/publishing
+          and are never enabled by default.
+        </span>
+      </label>
+      <div class="xr-opt__actions">
+        <button class="xr-opt__btn xr-opt__btn--primary" id="blossom-save" type="button">Save media archiving</button>
+        <span class="xr-opt__status" id="blossom-save-status"></span>
+      </div>
     </section>
 
     <!-- ====== SIGNING ====== -->

@@ -1,0 +1,47 @@
+{
+  "builder": {
+    "fn": "buildBlossomServerListEvent",
+    "module": "src/shared/blossom.js"
+  },
+  "createdAt": 1700000000,
+  "event": {
+    "content": "",
+    "created_at": 1700000000,
+    "id": "2b6fbadf94b18e3f94c677d59d60a67952b116c5ecae22d0365c2ea791f280e4",
+    "kind": 10063,
+    "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+    "sig": "058032f7f8382dd2a0fdb96023b8f04fdee050f5021e65f629354ddaf28cbabf723db61db29ab8583a268626fd61425a241e0efa39edddc9882fc65945bf606e",
+    "tags": [
+      [
+        "server",
+        "https://example.com"
+      ],
+      [
+        "server",
+        "https://example.org"
+      ]
+    ]
+  },
+  "inputs": {
+    "servers": [
+      {
+        "enabled": true,
+        "url": "https://example.com"
+      },
+      {
+        "enabled": true,
+        "url": "https://example.org"
+      },
+      {
+        "enabled": true,
+        "url": "http://example.com"
+      }
+    ],
+    "userPubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+  },
+  "kind": 10063,
+  "notes": "BUD-03 replaceable Blossom user server list: emits public https:// server tags only (local/LAN servers excluded by design).",
+  "rebuild": "exact",
+  "shape": "blossom-server-list",
+  "signer": "TV1"
+}
