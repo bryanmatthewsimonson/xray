@@ -304,6 +304,11 @@ const HANDLERS_BACKGROUND = [
     'xray:blossom:config', 'xray:blossom:probe', 'xray:blossom:prepare', 'xray:blossom:status',
     'xray:blossom:head', 'xray:blossom:upload', 'xray:blossom:cancel', 'xray:blossom:uploadBlob',
     'xray:blossom:mirror', 'xray:blossom:syncServers',   // Slices B.1–B.4 Blossom media & asset archiving
+    'xray:jev:config', 'xray:jev:ping', 'xray:jev:triage',   // Slices J.1–J.2 TypeSafe Jev fast classification
+    'xray:jev:resolve-entities', 'xray:jev:classify-entity', // Slice J.3 semantic entity resolution & manual tagging
+    'xray:jev:citation-roles', 'xray:jev:hygiene-scan',      // Slice J.4 outbound citation roles & registry hygiene
+    'xray:jev:detect-sponsors',                              // Slice J.5 SponsorBlock + Jev sponsor detection
+    'xray:jev:cleanup-scan', 'xray:jev:vision-triage'        // Slice J.6 ad/boilerplate cleanup & Vision pre-triage
 ];
 const HANDLERS_CONTENT = ['xray:capture', 'xray:capture:transcribe', 'xray:getPubkey', 'xray:sign'];
 const FORWARD_PREFIX = 'xray:forward:';   // background/index.js:479 wildcard; ROAD_TO_1_0 K4 open, single sender options/index.js:1863
@@ -328,7 +333,8 @@ const NON_MESSAGE_LITERALS = [
     'xray:platform-account:v1',          // KDF domain — shared/identity/platform-account.js:52
     'xray:toggle',                       // COMMAND ID — manifest.json; compared at background/index.js:1405
     'xray:llm-job',                      // local prefix — shared/llm-jobs.js:51 (#374 LLM job records)
-    'xray:blossom:servers', 'xray:blossom:quality', 'xray:blossom:job'   // shared/blossom.js (Slice B.1 Blossom archiving)
+    'xray:blossom:servers', 'xray:blossom:quality', 'xray:blossom:job',   // shared/blossom.js (Slice B.1 Blossom archiving)
+    'xray:jev:key', 'xray:jev:model', 'xray:jev:auto_triage', 'xray:jev:triage-cache'   // shared/jev-config.js (Slices J.1–J.2)
 ];
 const HANDLERS = new Set([...HANDLERS_BACKGROUND, ...HANDLERS_CONTENT]);
 const LITERAL_RX = /xray:[A-Za-z0-9:_.-]+/g;

@@ -29,6 +29,7 @@ import { handleScreenshotCapture } from '../shared/screenshot.js';
 import { runAuditModulePass, getLlmConfig, runLensPass, getLensConfig, getCorpusConfig, runExtractPass, runVisionPass, getVisionConfig } from '../shared/llm-client.js';
 import { respondLlmJob, fromExtensionPage } from './llm-jobs.js';
 import { respondBlossom } from './blossom-handlers.js';
+import { respondJev } from './jev-handlers.js';
 import { respondLlmModels } from './llm-models.js';
 import { putSessionArticle } from '../shared/session-articles.js';
 import { getSourceDocument } from '../shared/archive-cache.js';
@@ -829,6 +830,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message.type === 'xray:blossom:uploadBlob') return respondBlossom('uploadBlob', message, sendResponse, sender);
     if (message.type === 'xray:blossom:mirror') return respondBlossom('mirror', message, sendResponse, sender);
     if (message.type === 'xray:blossom:syncServers') return respondBlossom('syncServers', message, sendResponse, sender);
+    // Extension pages → worker: TypeSafe Jev fast classification (Slices J.1–J.6).
+    if (message.type === 'xray:jev:config') return respondJev('config', message, sendResponse, sender);
+    if (message.type === 'xray:jev:ping') return respondJev('ping', message, sendResponse, sender);
+    if (message.type === 'xray:jev:triage') return respondJev('triage', message, sendResponse, sender);
+    if (message.type === 'xray:jev:resolve-entities') return respondJev('resolve-entities', message, sendResponse, sender);
+    if (message.type === 'xray:jev:classify-entity') return respondJev('classify-entity', message, sendResponse, sender);
+    if (message.type === 'xray:jev:citation-roles') return respondJev('citation-roles', message, sendResponse, sender);
+    if (message.type === 'xray:jev:hygiene-scan') return respondJev('hygiene-scan', message, sendResponse, sender);
+    if (message.type === 'xray:jev:detect-sponsors') return respondJev('detect-sponsors', message, sendResponse, sender);
+    if (message.type === 'xray:jev:cleanup-scan') return respondJev('cleanup-scan', message, sendResponse, sender);
+    if (message.type === 'xray:jev:vision-triage') return respondJev('vision-triage', message, sendResponse, sender);
     if (message.type === 'xray:llm:corpus-config') {
         getCorpusConfig().then(
             (cfg) => sendResponse({ ok: true, ...cfg }),

@@ -35,7 +35,7 @@
 import { generateEntityId, canonicalIdOf } from './entity-model.js';
 import { nameTokens, findEntityMatches } from './llm-proposals.js';
 
-export const RESOLUTION_RUNGS = Object.freeze(['exact', 'alias', 'token-subset', 'surname-initial']);
+export const RESOLUTION_RUNGS = Object.freeze(['exact', 'alias', 'token-subset', 'surname-initial', 'semantic-candidate']);
 export const MAX_ENTITY_CANDIDATES = 3;
 
 /** Identity-class rungs resolve what the registry would merge anyway. */
@@ -150,8 +150,38 @@ export function rungLabel(rung) {
         case 'alias': return 'an existing entity\'s recorded alias';
         case 'token-subset': return 'name overlaps an existing entity of the same type';
         case 'surname-initial': return 'initial + surname match an existing person';
+        case 'semantic-candidate': return 'possible semantic match (Jev — review before linking)';
         default: return 'possible existing entity';
     }
+}
+
+/**
+ * Append Jev-suggested canonical entity ids onto a deterministic
+ * candidate list under the `'semantic-candidate'` rung (Slice J.3).
+ *
+ * Strictly preserves CONSTITUTION Art. 6:
+ *   - NEVER attaches any numeric score/confidence field to candidates.
+ *   - NEVER overwrites an existing identity or near-name rung.
+ *   - Always resolves to canonical root and dedupes by root id.
+ *   - `defaultEntityChoice` leaves `'semantic-candidate'` unselected
+ *     ('new'), so a human click always stands between candidate and link.
+ */
+export function mergeSemanticCandidates(deterministicCandidates, semanticIds, recordsById = {}, { max = MAX_ENTITY_CANDIDATES } = {}) {
+    const all = recordsById || {};
+    const out = Array.isArray(deterministicCandidates)
+        ? deterministicCandidates.map((c) => ({ id: c.id, name: c.name, type: c.type, rung: c.rung }))
+        : [];
+    const seen = new Set(out.map((c) => c.id));
+    for (const rawId of (Array.isArray(semanticIds) ? semanticIds : [])) {
+        if (out.length >= max) break;
+        const rec = all[rawId];
+        if (!rec || !rec.id) continue;
+        const root = all[canonicalIdOf(rec.id, all)] || rec;
+        if (!root || !root.id || seen.has(root.id)) continue;
+        seen.add(root.id);
+        out.push({ id: root.id, name: root.name, type: root.type, rung: 'semantic-candidate' });
+    }
+    return out.slice(0, max);
 }
 
 // The registry provides `nameTokens` transitively; re-exported so the

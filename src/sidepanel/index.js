@@ -38,6 +38,7 @@ import { equivalencePubkeys } from '../shared/entity-equivalence.js';
 import { buildFeedFilters, claimCoords, buildJudgmentFilter, assembleFeed } from '../shared/entity-feed.js';
 import { pushEntities, pullEntities, clearRemote, pushRelayList, pullRelayList, normalizeRelayUrl } from '../shared/entity-sync.js';
 import { dedupeReport, recentMerges, DedupeDismissals } from '../shared/entity-health.js';
+import { mountJevHygieneScanner } from './jev-hygiene.js';
 import { runEntityAudit } from './entity-audit.js';
 import { assembleEntityDossier } from '../shared/entity-dossier.js';
 import { Storage } from '../shared/storage.js';
@@ -1981,6 +1982,10 @@ async function renderHealth() {
         }).catch((err) => {
             toast(err.message || String(err), 'error');
         }));
+    mountJevHygieneScanner({
+        entities, dismissals, summaryEl: body.querySelector('.xr-side__health-summary'),
+        reviewHost: $('#xr-entity-audit-review'), onMutated: renderHealth, toast
+    }).catch(() => {});
 
     body.querySelectorAll('[data-act]').forEach((btn) => {
         btn.addEventListener('click', async () => {

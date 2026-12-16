@@ -34,6 +34,8 @@ import {
 import { EntityModel } from '../shared/entity-model.js';
 import { LocalKeyManager } from '../shared/local-key-manager.js';
 import { loadBlossomOptions, saveBlossomOptions, bindBlossomOptions } from './blossom-section.js';
+import { loadJevOptions, saveJevOptions, bindJevOptions } from './jev-section.js';
+import { JEV_KEY_STORAGE, JEV_MODEL_STORAGE, JEV_AUTO_TRIAGE_STORAGE } from '../shared/jev-config.js';
 
 // Phase 24.3 — the previously-silent consequences of changing the
 // primary identity, surfaced before every switch/generate/import
@@ -98,7 +100,9 @@ function storageClearExtension() {
         // auth token (review finding: it was the one stored secret
         // "erase all" left behind).
         ASSEMBLYAI_KEY_STORAGE, DEEPGRAM_KEY_STORAGE, TRANSCRIBER_ENGINE_STORAGE,
-        TRANSCRIBER_TOKEN_STORAGE
+        TRANSCRIBER_TOKEN_STORAGE,
+        // TypeSafe Jev key + preferences (Slice J.1).
+        JEV_KEY_STORAGE, JEV_MODEL_STORAGE, JEV_AUTO_TRIAGE_STORAGE
     ];
     return new Promise((resolve) => {
         browserApi.storage.local.remove(keys, () => resolve());
@@ -1287,6 +1291,8 @@ async function loadAdvanced() {
         if (cb) cb.checked = enabledKinds.includes(kind);
     }
 
+    await loadJevOptions(browserApi);
+
     const overrides = prefs.config_overrides || {};
     document.getElementById('pref-cache-enabled').checked =
         overrides.article_cache_enabled !== false;
@@ -1465,6 +1471,7 @@ async function saveAdvanced() {
             return cb && cb.checked;
         });
     await llmRawSet(LLM_SUGGEST_KINDS_STORAGE, checkedKinds);
+    await saveJevOptions(browserApi);
 
     flash(document.getElementById('advanced-status'), 'Saved.');
 }
@@ -1825,6 +1832,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         clearTranscriberKey(TRANSCRIBER_TOKEN_STORAGE, 'pref-transcriber-token',
             'transcriber-token-status', 'token'));
     bindBlossomOptions(browserApi);
+    bindJevOptions(browserApi, { flash });
     document.getElementById('clear-all').addEventListener('click', clearAll);
 
     // Last act of init: the browser smoke waits for this stamp

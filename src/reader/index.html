@@ -23,6 +23,12 @@
       <button class="xr-reader__btn xr-reader__btn--ghost" id="xr-suggest" title="Suggest capture artifacts with an LLM" hidden>
         ✨ Suggest…
       </button>
+      <!-- TypeSafe Jev fast classification (Slice J.2): hidden unless jevAssist
+           flag is on. Evaluates opening excerpt on api.typesafe.ai to suggest
+           source type, canonical beats-v1 tags, and paywall/stub warnings. -->
+      <button class="xr-reader__btn xr-reader__btn--ghost" id="xr-jev-classify" title="Fast classification with TypeSafe Jev (source type, beats, paywall check)" hidden>
+        ⚡ Classify
+      </button>
       <!-- Pending import-time suggestions (Phase 28.2): shown only when a
            batch import parked proposals for this URL. Opens the same
            review modal; the parked record is cleared when it closes. -->
@@ -98,6 +104,11 @@
       <p>Loading article…</p>
     </div>
   </main>
+
+  <!-- Fast classification (TypeSafe Jev, Slice J.2): local-only,
+       dismissible triage suggestions (source type, beats-v1, integrity
+       warnings). Renders nothing until triage runs. -->
+  <div id="xr-jev-triage-host"></div>
 
   <!-- Entities bar. Populated by reader/index.js via the entity tagger:
        one chip per entity tagged on THIS article, with its verbatim

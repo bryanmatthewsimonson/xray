@@ -1,16 +1,16 @@
 {
-  "//": "Bundle-size budget (scripts/check-bundle-budget.mjs). Ceilings = size measured 2026-12-15 + 5% per bundle, rounded up to the next KiB; total = measured sum + 3%. Updated for Slice B.1 Blossom binary media archiving (background handlers, options settings, reader flow/modal, event-builder imeta).",
+  "//": "Bundle-size budget (scripts/check-bundle-budget.mjs). Ceilings = size measured 2026-12-16 + 5% per bundle, rounded up to the next KiB; total = measured sum + 3%. Updated for Slices J.1–J.6 TypeSafe Jev fast classification (triage, semantic entity resolution, citation roles, registry hygiene, SponsorBlock/Jev sponsors, reviewable ad cleanup, Vision pre-triage).",
   "bundles": {
     "dist/api-interceptor.bundle.js": { "measured": 5104, "ceiling": 6144 },
-    "dist/background.bundle.js": { "measured": 818278, "ceiling": 860160 },
+    "dist/background.bundle.js": { "measured": 915894, "ceiling": 962560 },
     "dist/content.bundle.js": { "measured": 432337, "ceiling": 454656 },
     "dist/network.bundle.js": { "measured": 534787, "ceiling": 562176 },
-    "dist/options.bundle.js": { "measured": 585504, "ceiling": 615424 },
+    "dist/options.bundle.js": { "measured": 596913, "ceiling": 627712 },
     "dist/pdf-engine.bundle.js": { "measured": 889124, "ceiling": 933888 },
     "dist/pdf.worker.bundle.js": { "measured": 2356241, "ceiling": 2475008 },
     "dist/portal.bundle.js": { "measured": 1675463, "ceiling": 1760256 },
-    "dist/reader.bundle.js": { "measured": 1464133, "ceiling": 1538048 },
-    "dist/sidepanel.bundle.js": { "measured": 725700, "ceiling": 762880 }
+    "dist/reader.bundle.js": { "measured": 1589033, "ceiling": 1669120 },
+    "dist/sidepanel.bundle.js": { "measured": 739976, "ceiling": 777216 }
   },
-  "total": { "measured": 9486671, "ceiling": 9772032 }
+  "total": { "measured": 9734872, "ceiling": 10027008 }
 }

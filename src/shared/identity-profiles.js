@@ -56,6 +56,9 @@ export const WORKSPACE_KEEP_KEYS = Object.freeze([
     'xray:llm:key',             // Anthropic key (never exported)
     'xray:llm:model',
     'xray:llm:suggest_kinds',   // llm-prompts.js LLM_SUGGEST_KINDS_STORAGE
+    'xray:jev:key',             // TypeSafe Jev key (never exported)
+    'xray:jev:model',           // jev-config.js JEV_MODEL_STORAGE
+    'xray:jev:auto_triage',     // jev-config.js JEV_AUTO_TRIAGE_STORAGE
     'xray:transcriber:port',    // transcriber-client.js — companion port
     'xray:transcriber:token',   // optional companion shared secret
     'xray:lmstudio:url',        // transcriber-client.js — loopback-pinned
