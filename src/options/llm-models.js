@@ -5,33 +5,40 @@
 // and holds the key — this page only renders what comes back.
 
 import {
-    LLM_MODELS, LLM_DISCOVERED_MODELS_STORAGE, newerThanRoster, resolveModel
+    LLM_MODELS, LLM_PROVIDER_LABELS, LLM_DISCOVERED_MODELS_STORAGE,
+    newerThanRoster, resolveModel
 } from '../shared/llm-prompts.js';
 
 const browserApi = (typeof browser !== 'undefined' && browser.runtime) ? browser : chrome;
 
 export const NEWER_GROUP_LABEL = 'Newer — not yet verified with X-Ray';
 
-/** The picker as data: the roster in order, then the newer models. */
+/** The picker as data: the roster grouped by provider, then the newer models. */
 export function pickerEntries(discovered) {
     return [
-        ...LLM_MODELS.map((m) => ({ group: null, id: m.id, label: m.label })),
+        ...LLM_MODELS.map((m) => ({
+            group: LLM_PROVIDER_LABELS[m.provider] || 'Anthropic',
+            id: m.id,
+            label: m.label
+        })),
         ...discovered.map((m) => ({ group: NEWER_GROUP_LABEL, id: m.id, label: m.label }))
     ];
 }
 
 function render(sel, discovered, selected) {
     sel.textContent = '';
-    let group = null;
+    const groups = new Map();
     for (const e of pickerEntries(discovered)) {
         const opt = document.createElement('option');
         opt.value = e.id;
         opt.textContent = e.label;
         if (!e.group) { sel.appendChild(opt); continue; }
+        let group = groups.get(e.group);
         if (!group) {
             group = document.createElement('optgroup');
             group.label = e.group;
             sel.appendChild(group);
+            groups.set(e.group, group);
         }
         group.appendChild(opt);
     }
@@ -78,8 +85,10 @@ export async function refreshModelPicker() {
     }
     if (res && res.ok) {
         render(sel, newerThanRoster(res.models), sel.value);
-        setStatus('');
+        setStatus(Array.isArray(res.warnings) && res.warnings.length
+            ? `Some model lists couldn't be refreshed: ${res.warnings.join(' ')}`
+            : '');
     } else {
-        setStatus(`Couldn't check your Anthropic account for newer models: ${(res && res.error) || 'no response'}`);
+        setStatus(`Couldn't check your provider account for newer models: ${(res && res.error) || 'no response'}`);
     }
 }

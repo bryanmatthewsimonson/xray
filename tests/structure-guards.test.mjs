@@ -320,7 +320,8 @@ const NON_MESSAGE_LITERALS = [
     'xray:diagnostics',                  // shared/diagnostics.js:25; backup.js:121,125
     'xray:flags',                        // shared/metadata/feature-flags.js:11,21 + readers
     'xray:lensread',                     // session prefix — shared/lens-engine.js:339
-    'xray:llm:key', 'xray:llm:model', 'xray:llm:suggest_kinds',   // shared/llm-prompts.js:116,117,258
+    'xray:llm:key', 'xray:llm:openai_key', 'xray:llm:gemini_key',
+    'xray:llm:model', 'xray:llm:suggest_kinds',   // shared/llm-prompts.js
     'xray:llm:discovered_models',        // shared/llm-prompts.js:149 (the account's newer models, JOURNAL 2026-09-29)
     'xray:lmstudio:url', 'xray:lmstudio:model',                    // shared/transcriber-client.js:43,44
     'xray:options:backup-report',        // options/index.js:1163

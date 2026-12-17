@@ -542,28 +542,47 @@
         <span>Enable LLM-assisted suggestions in the reader</span>
       </label>
       <p class="xr-opt__hint" style="margin-top:-8px">
-        Off by default. When on <strong>and</strong> an API key is set, the
-        reader gains a <strong>✨ Suggest…</strong> control that asks Anthropic's
-        Claude to propose capture artifacts (choose which types below) from the
-        open article. <strong>The article text is sent to Anthropic</strong>
+        Off by default. When on <strong>and</strong> an API key is set for the
+        selected model's provider (Anthropic Claude, OpenAI, or Google Gemini),
+        the reader gains a <strong>✨ Suggest…</strong> control that proposes
+        capture artifacts (choose which types below) from the open article.
+        <strong>The article text is sent to the selected model's provider</strong>
         when you run a pass. Every suggestion is a <strong>draft you review and
         confirm</strong> — nothing is saved or published automatically, and
         publishing still requires the experimental publish switches above.
-      </p>
-      <label class="xr-opt__field">
-        <span class="xr-opt__label">Anthropic API key</span>
-        <input type="password" id="pref-llm-key" autocomplete="off" spellcheck="false"
-               placeholder="sk-ant-… (leave blank to keep the saved key)" />
-      </label>
-      <p class="xr-opt__hint" style="margin-top:-8px">
-        Stored locally on this device, never published, never included in any
-        export, and never logged. <span id="llm-key-status"></span>
       </p>
       <label class="xr-opt__field">
         <span class="xr-opt__label">Model</span>
         <select id="pref-llm-model"></select>
       </label>
       <p class="xr-opt__hint" id="llm-models-status" style="margin-top:-8px" hidden></p>
+      <label class="xr-opt__field">
+        <span class="xr-opt__label">Anthropic API key</span>
+        <input type="password" id="pref-llm-key" autocomplete="off" spellcheck="false"
+               placeholder="sk-ant-… (leave blank to keep the saved key)" />
+      </label>
+      <p class="xr-opt__hint" style="margin-top:-8px">
+        Required for Claude models. Stored locally on this device, never published, never included in any
+        export, and never logged. <span id="llm-key-status"></span>
+      </p>
+      <label class="xr-opt__field">
+        <span class="xr-opt__label">OpenAI API key</span>
+        <input type="password" id="pref-llm-openai-key" autocomplete="off" spellcheck="false"
+               placeholder="sk-… (leave blank to keep the saved key)" />
+      </label>
+      <p class="xr-opt__hint" style="margin-top:-8px">
+        Required for OpenAI (GPT / o-series) models. Stored locally on this device, never published, never included in any
+        export, and never logged. <span id="llm-openai-key-status"></span>
+      </p>
+      <label class="xr-opt__field">
+        <span class="xr-opt__label">Google Gemini API key</span>
+        <input type="password" id="pref-llm-gemini-key" autocomplete="off" spellcheck="false"
+               placeholder="AIza… (leave blank to keep the saved key)" />
+      </label>
+      <p class="xr-opt__hint" style="margin-top:-8px">
+        Required for Gemini models. Stored locally on this device, never published, never included in any
+        export, and never logged. <span id="llm-gemini-key-status"></span>
+      </p>
       <div class="xr-opt__field">
         <span class="xr-opt__label">Suggest these artifact types</span>
         <div id="pref-llm-kinds"></div>
@@ -577,7 +596,9 @@
         (cross-article links, the assess modal, the forensic pass).
       </p>
       <div class="xr-opt__actions">
-        <button class="xr-opt__btn" id="llm-key-clear">Clear key</button>
+        <button class="xr-opt__btn" id="llm-key-clear">Clear Anthropic key</button>
+        <button class="xr-opt__btn" id="llm-openai-key-clear">Clear OpenAI key</button>
+        <button class="xr-opt__btn" id="llm-gemini-key-clear">Clear Gemini key</button>
         <span class="xr-opt__status" id="llm-status"></span>
       </div>
 

@@ -54,6 +54,8 @@ export const WORKSPACE_KEEP_KEYS = Object.freeze([
     'xr_signing_state',         // last-detected NIP-07 state
     'xray:flags',               // feature-flag overrides
     'xray:llm:key',             // Anthropic key (never exported)
+    'xray:llm:openai_key',      // OpenAI key (never exported)
+    'xray:llm:gemini_key',      // Google Gemini key (never exported)
     'xray:llm:model',
     'xray:llm:suggest_kinds',   // llm-prompts.js LLM_SUGGEST_KINDS_STORAGE
     'xray:jev:key',             // TypeSafe Jev key (never exported)
