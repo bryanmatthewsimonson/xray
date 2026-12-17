@@ -54,7 +54,7 @@ test('WORKSPACE_CLEAR_KEYS is pinned exactly', () => {
         'lens_jurisdictions', 'url_aliases', 'entity_fact_dismissals',
         'entity_dedupe_dismissals', 'follow_sets',
         'incorporated_artifacts', 'incorporation_dismissals',
-        'case_hypotheses', 'hypothesis_edges',
+        'case_hypotheses', 'hypothesis_edges', 'page_notes',
         'published_mentions'   // E4 — mention-note publish stamps
     ]);
 });
@@ -79,7 +79,7 @@ test('WORKSPACE_DATABASES is pinned exactly', () => {
 });
 
 test('DERIVED_CACHE_DATABASES: cleared on reset, never backed up', () => {
-    assert.deepEqual([...DERIVED_CACHE_DATABASES], ['xray-portal', 'xray-network']);
+    assert.deepEqual([...DERIVED_CACHE_DATABASES], ['xray-portal', 'xray-network', 'xray-context-index']);
     // Backup coverage is WORKSPACE_DATABASES; a rebuildable cache in a
     // backup is dead weight — the two lists must stay disjoint.
     const backup = new Set(WORKSPACE_DATABASES);

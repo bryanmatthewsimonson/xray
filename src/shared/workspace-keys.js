@@ -39,6 +39,7 @@ export const WORKSPACE_CONTENT_KEYS = Object.freeze([
     'incorporation_dismissals', // Phase 25.3 declined proposals
     'case_hypotheses',          // Phase 26 hypothesis records
     'hypothesis_edges',         // Phase 26 claim→hypothesis edges
+    'page_notes',               // Inline overlay local personal notes
     'published_mentions'        // E4 mention-note idempotence ledger —
                                 // publish stamps for the archive's corpus
 ]);
@@ -56,7 +57,8 @@ export const WORKSPACE_DATABASES = Object.freeze([
 // the previous project's entire corpus).
 export const DERIVED_CACHE_DATABASES = Object.freeze([
     'xray-portal',              // portal event cache (portal-cache.js)
-    'xray-network'              // Phase 25 network cache
+    'xray-network',             // Phase 25 network cache
+    'xray-context-index'        // Circle Sync URL/hash/coord context index
 ]);
 
 /** A STORE-level refusal (nothing written): an importer stops on it by `name`; row-level errors stay plain. */

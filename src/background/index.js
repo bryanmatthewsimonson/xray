@@ -31,6 +31,7 @@ import { respondLlmJob, fromExtensionPage } from './llm-jobs.js';
 import { respondBlossom } from './blossom-handlers.js';
 import { respondJev } from './jev-handlers.js';
 import { respondLlmModels } from './llm-models.js';
+import { handleOverlayMessage } from './overlay.js';
 import { putSessionArticle } from '../shared/session-articles.js';
 import { getSourceDocument } from '../shared/archive-cache.js';
 import { MAX_EXTRACT_BYTES, MAX_EXTRACT_PAGES } from '../shared/llm-extract-prompts.js';
@@ -1364,6 +1365,22 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return true; // async
     }
 
+    // Inline & YouTube overlay + Circle Sync + Doorbell handlers.
+    if (message.type === 'xray:overlay:lookup'
+        || message.type === 'xray:overlay:card'
+        || message.type === 'xray:overlay:pull'
+        || message.type === 'xray:overlay:incorporate'
+        || message.type === 'xray:overlay:note:save'
+        || message.type === 'xray:overlay:note:delete'
+        || message.type === 'xray:overlay:openInSidePanel'
+        || message.type === 'xray:overlay:openReader'
+        || message.type === 'xray:overlay:syncCircle') {
+        handleOverlayMessage(message, sender)
+            .then(sendResponse)
+            .catch(() => sendResponse({ ok: false, error: 'overlay handler error' }));
+        return true; // async
+    }
+
     sendResponse({ ok: false, error: 'unknown message type' });
     return false;
 });
@@ -1373,10 +1390,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 // ------------------------------------------------------------------
 
 chrome.commands?.onCommand.addListener((command) => {
-    // The manifest command id stays `xray:toggle` so existing user key
-    // bindings survive; it now triggers a capture rather than a toggle.
-    if (command !== 'xray:toggle') return;
-    captureActiveTab();
+    if (command === 'xray:toggle') { captureActiveTab(); return; }
+    if (command === 'xray:overlay:addNote') {
+        chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+            if (tabs && tabs[0] && tabs[0].id != null) {
+                chrome.tabs.sendMessage(tabs[0].id, { type: 'xray:overlay:addNote' }).catch(() => {});
+            }
+        });
+    }
 });
 
 // ------------------------------------------------------------------

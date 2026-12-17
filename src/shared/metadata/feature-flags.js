@@ -245,7 +245,29 @@ export const FLAGS_DEFAULTS = Object.freeze({
   // leave the device). Produces non-binding local suggestions only —
   // never auto-saves, never auto-publishes, and never writes wire
   // judgment kinds.
-  jevAssist: false
+  jevAssist: false,
+
+  // Inline & YouTube overlay (Phase 1): gates in-page text highlighting
+  // (CSS Custom Highlight API primary + reversible <mark> fallback),
+  // YouTube progress-bar spans + watch-page docked context strip +
+  // fullscreen-safe auto-pop, the toolbar badge doorbell, and the
+  // cross-origin context card iframe over local archive & page notes.
+  inlineOverlay: false,
+
+  // Multi-user NOSTR overlay surfacing (Phase 2–3): gates background
+  // author-axis Circle Sync (`xray-context-index` — zero browsing-history
+  // leak), Scope Rings (`Mine · Circle · Network · Everyone`), on-demand
+  // two-hop per-page relay pulls, cross-document contradiction spotlights,
+  // Case Brief omissions, stealth-edit drift alerts, and Membrane accept
+  // inside the overlay card/drawer. Requires `inlineOverlay`.
+  networkOverlay: false,
+
+  // Opt-in Tier 2 live open-web discovery (Phase 4): when enabled on top
+  // of `inlineOverlay` + `networkOverlay`, automatically checks public
+  // `https://` URLs against relays on navigation (blocking localhost,
+  // private IPs, and user/default sensitive domains). Off by default
+  // because automatic URL lookups disclose visited public URLs to relays.
+  liveUrlDiscovery: false
 });
 
 /**
