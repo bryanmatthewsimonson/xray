@@ -18,7 +18,8 @@ import {
 import { deriveCompanionState } from '../shared/companion-status.js';
 import { formatBuildInfo, getBuildInfo } from '../shared/build-info.js';
 import {
-    DEFAULT_LLM_MODEL, LLM_KEY_STORAGE, LLM_MODEL_STORAGE, LLM_DISCOVERED_MODELS_STORAGE,
+    DEFAULT_LLM_MODEL, LLM_KEY_STORAGE, LLM_OPENAI_KEY_STORAGE, LLM_GEMINI_KEY_STORAGE,
+    LLM_MODEL_STORAGE, LLM_DISCOVERED_MODELS_STORAGE,
     LLM_SUGGEST_KINDS_STORAGE, SUGGEST_KIND_LABELS, normalizeSuggestKinds
 } from '../shared/llm-prompts.js';
 import { setupModelPicker, refreshModelPicker } from './llm-models.js';
@@ -94,7 +95,8 @@ function storageClearExtension() {
         'local_primary_identity', 'xr_signing_state',
         // Phase 14.5: the LLM-assist secret key + model preference. The
         // key is a secret, so "erase all" must clear it too.
-        LLM_KEY_STORAGE, LLM_MODEL_STORAGE, LLM_DISCOVERED_MODELS_STORAGE,   // + the key's model list
+        LLM_KEY_STORAGE, LLM_OPENAI_KEY_STORAGE, LLM_GEMINI_KEY_STORAGE,
+        LLM_MODEL_STORAGE, LLM_DISCOVERED_MODELS_STORAGE,   // + the key's model list
         // Cloud transcription keys are secrets under the same rule; the
         // engine preference goes with them — and so does the companion
         // auth token (review finding: it was the one stored secret
@@ -1269,15 +1271,23 @@ async function loadAdvanced() {
     // + model live under their own chrome.storage.local keys. We never
     // load the key VALUE back into the DOM — only whether one is set.
     document.getElementById('pref-llm-assist').checked = isEnabled('llmAssist');
-    const hasKey = (await llmRawGet(LLM_KEY_STORAGE)).length > 0;
-    await setupModelPicker({ saved: await llmRawGet(LLM_MODEL_STORAGE), hasKey });
-    const keyStatus = document.getElementById('llm-key-status');
-    if (keyStatus) {
-        keyStatus.textContent = hasKey
-            ? 'A key is saved on this device.'
-            : 'No key saved yet.';
-    }
+    const [hasKey, hasOpenAiKey, hasGeminiKey] = await Promise.all([
+        llmRawGet(LLM_KEY_STORAGE).then((v) => v.length > 0),
+        llmRawGet(LLM_OPENAI_KEY_STORAGE).then((v) => v.length > 0),
+        llmRawGet(LLM_GEMINI_KEY_STORAGE).then((v) => v.length > 0)
+    ]);
+    await setupModelPicker({
+        saved: await llmRawGet(LLM_MODEL_STORAGE),
+        hasKey: hasKey || hasOpenAiKey || hasGeminiKey
+    });
+    setKeyStatus('llm-key-status', hasKey);
+    setKeyStatus('llm-openai-key-status', hasOpenAiKey);
+    setKeyStatus('llm-gemini-key-status', hasGeminiKey);
     document.getElementById('pref-llm-key').value = '';
+    const openAiEl = document.getElementById('pref-llm-openai-key');
+    if (openAiEl) openAiEl.value = '';
+    const geminiEl = document.getElementById('pref-llm-gemini-key');
+    if (geminiEl) geminiEl.value = '';
 
     // Per-kind suggestion toggles (default: entities + claims).
     populateLlmKinds();
@@ -1452,15 +1462,22 @@ async function saveAdvanced() {
     const llmOn = document.getElementById('pref-llm-assist').checked;
     await setOverride('llmAssist', llmOn ? true : null);
     await llmRawSet(LLM_MODEL_STORAGE, document.getElementById('pref-llm-model').value || DEFAULT_LLM_MODEL);
-    const keyField = document.getElementById('pref-llm-key');
-    const typedKey = (keyField.value || '').trim();
-    if (typedKey) {
-        await llmRawSet(LLM_KEY_STORAGE, typedKey);
-        refreshModelPicker();   // a new key may reach a different account
-        keyField.value = '';
-        const keyStatus = document.getElementById('llm-key-status');
-        if (keyStatus) keyStatus.textContent = 'A key is saved on this device.';
+    let anyKeyUpdated = false;
+    for (const [fieldId, storageKey, statusId] of [
+        ['pref-llm-key', LLM_KEY_STORAGE, 'llm-key-status'],
+        ['pref-llm-openai-key', LLM_OPENAI_KEY_STORAGE, 'llm-openai-key-status'],
+        ['pref-llm-gemini-key', LLM_GEMINI_KEY_STORAGE, 'llm-gemini-key-status']
+    ]) {
+        const keyField = document.getElementById(fieldId);
+        const typedKey = keyField ? (keyField.value || '').trim() : '';
+        if (typedKey) {
+            await llmRawSet(storageKey, typedKey);
+            keyField.value = '';
+            setKeyStatus(statusId, true);
+            anyKeyUpdated = true;
+        }
     }
+    if (anyKeyUpdated) refreshModelPicker();   // a new key may reach a different account
 
     // Enabled suggestion kinds — stored as an explicit array (an empty
     // array is a valid "suggest nothing" choice; the pass surfaces that).
@@ -1671,12 +1688,14 @@ function populateLlmKinds() {
     host.appendChild(note);
 }
 
-async function clearLlmKey() {
-    await llmRawRemove(LLM_KEY_STORAGE);
-    const keyStatus = document.getElementById('llm-key-status');
-    if (keyStatus) keyStatus.textContent = 'No key saved yet.';
-    document.getElementById('pref-llm-key').value = '';
-    flash(document.getElementById('llm-status'), 'Key cleared.');
+function clearProviderLlmKey(storageKey, fieldId, statusId, label) {
+    return async () => {
+        await llmRawRemove(storageKey);
+        setKeyStatus(statusId, false);
+        const field = document.getElementById(fieldId);
+        if (field) field.value = '';
+        flash(document.getElementById('llm-status'), `${label} key cleared.`);
+    };
 }
 
 function setKeyStatus(statusId, saved, noun = 'key') {
@@ -1823,7 +1842,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
 
     document.getElementById('advanced-save').addEventListener('click', saveAdvanced);
-    document.getElementById('llm-key-clear').addEventListener('click', clearLlmKey);
+    document.getElementById('llm-key-clear').addEventListener('click',
+        clearProviderLlmKey(LLM_KEY_STORAGE, 'pref-llm-key', 'llm-key-status', 'Anthropic'));
+    document.getElementById('llm-openai-key-clear').addEventListener('click',
+        clearProviderLlmKey(LLM_OPENAI_KEY_STORAGE, 'pref-llm-openai-key', 'llm-openai-key-status', 'OpenAI'));
+    document.getElementById('llm-gemini-key-clear').addEventListener('click',
+        clearProviderLlmKey(LLM_GEMINI_KEY_STORAGE, 'pref-llm-gemini-key', 'llm-gemini-key-status', 'Gemini'));
     document.getElementById('aai-key-clear').addEventListener('click',
         clearTranscriberKey(ASSEMBLYAI_KEY_STORAGE, 'pref-aai-key', 'aai-key-status'));
     document.getElementById('dg-key-clear').addEventListener('click',
