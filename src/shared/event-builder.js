@@ -14,7 +14,7 @@ import { ContentExtractor } from './content-extractor.js';
 import { buildRespondsToTag, RESPONDS_TO_RELATIONSHIPS } from './metadata/builders.js';
 import { articleHash } from './audit/article-hash.js';
 import { generateEntityId, canonicalIdOf } from './entity-model.js';
-import { buildImetaTag, parseImetaTags, isPublicBlossomUrl } from './blossom.js';
+import { buildImetaTag, parseImetaTags, isPublicBlossomUrl, findArchivedMediaForSource } from './blossom.js';
 
 // Phase 23.1 — the source-type whitelist, inlined (the `media` pattern)
 // to keep event-builder free of a truth-taxonomy import edge. Kept in
@@ -266,7 +266,17 @@ export const EventBuilder = {
     }
     
     if (article.featuredImage) {
-      tags.push(['image', article.featuredImage]);
+      // When the header/featured image is archived on a routable public https://
+      // Blossom server, prefer that durable URL for the NIP-23 `image` tag so
+      // Nostr clients survive publisher link rot. Local loopback/LAN URLs are
+      // never leaked to relays — the original URL stays on `image` while the
+      // `imeta` tag pins `x <sha256>` + `source <orig>` for local resolution.
+      const archivedFeatured = findArchivedMediaForSource(article.mediaArchive, article.featuredImage);
+      const publicFeaturedUrl = archivedFeatured
+        ? ([archivedFeatured.url, ...(Array.isArray(archivedFeatured.fallbacks) ? archivedFeatured.fallbacks : [])]
+            .find((u) => isPublicBlossomUrl(u)) || null)
+        : null;
+      tags.push(['image', publicFeaturedUrl || article.featuredImage]);
     }
     
     if (article.byline) {

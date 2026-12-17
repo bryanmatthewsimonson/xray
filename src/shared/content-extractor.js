@@ -825,7 +825,11 @@ export const ContentExtractor = {
               const figAlt = node.getAttribute('alt') || '';
               return `![${figAlt}](xray-figure:${figureHash})`;
             }
-            let src = node.getAttribute('src') || '';
+            // Blossom-hydrated inline images render from the archived Blossom
+            // URL while preserving their original URL on data-xray-origin-src
+            // so HTML→Markdown round-trips keep the canonical article hash (`x`)
+            // stable and never leak local loopback Blossom URLs into Markdown.
+            let src = node.getAttribute('data-xray-origin-src') || node.getAttribute('src') || '';
             
             // Fallback to data-src, data-lazy-src, srcset
             if (!src || src.includes('data:') || src.includes('placeholder') || src.includes('blank')) {
@@ -871,10 +875,13 @@ export const ContentExtractor = {
             let result = '';
             if (img) {
               const alt = img.getAttribute('alt') || caption?.textContent?.trim() || '';
-              let src = img.getAttribute('src') || '';
+              const figureHash = img.getAttribute('data-xray-figure');
+              let src = figureHash
+                ? `xray-figure:${figureHash}`
+                : (img.getAttribute('data-xray-origin-src') || img.getAttribute('src') || '');
               
               // Fallback to data-src, data-lazy-src, srcset
-              if (!src || src.includes('data:') || src.includes('placeholder') || src.includes('blank')) {
+              if (!figureHash && (!src || src.includes('data:') || src.includes('placeholder') || src.includes('blank'))) {
                 const dataSrc = img.getAttribute('data-src') || img.getAttribute('data-lazy-src') || img.getAttribute('data-original') || '';
                 const srcset = img.getAttribute('srcset') || img.getAttribute('data-srcset') || '';
                 
@@ -885,7 +892,9 @@ export const ContentExtractor = {
                 }
               }
               
-              try { src = new URL(src, window.location.href).href; } catch (e) { /* keep original */ }
+              if (!figureHash) {
+                try { src = new URL(src, window.location.href).href; } catch (e) { /* keep original */ }
+              }
               if (src) result += `![${alt}](${src})`;
             }
             if (caption) {
