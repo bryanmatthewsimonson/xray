@@ -68,38 +68,40 @@ export const LLM_PROVIDER_LABELS = Object.freeze({
 
 export const LLM_MODELS = Object.freeze([
     // Anthropic (Claude)
-    { id: 'claude-fable-5-1',  provider: 'anthropic', max_output: 128000, force_tool: false, label: 'Claude Fable 5.1 (most capable — highest cost)' },
-    { id: 'claude-fable-5',    provider: 'anthropic', max_output: 128000, force_tool: true,  label: 'Claude Fable 5' },
-    { id: 'claude-opus-5-5',   provider: 'anthropic', max_output: 128000, force_tool: false, label: 'Claude Opus 5.5' },
-    { id: 'claude-opus-5',     provider: 'anthropic', max_output: 128000, force_tool: true,  label: 'Claude Opus 5' },
-    { id: 'claude-opus-4-8',   provider: 'anthropic', max_output: 128000, force_tool: true,  label: 'Claude Opus 4.8' },
-    { id: 'claude-opus-4-7',   provider: 'anthropic', max_output: 128000, force_tool: true,  label: 'Claude Opus 4.7' },
-    { id: 'claude-sonnet-5-5', provider: 'anthropic', max_output: 128000, force_tool: false, label: 'Claude Sonnet 5.5' },
-    { id: 'claude-sonnet-5',   provider: 'anthropic', max_output: 128000, force_tool: true,  label: 'Claude Sonnet 5 (near-Opus quality, Sonnet cost)' },
-    { id: 'claude-sonnet-4-6', provider: 'anthropic', max_output: 128000, force_tool: true,  label: 'Claude Sonnet 4.6 (balanced)' },
-    { id: 'claude-haiku-4-5',  provider: 'anthropic', max_output:  64000, force_tool: true,  label: 'Claude Haiku 4.5 (fastest / cheapest)' },
+    { id: 'claude-fable-5-2',  provider: 'anthropic', latest: true,  max_output: 128000, force_tool: false, label: 'Claude Fable 5.2 (most capable — highest cost)' },
+    { id: 'claude-fable-5-1',  provider: 'anthropic', latest: false, max_output: 128000, force_tool: false, label: 'Claude Fable 5.1' },
+    { id: 'claude-fable-5',    provider: 'anthropic', latest: false, max_output: 128000, force_tool: true,  label: 'Claude Fable 5' },
+    { id: 'claude-opus-5-5',   provider: 'anthropic', latest: true,  max_output: 128000, force_tool: false, label: 'Claude Opus 5.5' },
+    { id: 'claude-opus-5',     provider: 'anthropic', latest: false, max_output: 128000, force_tool: true,  label: 'Claude Opus 5' },
+    { id: 'claude-opus-4-8',   provider: 'anthropic', latest: false, max_output: 128000, force_tool: true,  label: 'Claude Opus 4.8' },
+    { id: 'claude-opus-4-7',   provider: 'anthropic', latest: false, max_output: 128000, force_tool: true,  label: 'Claude Opus 4.7' },
+    { id: 'claude-sonnet-5-5', provider: 'anthropic', latest: true,  max_output: 128000, force_tool: false, label: 'Claude Sonnet 5.5' },
+    { id: 'claude-sonnet-5',   provider: 'anthropic', latest: false, max_output: 128000, force_tool: true,  label: 'Claude Sonnet 5 (near-Opus quality, Sonnet cost)' },
+    { id: 'claude-sonnet-4-6', provider: 'anthropic', latest: false, max_output: 128000, force_tool: true,  label: 'Claude Sonnet 4.6 (balanced)' },
+    { id: 'claude-haiku-5-5',  provider: 'anthropic', latest: true,  max_output: 128000, force_tool: false, label: 'Claude Haiku 5.5 (fastest / cheapest)' },
+    { id: 'claude-haiku-4-5',  provider: 'anthropic', latest: false, max_output:  64000, force_tool: true,  label: 'Claude Haiku 4.5' },
     // OpenAI
-    { id: 'gpt-6.3-astra',     provider: 'openai',    max_output: 128000, force_tool: true,  label: 'GPT-6.3 Astra (OpenAI flagship)' },
-    { id: 'gpt-6.2-sol',       provider: 'openai',    max_output: 128000, force_tool: true,  label: 'GPT-6.2 Sol (balanced)' },
-    { id: 'gpt-6.1-sol',       provider: 'openai',    max_output: 128000, force_tool: true,  label: 'GPT-6.1 Sol' },
-    { id: 'gpt-6.1-terra',     provider: 'openai',    max_output: 128000, force_tool: true,  label: 'GPT-6.1 Terra (visual reasoning)' },
-    { id: 'gpt-6-luna',        provider: 'openai',    max_output: 128000, force_tool: true,  label: 'GPT-6 Luna (fast / cost-efficient)' },
-    { id: 'gpt-5.4',           provider: 'openai',    max_output: 128000, force_tool: true,  label: 'GPT-5.4' },
-    { id: 'gpt-5.4-mini',      provider: 'openai',    max_output: 128000, force_tool: true,  label: 'GPT-5.4 mini' },
-    { id: 'gpt-5.4-nano',      provider: 'openai',    max_output: 128000, force_tool: true,  label: 'GPT-5.4 nano' },
-    { id: 'gpt-5.2',           provider: 'openai',    max_output: 128000, force_tool: true,  label: 'GPT-5.2' },
-    { id: 'gpt-5',             provider: 'openai',    max_output: 128000, force_tool: true,  label: 'GPT-5' },
-    { id: 'gpt-5-mini',        provider: 'openai',    max_output: 128000, force_tool: true,  label: 'GPT-5 mini' },
-    { id: 'gpt-5-nano',        provider: 'openai',    max_output: 128000, force_tool: true,  label: 'GPT-5 nano' },
-    { id: 'o3',                provider: 'openai',    max_output: 100000, force_tool: true,  label: 'OpenAI o3 (deep reasoning)' },
-    { id: 'o4-mini',           provider: 'openai',    max_output: 100000, force_tool: true,  label: 'OpenAI o4-mini (fast reasoning)' },
+    { id: 'gpt-6.3-astra',     provider: 'openai',    latest: true,  max_output: 128000, force_tool: true,  label: 'GPT-6.3 Astra (OpenAI flagship)' },
+    { id: 'gpt-6.2-sol',       provider: 'openai',    latest: true,  max_output: 128000, force_tool: true,  label: 'GPT-6.2 Sol (balanced)' },
+    { id: 'gpt-6.1-sol',       provider: 'openai',    latest: false, max_output: 128000, force_tool: true,  label: 'GPT-6.1 Sol' },
+    { id: 'gpt-6.1-terra',     provider: 'openai',    latest: true,  max_output: 128000, force_tool: true,  label: 'GPT-6.1 Terra (visual reasoning)' },
+    { id: 'gpt-6-luna',        provider: 'openai',    latest: true,  max_output: 128000, force_tool: true,  label: 'GPT-6 Luna (fast / cost-efficient)' },
+    { id: 'gpt-5.4',           provider: 'openai',    latest: false, max_output: 128000, force_tool: true,  label: 'GPT-5.4' },
+    { id: 'gpt-5.4-mini',      provider: 'openai',    latest: false, max_output: 128000, force_tool: true,  label: 'GPT-5.4 mini' },
+    { id: 'gpt-5.4-nano',      provider: 'openai',    latest: false, max_output: 128000, force_tool: true,  label: 'GPT-5.4 nano' },
+    { id: 'gpt-5.2',           provider: 'openai',    latest: false, max_output: 128000, force_tool: true,  label: 'GPT-5.2' },
+    { id: 'gpt-5',             provider: 'openai',    latest: false, max_output: 128000, force_tool: true,  label: 'GPT-5' },
+    { id: 'gpt-5-mini',        provider: 'openai',    latest: false, max_output: 128000, force_tool: true,  label: 'GPT-5 mini' },
+    { id: 'gpt-5-nano',        provider: 'openai',    latest: false, max_output: 128000, force_tool: true,  label: 'GPT-5 nano' },
+    { id: 'o3',                provider: 'openai',    latest: false, max_output: 100000, force_tool: true,  label: 'OpenAI o3 (deep reasoning)' },
+    { id: 'o4-mini',           provider: 'openai',    latest: false, max_output: 100000, force_tool: true,  label: 'OpenAI o4-mini (fast reasoning)' },
     // Google Gemini
-    { id: 'gemini-4-carbon',       provider: 'gemini', max_output: 65536, force_tool: true,  label: 'Gemini 4 Carbon (most capable)' },
-    { id: 'gemini-4-neon',         provider: 'gemini', max_output: 65536, force_tool: true,  label: 'Gemini 4 Neon (flagship reasoning)' },
-    { id: 'gemini-4-hydrogen',     provider: 'gemini', max_output: 65536, force_tool: true,  label: 'Gemini 4 Hydrogen (fast / cost-efficient)' },
-    { id: 'gemini-2.5-pro',        provider: 'gemini', max_output: 65536, force_tool: true,  label: 'Gemini 2.5 Pro' },
-    { id: 'gemini-2.5-flash',      provider: 'gemini', max_output: 65536, force_tool: true,  label: 'Gemini 2.5 Flash' },
-    { id: 'gemini-2.5-flash-lite', provider: 'gemini', max_output: 65536, force_tool: true,  label: 'Gemini 2.5 Flash-Lite' }
+    { id: 'gemini-4-carbon',       provider: 'gemini', latest: true,  max_output: 65536, force_tool: true,  label: 'Gemini 4 Carbon (most capable)' },
+    { id: 'gemini-4-neon',         provider: 'gemini', latest: true,  max_output: 65536, force_tool: true,  label: 'Gemini 4 Neon (flagship reasoning)' },
+    { id: 'gemini-4-hydrogen',     provider: 'gemini', latest: true,  max_output: 65536, force_tool: true,  label: 'Gemini 4 Hydrogen (fast / cost-efficient)' },
+    { id: 'gemini-2.5-pro',        provider: 'gemini', latest: false, max_output: 65536, force_tool: true,  label: 'Gemini 2.5 Pro' },
+    { id: 'gemini-2.5-flash',      provider: 'gemini', latest: false, max_output: 65536, force_tool: true,  label: 'Gemini 2.5 Flash' },
+    { id: 'gemini-2.5-flash-lite', provider: 'gemini', latest: false, max_output: 65536, force_tool: true,  label: 'Gemini 2.5 Flash-Lite' }
 ]);
 
 // The lowest ceiling in the roster — the largest `max_tokens` that is
@@ -369,7 +371,7 @@ export function toolNudgeText(toolName) {
 export const ANTHROPIC_API_URL = 'https://api.anthropic.com/v1/messages';
 export const ANTHROPIC_MODELS_URL = 'https://api.anthropic.com/v1/models';
 export const ANTHROPIC_VERSION = '2023-06-01';
-export const OPENAI_API_URL = 'https://api.openai.com/v1/chat/completions';
+export const OPENAI_API_URL = 'https://api.openai.com/v1/responses';
 export const OPENAI_MODELS_URL = 'https://api.openai.com/v1/models';
 export const GEMINI_API_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
 
