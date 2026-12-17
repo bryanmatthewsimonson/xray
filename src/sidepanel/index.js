@@ -40,6 +40,7 @@ import { pushEntities, pullEntities, clearRemote, pushRelayList, pullRelayList, 
 import { dedupeReport, recentMerges, DedupeDismissals } from '../shared/entity-health.js';
 import { mountJevHygieneScanner } from './jev-hygiene.js';
 import { runEntityAudit } from './entity-audit.js';
+import { wireOverlayFocus } from './overlay-focus.js';
 import { assembleEntityDossier } from '../shared/entity-dossier.js';
 import { Storage } from '../shared/storage.js';
 import { listArticles } from '../shared/archive-cache.js';
@@ -2222,6 +2223,7 @@ async function init() {
 
     renderList();
     setView('list');
+    wireOverlayFocus();
 }
 
 // The ready stamp follows init on every resolved path; a throw never

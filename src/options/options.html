@@ -870,6 +870,71 @@
       </label>
 
       <hr />
+      <h3 class="xr-opt__subhead">In-page &amp; YouTube overlay</h3>
+      <label class="xr-opt__field xr-opt__field--inline">
+        <input type="checkbox" id="pref-inline-overlay" />
+        <span>Enable in-page text highlighting &amp; YouTube video annotations</span>
+      </label>
+      <p class="xr-opt__hint" style="margin-top:-8px">
+        Highlights passages and marks YouTube video timestamps for pages with
+        X-Ray claims, cross-document contradictions, verdicts, forensic findings,
+        audits, case briefs, or personal notes. Uses non-destructive CSS Custom
+        Highlights (with reversible fallback) and renders all text inside an
+        isolated extension frame so visited sites cannot read your notes.
+      </p>
+      <label class="xr-opt__field xr-opt__field--inline">
+        <input type="checkbox" id="pref-network-overlay" />
+        <span>Surface NOSTR annotations from people you follow &amp; relays (Circle Sync + Scope Rings)</span>
+      </label>
+      <p class="xr-opt__hint" style="margin-top:-8px">
+        Syncs events by followed authors into a local index (<code>xray-context-index</code>)
+        so matching pages you browse happens locally with zero browsing-history
+        disclosure to relays. Adds Mine · Circle · Network · Everyone scope rings
+        and on-demand two-hop relay pulls.
+      </p>
+      <label class="xr-opt__field xr-opt__field--inline">
+        <input type="checkbox" id="pref-live-url-discovery" />
+        <span>Opt-in live open-web discovery (automatically check public <code>https://</code> URLs on relays)</span>
+      </label>
+      <p class="xr-opt__hint" style="margin-top:-8px">
+        <strong>Privacy notice:</strong> Off by default. When enabled, X-Ray
+        queries your configured relays for public <code>https://</code> pages
+        outside your Circle, which discloses those public URLs to your relays.
+        Localhost, private IPs, and sensitive/blocked domains are never queried.
+      </p>
+      <label class="xr-opt__field xr-opt__field--inline">
+        <input type="checkbox" id="pref-overlay-yt-autopop" />
+        <span>Auto-pop YouTube context card as video reaches annotated timestamps</span>
+      </label>
+      <label class="xr-opt__field xr-opt__field--inline">
+        <input type="checkbox" id="pref-overlay-yt-dock" />
+        <span>Show docked X-Ray Video Context strip beside/below YouTube player</span>
+      </label>
+      <div class="xr-opt__field">
+        <span class="xr-opt__label">Circle Sync index</span>
+        <div class="xr-opt__hint" id="overlay-circle-status">Checking Circle index…</div>
+        <div class="xr-opt__actions" style="margin-top:6px">
+          <button class="xr-opt__btn" id="overlay-circle-sync-btn" type="button">Sync follows now</button>
+          <span class="xr-opt__status" id="overlay-sync-status"></span>
+        </div>
+      </div>
+      <div class="xr-opt__field">
+        <span class="xr-opt__label">Import investigator Follow Pack (<code>npub1…</code> lines or NIP-51 <code>kind 30000</code> JSON)</span>
+        <textarea id="overlay-follow-pack-input" rows="3" style="width:100%;font-family:monospace;font-size:12px" placeholder="npub1… Researcher Name&#10;npub1… Another Investigator"></textarea>
+        <div class="xr-opt__actions" style="margin-top:6px">
+          <button class="xr-opt__btn" id="overlay-follow-pack-import" type="button">Import Follow Pack &amp; sync</button>
+        </div>
+      </div>
+      <div class="xr-opt__field">
+        <span class="xr-opt__label">Hidden on these sites</span>
+        <div id="overlay-site-off-list"></div>
+      </div>
+      <label class="xr-opt__field">
+        <span class="xr-opt__label">Never auto-discover domains (one hostname per line)</span>
+        <textarea id="overlay-discovery-blocklist" rows="2" style="width:100%;font-family:monospace;font-size:12px" placeholder="intranet.example.com"></textarea>
+      </label>
+
+      <hr />
       <h3 class="xr-opt__subhead">Case synthesis</h3>
       <label class="xr-opt__field xr-opt__field--inline">
         <input type="checkbox" id="pref-case-synthesis" />

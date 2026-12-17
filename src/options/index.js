@@ -36,6 +36,7 @@ import { EntityModel } from '../shared/entity-model.js';
 import { LocalKeyManager } from '../shared/local-key-manager.js';
 import { loadBlossomOptions, saveBlossomOptions, bindBlossomOptions } from './blossom-section.js';
 import { loadJevOptions, saveJevOptions, bindJevOptions } from './jev-section.js';
+import { loadOverlayOptions, saveOverlayOptions, bindOverlayOptions } from './overlay-section.js';
 import { JEV_KEY_STORAGE, JEV_MODEL_STORAGE, JEV_AUTO_TRIAGE_STORAGE } from '../shared/jev-config.js';
 
 // Phase 24.3 — the previously-silent consequences of changing the
@@ -1302,6 +1303,7 @@ async function loadAdvanced() {
     }
 
     await loadJevOptions(browserApi);
+    await loadOverlayOptions();
 
     const overrides = prefs.config_overrides || {};
     document.getElementById('pref-cache-enabled').checked =
@@ -1489,6 +1491,7 @@ async function saveAdvanced() {
         });
     await llmRawSet(LLM_SUGGEST_KINDS_STORAGE, checkedKinds);
     await saveJevOptions(browserApi);
+    await saveOverlayOptions();
 
     flash(document.getElementById('advanced-status'), 'Saved.');
 }
@@ -1857,6 +1860,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             'transcriber-token-status', 'token'));
     bindBlossomOptions(browserApi);
     bindJevOptions(browserApi, { flash });
+    bindOverlayOptions({ flash });
     document.getElementById('clear-all').addEventListener('click', clearAll);
 
     // Last act of init: the browser smoke waits for this stamp

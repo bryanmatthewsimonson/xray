@@ -242,6 +242,9 @@ async function contentTemplates() {
         hypothesis_edges: {
             edge_fixture_1: { id: 'edge_fixture_1', claim_id: claimId, hypothesis_id: hypId, relation: 'supports', created: T }
         },
+        page_notes: {
+            pn_0000000000000001: { id: 'pn_0000000000000001', url: A_URL, anchor: null, quote: 'budget approval', seconds: null, endSeconds: null, text: 'Fixture personal note.', created: T * 1000, updated: T * 1000 }
+        },
         published_mentions: {
             [`${orgId}|${flushedArticleAddress}`]: { id: `${orgId}|${flushedArticleAddress}`, entity_id: orgId, address: flushedArticleAddress, at: T }
         }

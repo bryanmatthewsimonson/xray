@@ -10,9 +10,10 @@ import { Storage } from '../shared/storage.js';
 import { NSecBunkerClient } from '../shared/nsecbunker-client.js';
 import { Signer } from '../shared/signer.js';
 import { NIP07Client } from './nip07-client.js';
-import { UI } from './ui.js';
 import { installBufferListener, configureInterceptor } from '../shared/api-hook-buffer.js';
 import { loadFlags, isEnabled } from '../shared/metadata/feature-flags.js';
+import { recordSigningState } from './signing-state.js';
+import { bootOverlay, capturePage, overlayAddNote } from './overlay-boot.js';
 
 async function init() {
     // Initialize storage (migrates from any legacy GM storage if present).
@@ -130,6 +131,7 @@ async function init() {
     }
 
     Utils.log('Initialization complete');
+    bootOverlay();
 
     // Phase 27 K.4 — the automation capture marker. A driving agent
     // (the xray-capture skill) can neither reach extension pages nor
@@ -172,7 +174,7 @@ async function maybeAutomationCapture() {
         // toolbar would naturally allow.
         setTimeout(() => {
             try {
-                UI.openReader();
+                capturePage();
                 document.documentElement.dataset.xrayCaptured = 'ok';
             } catch (err) {
                 document.documentElement.dataset.xrayCaptured = 'error';
@@ -204,52 +206,26 @@ function stripCaptureMarker() {
     }
 }
 
-/**
- * Persist the resolved signing state to chrome.storage.local so the
- * options Signing tab can show an honest status instead of always
- * falling through to "not detected" — the bug closed by issue #2.
- *
- * Writes the value JSON-stringified to match the convention of every
- * other key written through `Storage` (see `src/shared/storage.js` —
- * `set` always JSON.stringifies). The popup's `safeParse` handles
- * the round-trip.
- */
-function recordSigningState(method, pubkey = null) {
-    try {
-        const payload = JSON.stringify({
-            method,                       // 'local' | 'nip07' | 'nsecbunker' | 'unconfigured' | '<x>-missing'
-            pubkey,                       // hex pubkey when known, else null
-            detectedAt: Date.now()
-        });
-        chrome.storage.local.set({ xr_signing_state: payload });
-    } catch (err) {
-        // Best-effort — never let a popup-visibility nicety crash the
-        // content script's init.
-        Utils.log('Failed to persist signing state:', err && err.message);
-    }
-}
-
 // Wire message handler for background-service-worker commands.
 // The background worker dispatches:
-//   { type: 'xray:capture' }        — capture this page and open the reader
-//   { type: 'xray:sign', event }    — sign an unsigned event via NIP-07.
-//                                    The SW uses this to round-trip the
-//                                    reader-page publish flow through
-//                                    a content-script tab that has the
-//                                    MAIN-world NIP-07 bridge loaded.
+//   { type: 'xray:capture' }            — capture this page and open the reader
+//   { type: 'xray:capture:transcribe' } — capture + transcribe media
+//   { type: 'xray:overlay:addNote' }    — add a local note to selection / timestamp
+//   { type: 'xray:sign', event }        — sign an unsigned event via NIP-07.
 if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage) {
     chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         try {
             switch (msg && msg.type) {
                 case 'xray:capture':
-                    UI.openReader();
+                    capturePage();
                     sendResponse({ ok: true });
                     break;
                 case 'xray:capture:transcribe':
-                    // "Capture & transcribe locally" (YouTube menu item).
-                    // Same fire-and-forget ack as xray:capture — the ack
-                    // means "content script alive", not "capture done".
-                    UI.openReader({ transcribe: true });
+                    capturePage({ transcribe: true });
+                    sendResponse({ ok: true });
+                    break;
+                case 'xray:overlay:addNote':
+                    overlayAddNote();
                     sendResponse({ ok: true });
                     break;
                 case 'xray:getPubkey':

@@ -36,6 +36,7 @@ the entry's heading anchor in its monthly file.
 
 ## 2026-12
 
+- **2026-12-17** — [In-Page & YouTube NOSTR Context Overlay, Zero-Leak Circle Sync, and Cross-Document Contradiction Surfacing](journal/2026-12.md#2026-12-17--in-page--youtube-nostr-context-overlay-zero-leak-circle-sync-and-cross-document-contradiction-surfacing) · implementation, overlay, youtube, nostr, privacy, highlights, context, security
 - **2026-12-16** — [TypeSafe Jev Slices J.3–J.6: semantic entity resolution, citation roles, SponsorBlock/Jev sponsors, ad cleanup, and Vision pre-triage](journal/2026-12.md#2026-12-16--typesafe-jev-slices-j3j6-semantic-entity-resolution-citation-roles-sponsorblockjev-sponsors-ad-cleanup-and-vision-pre-triage) · implementation, jev, entities, citations, sponsors, cleanup, vision, reader, sidepanel
 - **2026-12-15** — [TypeSafe Jev fast classification & capture triage (Slices J.1–J.2)](journal/2026-12.md#2026-12-15--typesafe-jev-fast-classification--capture-triage-slices-j1j2) · implementation, jev, classification, triage, reader, options, security
 - **2026-12-15** — [Blossom binary archiving complete (Slices B.1–B.4 + embedded Reader/Portal player)](journal/2026-12.md#2026-12-15--blossom-binary-archiving-complete-slices-b1b4--embedded-readerportal-player) · implementation, media, blossom, reader, portal, companion, wire-format
