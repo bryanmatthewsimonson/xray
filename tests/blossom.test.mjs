@@ -49,9 +49,13 @@ const {
     parseBlossomServerListEvent,
     mergeBlossomServerLists,
     resolveBlossomPlaybackUrls,
+    findArchivedMediaForSource,
+    resolveArchivedImageUrls,
+    inlineDataSourceRef,
     buildWebVttFromSegments,
     inferImetaRole
 } = await import('../src/shared/blossom.js');
+const { collectArticleImages } = await import('../src/shared/vision-notes.js');
 const {
     getBlossomConfig,
     saveBlossomSettings,
@@ -487,4 +491,120 @@ test('mirrorBlob (BUD-04) and fetchVerifiedBlobBytes enforce SHA-256 integrity',
     assert.match(tampered.error, /sha256 mismatch/i);
 
     await resetOverrides();
+});
+
+test('imeta source correlation, header image Blossom linking, and vision-notes origin-src preservation', async () => {
+    const coverOrigin = 'https://cdn.example.com/articles/cover.jpg';
+    const inlineOrigin = 'https://cdn.example.com/articles/chart.png';
+    const pubCoverBlossom = `https://blossom.example.org/${SAMPLE_SHA}.jpg`;
+    const localInlineBlossom = `http://127.0.0.1:3000/${SAMPLE_SHA_2}.png`;
+
+    // 1. buildImetaTag emits `source <orig>` for public http(s) URLs, omits data:/xray-figure:/loopback
+    const coverImeta = buildImetaTag({
+        role: 'image',
+        url: pubCoverBlossom,
+        sha256: SAMPLE_SHA,
+        mime: 'image/jpeg',
+        alt: 'Featured image: Essay',
+        sourceRef: coverOrigin
+    });
+    assert.ok(coverImeta.includes(`source ${coverOrigin}`));
+    const parsedCover = parseImetaTag(coverImeta);
+    assert.equal(parsedCover.sourceRef, coverOrigin);
+
+    const localInlineImeta = buildImetaTag({
+        role: 'image',
+        url: localInlineBlossom,
+        sha256: SAMPLE_SHA_2,
+        mime: 'image/png',
+        alt: 'Chart 1',
+        sourceRef: inlineOrigin
+    });
+    assert.equal(localInlineImeta.some((f) => f.startsWith('url ')), false, 'loopback url omitted');
+    assert.ok(localInlineImeta.includes(`source ${inlineOrigin}`), 'public source URL kept for correlation');
+
+    const figImeta = buildImetaTag({
+        role: 'figure',
+        url: localInlineBlossom,
+        sha256: SAMPLE_SHA_2,
+        mime: 'image/png',
+        sourceRef: `xray-figure:${SAMPLE_SHA_2}`
+    });
+    assert.equal(figImeta.some((f) => f.startsWith('source ')), false, 'non-HTTP sourceRef omitted from wire');
+
+    const loopbackSrcImeta = buildImetaTag({
+        role: 'image',
+        url: localInlineBlossom,
+        sha256: SAMPLE_SHA_2,
+        mime: 'image/png',
+        sourceRef: 'http://127.0.0.1:8080/private.png'
+    });
+    assert.equal(loopbackSrcImeta.some((f) => f.startsWith('source ')), false, 'loopback sourceRef omitted from wire');
+
+    // 2. kind 30023 links `image` tag to public Blossom URL when available, keeps origin URL when local-only,
+    //    and never alters canonical article hash `x`
+    const baseArticle = {
+        url: 'https://example.substack.com/p/test-linking',
+        title: 'Test Linking',
+        featuredImage: coverOrigin,
+        content: `Intro\n\n![Chart 1](${inlineOrigin})`,
+        _contentIsMarkdown: true
+    };
+    const plainEv = await EventBuilder.buildArticleEvent(baseArticle, [], '1'.repeat(64));
+
+    const publicArchivedEv = await EventBuilder.buildArticleEvent({
+        ...baseArticle,
+        mediaArchive: [
+            { role: 'image', url: pubCoverBlossom, sha256: SAMPLE_SHA, mime: 'image/jpeg', sourceRef: coverOrigin },
+            { role: 'image', url: localInlineBlossom, sha256: SAMPLE_SHA_2, mime: 'image/png', sourceRef: inlineOrigin }
+        ]
+    }, [], '1'.repeat(64));
+
+    assert.deepEqual(
+        publicArchivedEv.tags.find((t) => t[0] === 'image'),
+        ['image', pubCoverBlossom],
+        'header `image` tag switches to public Blossom URL when archived publicly'
+    );
+    assert.deepEqual(
+        publicArchivedEv.tags.filter((t) => t[0] === 'x'),
+        plainEv.tags.filter((t) => t[0] === 'x'),
+        'canonical article hash `x` is untouched'
+    );
+
+    const localOnlyEv = await EventBuilder.buildArticleEvent({
+        ...baseArticle,
+        mediaArchive: [
+            { role: 'image', url: `http://127.0.0.1:3000/${SAMPLE_SHA}.jpg`, sha256: SAMPLE_SHA, mime: 'image/jpeg', sourceRef: coverOrigin }
+        ]
+    }, [], '1'.repeat(64));
+    assert.deepEqual(
+        localOnlyEv.tags.find((t) => t[0] === 'image'),
+        ['image', coverOrigin],
+        'local-only Blossom cover never leaks loopback URL into `image` tag'
+    );
+
+    // 3. Relay reconstruction preserves `sourceRef` so `resolveArchivedImageUrls` works across devices
+    const rebuilt = EventBuilder.reconstructArticleFromEvent({
+        ...publicArchivedEv,
+        id: '2'.repeat(64),
+        sig: '3'.repeat(128)
+    });
+    const servers = [{ url: 'http://127.0.0.1:3000', enabled: true, scope: 'loopback' }];
+    const resolvedHeader = resolveArchivedImageUrls(rebuilt.featuredImage, rebuilt, servers);
+    assert.ok(resolvedHeader && resolvedHeader.urls[0] === pubCoverBlossom);
+    const resolvedInline = resolveArchivedImageUrls(inlineOrigin, rebuilt, servers);
+    assert.ok(resolvedInline && resolvedInline.urls[0] === `http://127.0.0.1:3000/${SAMPLE_SHA_2}.png`);
+    assert.ok(findArchivedMediaForSource(rebuilt.mediaArchive, `xray-figure:${SAMPLE_SHA_2}`));
+
+    // 4. collectArticleImages prefers data-xray-origin-src over hydrated Blossom src
+    const hydratedHtml = `<p><img src="${localInlineBlossom}" data-xray-origin-src="${inlineOrigin}" alt="Chart 1" /></p>`;
+    const collected = collectArticleImages(hydratedHtml, { isHtml: true });
+    assert.equal(collected.length, 1);
+    assert.equal(collected[0].ref, inlineOrigin);
+
+    // 5. inlineDataSourceRef distinguishes different data: URLs deterministically
+    const d1 = inlineDataSourceRef('data:image/png;base64,' + 'A'.repeat(400));
+    const d2 = inlineDataSourceRef('data:image/png;base64,' + 'B'.repeat(400));
+    assert.notEqual(d1, d2);
+    assert.equal(d1, inlineDataSourceRef('data:image/png;base64,' + 'A'.repeat(400)));
 });

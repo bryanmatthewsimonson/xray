@@ -180,6 +180,25 @@ export function isPublicBlossomUrl(rawUrl) {
     return !!(res.ok && res.scope === 'public' && res.url.startsWith('https://'));
 }
 
+/**
+ * True for routable public http:// or https:// source image URLs (never
+ * loopback, private LAN, link-local, data:, or embedded credentials). Used
+ * to preserve original article image correlation (`source <url>`) in wire
+ * NIP-92 `imeta` tags without leaking local network addresses.
+ */
+export function isPublicHttpSourceUrl(rawUrl) {
+    const trimmed = String(rawUrl || '').trim();
+    if (!trimmed) return false;
+    let u;
+    try { u = new URL(trimmed); } catch (_) { return false; }
+    const scheme = u.protocol.toLowerCase();
+    if (scheme !== 'http:' && scheme !== 'https:') return false;
+    if (u.username || u.password) return false;
+    const asHttps = scheme === 'http:' ? 'https://' + trimmed.slice(7) : trimmed;
+    const res = validateBlossomServerUrl(asHttps, { allowLan: false });
+    return !!(res.ok && res.scope === 'public');
+}
+
 // ------------------------------------------------------------------
 // BUD-02 kind-24242 Authorization event + header encoding
 // ------------------------------------------------------------------
@@ -396,6 +415,60 @@ export function resolveBlossomPlaybackUrls(entry, configuredServers = []) {
     return out;
 }
 
+/**
+ * Deterministic, collision-resistant `sourceRef` for an inline `data:` image URL
+ * so multiple embedded data-URL images in one article do not collide on a single
+ * `'data-inline'` key during deduplication or hydration.
+ */
+export function inlineDataSourceRef(dataUrl) {
+    const s = String(dataUrl || '');
+    let h1 = 0x811c9dc5;
+    let h2 = 0x9e3779b9;
+    for (let i = 0; i < s.length; i++) {
+        const c = s.charCodeAt(i);
+        h1 = Math.imul(h1 ^ c, 0x01000193);
+        h2 = Math.imul(h2 ^ c, 0x85ebca6b);
+    }
+    return `data-inline:${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}:${s.length}`;
+}
+
+/**
+ * Find the archived `mediaArchive` entry matching a given original image/asset
+ * reference (`sourceRef`, `url`, `fallbacks`, or `xray-figure:<sha256>`).
+ */
+export function findArchivedMediaForSource(mediaArchive, sourceRef) {
+    if (!Array.isArray(mediaArchive) || mediaArchive.length === 0) return null;
+    const ref = String(sourceRef || '').trim();
+    if (!ref) return null;
+    const figHash = ref.startsWith('xray-figure:') ? ref.slice('xray-figure:'.length).toLowerCase() : null;
+    for (const entry of mediaArchive) {
+        if (!entry || typeof entry !== 'object') continue;
+        if (entry.sourceRef && String(entry.sourceRef).trim() === ref) return entry;
+        if (entry.url && String(entry.url).trim() === ref) return entry;
+        if (Array.isArray(entry.fallbacks) && entry.fallbacks.some((u) => String(u || '').trim() === ref)) {
+            return entry;
+        }
+        if (figHash && SHA256_RE.test(figHash) && String(entry.sha256 || '').toLowerCase() === figHash) {
+            return entry;
+        }
+    }
+    return null;
+}
+
+/**
+ * Resolve ordered Blossom candidate URLs for an article's header or inline
+ * image `sourceRef`. Returns `{ entry, urls }` when archived and resolvable,
+ * or `null` otherwise.
+ */
+export function resolveArchivedImageUrls(sourceRef, article, configuredServers = []) {
+    if (!article || !Array.isArray(article.mediaArchive)) return null;
+    const entry = findArchivedMediaForSource(article.mediaArchive, sourceRef);
+    if (!entry) return null;
+    const urls = resolveBlossomPlaybackUrls(entry, configuredServers);
+    if (urls.length === 0) return null;
+    return { entry, urls };
+}
+
 function formatVttTime(seconds) {
     const totalMs = Math.max(0, Math.round((Number(seconds) || 0) * 1000));
     const hrs = Math.floor(totalMs / 3600000);
@@ -525,6 +598,11 @@ export function buildImetaTag(entry) {
     const alt = cleanImetaVal(entry.alt);
     if (alt) fields.push(`alt ${alt}`);
 
+    const sourceRef = cleanImetaVal(entry.sourceRef);
+    if (sourceRef && sourceRef !== publicUrl && isPublicHttpSourceUrl(sourceRef)) {
+        fields.push(`source ${sourceRef}`);
+    }
+
     const seenFallbacks = new Set(publicUrl ? [publicUrl] : []);
     if (Array.isArray(entry.fallbacks)) {
         for (const fb of entry.fallbacks) {
@@ -555,6 +633,7 @@ export function parseImetaTag(tag) {
         dim: null,
         duration: null,
         alt: null,
+        sourceRef: null,
         fallbacks: []
     };
     for (let i = 1; i < tag.length; i++) {
@@ -585,6 +664,8 @@ export function parseImetaTag(tag) {
             if (Number.isFinite(d) && d > 0) entry.duration = d;
         } else if (key === 'alt') {
             entry.alt = val;
+        } else if (key === 'source' && !entry.sourceRef && isPublicHttpSourceUrl(val)) {
+            entry.sourceRef = val;
         } else if (key === 'fallback') {
             entry.fallbacks.push(val);
         }

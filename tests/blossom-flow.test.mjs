@@ -318,3 +318,21 @@ test('buildPendingDirectAssetJobs collects featured/body images and small assets
     assert.deepEqual(jobs.map((j) => j.payload.kind), ['screenshot', 'image-url', 'figure']);
     assert.equal(jobs[1].payload.url, 'https://cdn.example.com/chart.png', 'cover.jpg skipped because already archived');
 });
+
+test('buildPendingDirectAssetJobs gives distinct sourceRefs to multiple inline data: images', () => {
+    const imgA = 'data:image/png;base64,' + 'A'.repeat(350);
+    const imgB = 'data:image/png;base64,' + 'B'.repeat(350);
+    const state = {
+        htmlDraft: `<p><img src="${imgA}" alt="One" /><img src="${imgB}" alt="Two" /></p>`,
+        article: { url: 'https://example.com/post', title: 'Inline Data', mediaArchive: [] }
+    };
+    const jobs = buildPendingDirectAssetJobs(state, { skipArchived: true });
+    assert.equal(jobs.length, 2);
+    assert.notEqual(jobs[0].payload.sourceRef, jobs[1].payload.sourceRef);
+
+    // Archiving the first data image does not skip the second
+    state.article.mediaArchive.push({ role: 'image', sha256: '2'.repeat(64), sourceRef: jobs[0].payload.sourceRef });
+    const remaining = buildPendingDirectAssetJobs(state, { skipArchived: true });
+    assert.equal(remaining.length, 1);
+    assert.equal(remaining[0].payload.sourceRef, jobs[1].payload.sourceRef);
+});

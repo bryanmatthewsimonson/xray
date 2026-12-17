@@ -20,6 +20,7 @@ import {
     upsertMediaArchiveEntry,
     buildWebVttFromSegments,
     isPublicBlossomUrl,
+    inlineDataSourceRef,
     formatBytes
 } from '../shared/blossom.js';
 import { mediaKeyForUrl, youtubeVideoId } from '../shared/media-key.js';
@@ -482,7 +483,7 @@ export function buildPendingDirectAssetJobs(state, {
     const imgs = explicitImages != null ? explicitImages : (includeImages ? cand.images : []);
     for (const img of imgs) {
         if (!img || !img.ref) continue;
-        const sourceRef = img.ref.startsWith('data:') ? 'data-inline' : img.ref;
+        const sourceRef = img.ref.startsWith('data:') ? inlineDataSourceRef(img.ref) : img.ref;
         if (skipArchived && archivedRefs.has(sourceRef)) continue;
         if (img.ref.startsWith('xray-figure:')) {
             const hash = img.ref.slice('xray-figure:'.length);

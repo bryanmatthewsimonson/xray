@@ -18,6 +18,8 @@
 
 import {
     resolveBlossomPlaybackUrls,
+    resolveArchivedImageUrls,
+    inlineDataSourceRef,
     formatBytes
 } from '../shared/blossom.js';
 
@@ -142,6 +144,90 @@ function isVideoEntry(entry) {
     return (entry && (entry.role || 'primary') === 'primary' && !isAudioEntry(entry) && !mime.startsWith('image/') && !mime.startsWith('text/') && mime !== 'application/pdf' && mime !== 'application/epub+zip');
 }
 
+function bindImageFallbackChain(img, chain) {
+    if (!img || !Array.isArray(chain) || chain.length === 0) return;
+    const current = img.getAttribute('src') || '';
+    if (current === chain[0]) return;
+    let idx = 0;
+    const onError = () => {
+        idx += 1;
+        if (idx < chain.length) {
+            img.src = chain[idx];
+        } else if (typeof img.removeEventListener === 'function') {
+            img.removeEventListener('error', onError);
+        }
+    };
+    if (typeof img.addEventListener === 'function') {
+        img.addEventListener('error', onError);
+    }
+    img.src = chain[0];
+}
+
+/**
+ * Display-layer hydration for header (`.xr-article__featured`) and inline
+ * article images (`bodyEl img`): swaps each archived image's `src` to its
+ * Blossom URL (with automatic fallback to remaining Blossom mirrors and then
+ * the original URL if the Blossom server is offline) while preserving the
+ * original URL on `data-xray-origin-src` so HTML→Markdown round-trips and the
+ * canonical article hash (`x`) stay byte-identical.
+ *
+ * Returns the number of `<img>` elements linked to Blossom archives.
+ */
+export function hydrateBlossomArticleImages(articleEl, article, configuredServers = [], { bodyEl = null } = {}) {
+    if (!article || !Array.isArray(article.mediaArchive) || article.mediaArchive.length === 0) return 0;
+    const imgs = [];
+    const seen = new Set();
+    const pushImgs = (list) => {
+        if (!list) return;
+        for (const img of list) {
+            if (img && !seen.has(img)) {
+                seen.add(img);
+                imgs.push(img);
+            }
+        }
+    };
+    if (articleEl && typeof articleEl.querySelectorAll === 'function') {
+        pushImgs(articleEl.querySelectorAll('.xr-article__featured, .xr-video__thumb img'));
+    }
+    if (bodyEl && typeof bodyEl.querySelectorAll === 'function') {
+        pushImgs(bodyEl.querySelectorAll('img'));
+    }
+
+    let linked = 0;
+    for (const img of imgs) {
+        const curSrc = img.getAttribute('src') || '';
+        const figHash = img.getAttribute('data-xray-figure')
+            || (curSrc.startsWith('xray-figure:') ? curSrc.slice('xray-figure:'.length) : '');
+        if (figHash) {
+            // Local IndexedDB hydration (blob: URL) already has the bytes;
+            // fall back to Blossom when the local byte cache is missing
+            // (e.g. relay-reconstructed article on another device).
+            if (curSrc.startsWith('blob:')) continue;
+            const resolved = resolveArchivedImageUrls(`xray-figure:${figHash}`, article, configuredServers);
+            if (!resolved) continue;
+            img.setAttribute('data-xray-figure', figHash);
+            img.setAttribute('data-xray-blossom-sha256', resolved.entry.sha256);
+            bindImageFallbackChain(img, resolved.urls);
+            linked++;
+            continue;
+        }
+
+        const originSrc = img.getAttribute('data-xray-origin-src') || curSrc;
+        if (!originSrc || originSrc.startsWith('blob:')) continue;
+        const lookupRef = originSrc.startsWith('data:') ? inlineDataSourceRef(originSrc) : originSrc;
+        const resolved = resolveArchivedImageUrls(lookupRef, article, configuredServers);
+        if (!resolved) continue;
+
+        img.setAttribute('data-xray-origin-src', originSrc);
+        img.setAttribute('data-xray-blossom-sha256', resolved.entry.sha256);
+        const chain = [...resolved.urls];
+        if (!chain.includes(originSrc)) chain.push(originSrc);
+        bindImageFallbackChain(img, chain);
+        linked++;
+    }
+    return linked;
+}
+
 /**
  * Render the embedded playable Blossom player (for archived video/audio) and
  * the archived-assets strip into `hostEl`.
@@ -186,7 +272,8 @@ export function renderBlossomPlayer(hostEl, article, configuredServers = [], { b
             if (!audioOnly) {
                 mediaEl.playsInline = true;
                 if (article && article.featuredImage && /^https?:\/\//i.test(article.featuredImage)) {
-                    mediaEl.poster = article.featuredImage;
+                    const archivedPoster = resolveArchivedImageUrls(article.featuredImage, article, configuredServers);
+                    mediaEl.poster = (archivedPoster && archivedPoster.urls[0]) || article.featuredImage;
                 }
             }
             for (const u of urls) {
@@ -312,6 +399,10 @@ export function renderBlossomPlayer(hostEl, article, configuredServers = [], { b
             staticThumb.hidden = Boolean(mediaEl && mediaEl.tagName === 'VIDEO');
         }
     }
+
+    // Link header (.xr-article__featured) and inline body images to their
+    // archived Blossom URLs (preserving data-xray-origin-src for round-trips).
+    hydrateBlossomArticleImages(parentEl, article, configuredServers, { bodyEl });
 
     // Bind transcript timestamp click-to-seek on the article body when a
     // playable Blossom media element is present.
