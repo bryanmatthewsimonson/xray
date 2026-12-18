@@ -23,8 +23,7 @@
 // chrome.storage at module load). Everything runs in the default
 // workspace (bare DB names); no test switches active_workspace.
 //
-// Provenance: INTERPRETATION (2026-09-14) — an agent artifact under
-// RESET_PLAN R0; the maintainer has not ruled on it.
+// Provenance: R-027
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

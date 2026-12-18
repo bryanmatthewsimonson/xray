@@ -24,8 +24,7 @@
 // module's `_resetForTests()` closes its cached handle synchronously so
 // `deleteDatabase(dbName)` completes cleanly on the real bare DB name.
 //
-// Provenance: INTERPRETATION (2026-09-08) — an agent artifact under
-// RESET_PLAN R0; the maintainer has not ruled on it.
+// Provenance: R-027
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
