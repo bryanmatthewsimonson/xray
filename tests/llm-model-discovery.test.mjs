@@ -46,8 +46,8 @@ const {
     newerThanRoster, resolveModel, modelOutputCeiling
 } = await import('../src/shared/llm-prompts.js');
 const client = await import('../src/shared/llm-client.js');
-const { pickerEntries, NEWER_GROUP_LABEL } = await import('../src/options/llm-models.js');
-const { LLM_MODELS, LLM_PROVIDER_LABELS } = await import('../src/shared/llm-prompts.js');
+const { pickerEntries, LATEST_GROUP_LABEL, NEWER_GROUP_LABEL, olderGroupLabel } = await import('../src/options/llm-models.js');
+const { LLM_MODELS } = await import('../src/shared/llm-prompts.js');
 
 const DAY = 86400000;
 const after = (days) => new Date(Date.parse(ROSTER_AS_OF) + days * DAY).toISOString();
@@ -220,10 +220,13 @@ test('a discovered choice no longer listed falls back to the default model', asy
 
 // ---- the picker ---------------------------------------------------------------
 
-test('the picker lists the roster, then the newer models in their own group', () => {
+test('the picker lists Latest models together, then Older models by company, then Newer discovered models', () => {
     const entries = pickerEntries(newerThanRoster([listed('claude-opus-6', 10), listed('claude-sonnet-6', 11)]));
-    assert.deepEqual(entries.slice(0, LLM_MODELS.length),
-        LLM_MODELS.map((m) => ({ group: LLM_PROVIDER_LABELS[m.provider] || 'Anthropic', id: m.id, label: m.label })));
+    const expectedRoster = [
+        ...LLM_MODELS.filter((m) => m.latest).map((m) => ({ group: LATEST_GROUP_LABEL, id: m.id, label: m.label })),
+        ...LLM_MODELS.filter((m) => !m.latest).map((m) => ({ group: olderGroupLabel(m.provider), id: m.id, label: m.label }))
+    ];
+    assert.deepEqual(entries.slice(0, LLM_MODELS.length), expectedRoster);
     assert.deepEqual(entries.slice(LLM_MODELS.length), [
         { group: NEWER_GROUP_LABEL, id: 'claude-sonnet-6', label: 'Claude sonnet-6' },
         { group: NEWER_GROUP_LABEL, id: 'claude-opus-6', label: 'Claude opus-6' }

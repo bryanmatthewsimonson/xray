@@ -23,112 +23,109 @@ function systemToString(system) {
 }
 
 // ------------------------------------------------------------------
-// OpenAI Chat Completions (streaming SSE)
+// OpenAI Responses API (/v1/responses, streaming SSE)
+//
+// GPT-6 and newer OpenAI reasoning models require /v1/responses when
+// combining function tools with reasoning (calling /v1/chat/completions
+// with function tools returns HTTP 400). /v1/responses also works across
+// GPT-5.x and o-series models, keeping one clean OpenAI wire path.
 // ------------------------------------------------------------------
 
 /**
  * Translate a canonical (Anthropic-shaped) pass payload into an OpenAI
- * Chat Completions request body with streaming enabled.
+ * Responses API (`/v1/responses`) request body with streaming enabled.
  */
 export function buildOpenAiRequest(payload) {
-    const messages = [];
-    const sys = systemToString(payload.system);
-    if (sys) messages.push({ role: 'system', content: sys });
-
+    const input = [];
     for (const msg of (payload.messages || [])) {
         if (!msg) continue;
         if (msg.role === 'user') {
             if (typeof msg.content === 'string') {
-                messages.push({ role: 'user', content: msg.content });
+                input.push({ role: 'user', content: [{ type: 'input_text', text: msg.content }] });
                 continue;
             }
             if (!Array.isArray(msg.content)) continue;
-            const toolResults = msg.content.filter((b) => b && b.type === 'tool_result');
-            if (toolResults.length > 0) {
-                for (const tr of toolResults) {
-                    const text = typeof tr.content === 'string'
-                        ? tr.content
-                        : JSON.stringify(tr.content || '');
-                    messages.push({
-                        role: 'tool',
-                        tool_call_id: tr.tool_use_id || 'call_0',
-                        content: text
-                    });
-                }
-                const others = msg.content.filter((b) => b && b.type !== 'tool_result');
-                if (others.length === 0) continue;
-            }
             const parts = [];
             for (const b of msg.content) {
-                if (!b || b.type === 'tool_result') continue;
-                if (b.type === 'text') {
-                    parts.push({ type: 'text', text: b.text || '' });
+                if (!b) continue;
+                if (b.type === 'tool_result') {
+                    const text = typeof b.content === 'string'
+                        ? b.content
+                        : JSON.stringify(b.content || '');
+                    input.push({
+                        type: 'function_call_output',
+                        call_id: b.tool_use_id || 'call_0',
+                        output: text
+                    });
+                } else if (b.type === 'text') {
+                    parts.push({ type: 'input_text', text: b.text || '' });
                 } else if (b.type === 'image' && b.source && b.source.type === 'base64') {
                     parts.push({
-                        type: 'image_url',
-                        image_url: { url: `data:${b.source.media_type};base64,${b.source.data}` }
+                        type: 'input_image',
+                        image_url: `data:${b.source.media_type};base64,${b.source.data}`
                     });
                 } else if (b.type === 'document' && b.source && b.source.type === 'base64') {
                     parts.push({
-                        type: 'file',
-                        file: {
-                            filename: 'document.pdf',
-                            file_data: `data:${b.source.media_type};base64,${b.source.data}`
-                        }
+                        type: 'input_file',
+                        filename: 'document.pdf',
+                        file_data: `data:${b.source.media_type};base64,${b.source.data}`
                     });
                 }
             }
-            if (parts.length === 1 && parts[0].type === 'text') {
-                messages.push({ role: 'user', content: parts[0].text });
-            } else if (parts.length > 0) {
-                messages.push({ role: 'user', content: parts });
+            if (parts.length > 0) {
+                input.push({ role: 'user', content: parts });
             }
         } else if (msg.role === 'assistant') {
             if (typeof msg.content === 'string') {
-                messages.push({ role: 'assistant', content: msg.content });
+                if (msg.content) {
+                    input.push({ role: 'assistant', content: [{ type: 'output_text', text: msg.content }] });
+                }
                 continue;
             }
             if (!Array.isArray(msg.content)) continue;
-            const text = msg.content
-                .filter((b) => b && b.type === 'text' && typeof b.text === 'string')
-                .map((b) => b.text)
-                .join('');
-            const toolCalls = msg.content
-                .filter((b) => b && b.type === 'tool_use')
-                .map((b, i) => ({
-                    id: b.id || `call_${i}`,
-                    type: 'function',
-                    function: {
+            const textParts = msg.content
+                .filter((b) => b && b.type === 'text' && typeof b.text === 'string' && b.text)
+                .map((b) => ({ type: 'output_text', text: b.text }));
+            if (textParts.length > 0) {
+                input.push({ role: 'assistant', content: textParts });
+            }
+            let callIdx = 0;
+            for (const b of msg.content) {
+                if (b && b.type === 'tool_use') {
+                    input.push({
+                        type: 'function_call',
+                        call_id: b.id || `call_${callIdx++}`,
                         name: b.name,
                         arguments: JSON.stringify(b.input || {})
-                    }
-                }));
-            const out = { role: 'assistant', content: text || null };
-            if (toolCalls.length > 0) out.tool_calls = toolCalls;
-            messages.push(out);
+                    });
+                }
+            }
         }
     }
 
     const body = {
         model: payload.model,
-        max_completion_tokens: payload.max_tokens,
-        messages,
-        stream: true,
-        stream_options: { include_usage: true }
+        max_output_tokens: payload.max_tokens,
+        input,
+        stream: true
     };
+
+    const sys = systemToString(payload.system);
+    if (sys) body.instructions = sys;
 
     if (Array.isArray(payload.tools) && payload.tools.length > 0) {
         body.tools = payload.tools.map((t) => ({
             type: 'function',
-            function: {
-                name: t.name,
-                description: t.description || '',
-                parameters: t.input_schema || { type: 'object', properties: {} }
-            }
+            name: t.name,
+            description: t.description || '',
+            parameters: t.input_schema || { type: 'object', properties: {} },
+            // Responses API defaults strict to true, which rejects optional
+            // properties and schemas without additionalProperties: false.
+            strict: false
         }));
         if (payload.tool_choice) {
             if (payload.tool_choice.type === 'tool' && payload.tool_choice.name) {
-                body.tool_choice = { type: 'function', function: { name: payload.tool_choice.name } };
+                body.tool_choice = { type: 'function', name: payload.tool_choice.name };
             } else if (payload.tool_choice.type === 'auto') {
                 body.tool_choice = 'auto';
             }
@@ -139,8 +136,8 @@ export function buildOpenAiRequest(payload) {
 }
 
 /**
- * Reassemble OpenAI Chat Completions SSE chunks into the canonical
- * Anthropic-shaped message object.
+ * Reassemble OpenAI Responses API (`/v1/responses`) SSE events into the
+ * canonical Anthropic-shaped message object.
  */
 export function createOpenAiAssembler({ salvage = false, onProgress = null } = {}) {
     const msg = {
@@ -149,95 +146,187 @@ export function createOpenAiAssembler({ salvage = false, onProgress = null } = {
     };
     let textBuf = '';
     let refusalBuf = '';
-    const calls = new Map(); // index -> { id, name, rawArgs }
+    const calls = [];                // ordered list of { itemId, callId, name, rawArgs }
+    const byItemId = new Map();      // item_id -> entry
+    const byOutIdx = new Map();      // output_index -> entry
     let error = null;
     let salvaged = false;
     let chars = 0;
 
     const note = (type) => {
         if (onProgress) {
-            try { onProgress({ type, blocks: (textBuf ? 1 : 0) + calls.size, chars }); }
+            try { onProgress({ type, blocks: (textBuf ? 1 : 0) + calls.length, chars }); }
             catch (_) { /* never break the stream */ }
         }
     };
 
-    return {
-        handle(chunk) {
-            if (!chunk || typeof chunk !== 'object') return;
-            if (chunk.error) {
-                error = (chunk.error && chunk.error.message) || 'The OpenAI stream reported an error.';
-                return;
-            }
-            if (chunk.id && !msg.id) msg.id = chunk.id;
-            if (chunk.model && !msg.model) msg.model = chunk.model;
-            if (chunk.usage && typeof chunk.usage === 'object') {
-                msg.usage = {
-                    input_tokens: chunk.usage.prompt_tokens || 0,
-                    output_tokens: chunk.usage.completion_tokens || 0
-                };
-            }
-            const choice = Array.isArray(chunk.choices) ? chunk.choices[0] : null;
-            if (!choice) return;
+    const ensureCall = ({ itemId = '', outputIndex = null, callId = '', name = '' } = {}) => {
+        let entry = (itemId && byItemId.get(itemId))
+            || (Number.isInteger(outputIndex) && byOutIdx.get(outputIndex))
+            || null;
+        if (!entry) {
+            entry = {
+                itemId,
+                callId: callId || `call_${calls.length}`,
+                name,
+                rawArgs: ''
+            };
+            calls.push(entry);
+            note('block');
+        }
+        if (itemId) { entry.itemId = itemId; byItemId.set(itemId, entry); }
+        if (Number.isInteger(outputIndex)) byOutIdx.set(outputIndex, entry);
+        if (callId) entry.callId = callId;
+        if (name) entry.name = name;
+        return entry;
+    };
 
-            const delta = choice.delta || {};
-            if (typeof delta.content === 'string' && delta.content.length > 0) {
-                textBuf += delta.content;
-                chars += delta.content.length;
-                note('delta');
+    const applyResponseMeta = (r) => {
+        if (!r || typeof r !== 'object') return;
+        if (r.id && !msg.id) msg.id = r.id;
+        if (r.model) msg.model = r.model;
+        if (r.usage && typeof r.usage === 'object') {
+            msg.usage = {
+                input_tokens: r.usage.input_tokens || 0,
+                output_tokens: r.usage.output_tokens || 0
+            };
+        }
+        if (r.status === 'incomplete') {
+            const reason = r.incomplete_details && r.incomplete_details.reason;
+            if (reason === 'content_filter') {
+                msg.stop_reason = 'refusal';
+                msg.stop_details = { type: 'refusal', category: 'content_filter' };
+            } else {
+                msg.stop_reason = 'max_tokens';
             }
-            if (typeof delta.refusal === 'string' && delta.refusal.length > 0) {
-                refusalBuf += delta.refusal;
-                chars += delta.refusal.length;
-                note('delta');
-            }
-            if (Array.isArray(delta.tool_calls)) {
-                for (const tc of delta.tool_calls) {
-                    const idx = Number.isInteger(tc.index) ? tc.index : 0;
-                    let entry = calls.get(idx);
-                    if (!entry) {
-                        entry = { id: tc.id || `call_${idx}`, name: '', rawArgs: '' };
-                        calls.set(idx, entry);
-                        note('block');
-                    }
-                    if (tc.id) entry.id = tc.id;
-                    if (tc.function) {
-                        if (tc.function.name) entry.name += tc.function.name;
-                        if (typeof tc.function.arguments === 'string' && tc.function.arguments.length > 0) {
-                            entry.rawArgs += tc.function.arguments;
-                            chars += tc.function.arguments.length;
-                            note('delta');
+        } else if (r.status === 'failed') {
+            error = (r.error && r.error.message) || 'The OpenAI response failed.';
+        } else if (r.status === 'completed') {
+            // Capture any function_call items if the server only sent them
+            // in the terminal response object without prior delta events.
+            if (Array.isArray(r.output)) {
+                for (let i = 0; i < r.output.length; i++) {
+                    const item = r.output[i];
+                    if (item && item.type === 'function_call') {
+                        const entry = ensureCall({
+                            itemId: item.id || '',
+                            outputIndex: i,
+                            callId: item.call_id || '',
+                            name: item.name || ''
+                        });
+                        if (typeof item.arguments === 'string' && item.arguments && !entry.rawArgs) {
+                            entry.rawArgs = item.arguments;
+                        }
+                    } else if (item && item.type === 'message' && Array.isArray(item.content)) {
+                        for (const c of item.content) {
+                            if (c && c.type === 'refusal' && typeof c.refusal === 'string' && !refusalBuf) {
+                                refusalBuf += c.refusal;
+                            }
                         }
                     }
                 }
             }
+            if (!msg.stop_reason) {
+                msg.stop_reason = calls.length > 0 ? 'tool_use' : 'end_turn';
+            }
+        }
+    };
 
-            if (choice.finish_reason) {
-                switch (choice.finish_reason) {
-                    case 'tool_calls':
-                        msg.stop_reason = 'tool_use';
-                        break;
-                    case 'stop':
-                        msg.stop_reason = 'end_turn';
-                        break;
-                    case 'length':
-                        msg.stop_reason = 'max_tokens';
-                        break;
-                    case 'content_filter':
-                        msg.stop_reason = 'refusal';
-                        msg.stop_details = { type: 'refusal', category: 'content_filter' };
-                        break;
-                    default:
-                        msg.stop_reason = choice.finish_reason;
-                        break;
+    return {
+        handle(ev) {
+            if (!ev || typeof ev !== 'object') return;
+            if (ev.type === 'error' || ev.error) {
+                const errObj = ev.error || ev;
+                error = (errObj && errObj.message) || 'The OpenAI stream reported an error.';
+                return;
+            }
+            switch (ev.type) {
+                case 'response.created':
+                case 'response.in_progress':
+                    applyResponseMeta(ev.response);
+                    note('start');
+                    break;
+                case 'response.output_item.added': {
+                    const item = ev.item;
+                    if (item && item.type === 'function_call') {
+                        const entry = ensureCall({
+                            itemId: item.id || '',
+                            outputIndex: ev.output_index,
+                            callId: item.call_id || '',
+                            name: item.name || ''
+                        });
+                        if (typeof item.arguments === 'string' && item.arguments) {
+                            entry.rawArgs += item.arguments;
+                            chars += item.arguments.length;
+                        }
+                    }
+                    break;
                 }
+                case 'response.function_call_arguments.delta': {
+                    const entry = ensureCall({
+                        itemId: ev.item_id || '',
+                        outputIndex: ev.output_index
+                    });
+                    if (typeof ev.delta === 'string' && ev.delta.length > 0) {
+                        entry.rawArgs += ev.delta;
+                        chars += ev.delta.length;
+                        note('delta');
+                    }
+                    break;
+                }
+                case 'response.function_call_arguments.done': {
+                    const entry = ensureCall({
+                        itemId: ev.item_id || '',
+                        outputIndex: ev.output_index,
+                        name: ev.name || ''
+                    });
+                    if (typeof ev.arguments === 'string' && ev.arguments.length > 0) {
+                        entry.rawArgs = ev.arguments;
+                    }
+                    break;
+                }
+                case 'response.output_item.done': {
+                    const item = ev.item;
+                    if (item && item.type === 'function_call') {
+                        const entry = ensureCall({
+                            itemId: item.id || '',
+                            outputIndex: ev.output_index,
+                            callId: item.call_id || '',
+                            name: item.name || ''
+                        });
+                        if (typeof item.arguments === 'string' && item.arguments.length > 0) {
+                            entry.rawArgs = item.arguments;
+                        }
+                    }
+                    break;
+                }
+                case 'response.output_text.delta':
+                    if (typeof ev.delta === 'string' && ev.delta.length > 0) {
+                        textBuf += ev.delta;
+                        chars += ev.delta.length;
+                        note('delta');
+                    }
+                    break;
+                case 'response.refusal.delta':
+                    if (typeof ev.delta === 'string' && ev.delta.length > 0) {
+                        refusalBuf += ev.delta;
+                        chars += ev.delta.length;
+                        note('delta');
+                    }
+                    break;
+                case 'response.incomplete':
+                case 'response.completed':
+                case 'response.failed':
+                    applyResponseMeta(ev.response);
+                    break;
+                default:
+                    break;
             }
         },
 
         result() {
             if (textBuf) msg.content.push({ type: 'text', text: textBuf });
-            const indices = [...calls.keys()].sort((a, b) => a - b);
-            for (const idx of indices) {
-                const entry = calls.get(idx);
+            for (const entry of calls) {
                 if (!entry || !entry.name) continue;
                 let parsed = null;
                 try {
@@ -247,12 +336,15 @@ export function createOpenAiAssembler({ salvage = false, onProgress = null } = {
                     if (s.ok) { parsed = s.value; salvaged = true; }
                 }
                 if (parsed !== null) {
-                    msg.content.push({ type: 'tool_use', id: entry.id, name: entry.name, input: parsed });
+                    msg.content.push({ type: 'tool_use', id: entry.callId, name: entry.name, input: parsed });
                 }
             }
             if (refusalBuf && !msg.content.some((b) => b.type === 'tool_use')) {
                 msg.stop_reason = 'refusal';
                 msg.stop_details = msg.stop_details || { type: 'refusal', category: 'refusal' };
+            }
+            if (!msg.stop_reason && msg.content.some((b) => b.type === 'tool_use')) {
+                msg.stop_reason = 'tool_use';
             }
             return { message: msg, error, salvaged };
         }

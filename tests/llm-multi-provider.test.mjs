@@ -76,9 +76,9 @@ test('modelProvider resolves built-in, discovered, and prefix-inferred models', 
 
 // ---- OpenAI request translation & SSE reassembly ---------------------------
 
-test('buildOpenAiRequest translates system, tools, forced tool_choice, vision, PDF, and repair turns', () => {
+test('buildOpenAiRequest translates instructions, tools (strict:false), forced tool_choice, vision, PDF, and repair turns for /v1/responses', () => {
     const req = buildOpenAiRequest({
-        model: 'gpt-5',
+        model: 'gpt-6-luna',
         max_tokens: 16384,
         system: 'Be exact.',
         tools: [{ name: 'emit_x', description: 'Emit X', input_schema: { type: 'object', properties: { a: { type: 'string' } } } }],
@@ -107,30 +107,30 @@ test('buildOpenAiRequest translates system, tools, forced tool_choice, vision, P
         ]
     });
 
-    assert.equal(req.model, 'gpt-5');
-    assert.equal(req.max_completion_tokens, 16384);
+    assert.equal(req.model, 'gpt-6-luna');
+    assert.equal(req.max_output_tokens, 16384);
     assert.equal(req.stream, true);
-    assert.deepEqual(req.stream_options, { include_usage: true });
-    assert.deepEqual(req.tool_choice, { type: 'function', function: { name: 'emit_x' } });
-    assert.equal(req.messages[0].role, 'system');
-    assert.equal(req.messages[0].content, 'Be exact.');
-    assert.equal(req.messages[1].role, 'user');
-    assert.equal(req.messages[1].content[0].type, 'image_url');
-    assert.equal(req.messages[1].content[0].image_url.url, 'data:image/png;base64,QUJD');
-    assert.equal(req.messages[1].content[1].type, 'file');
-    assert.equal(req.messages[1].content[1].file.file_data, 'data:application/pdf;base64,UERG');
-    assert.equal(req.messages[2].role, 'assistant');
-    assert.equal(req.messages[2].tool_calls[0].id, 'call_1');
-    assert.equal(req.messages[3].role, 'tool');
-    assert.equal(req.messages[3].tool_call_id, 'call_1');
-    assert.equal(req.messages[3].content, 'Fix field a');
+    assert.equal(req.instructions, 'Be exact.');
+    assert.equal(req.tools[0].type, 'function');
+    assert.equal(req.tools[0].name, 'emit_x');
+    assert.equal(req.tools[0].strict, false);
+    assert.deepEqual(req.tool_choice, { type: 'function', name: 'emit_x' });
+    assert.equal(req.input[0].role, 'user');
+    assert.deepEqual(req.input[0].content[0], { type: 'input_image', image_url: 'data:image/png;base64,QUJD' });
+    assert.deepEqual(req.input[0].content[1], { type: 'input_file', filename: 'document.pdf', file_data: 'data:application/pdf;base64,UERG' });
+    assert.deepEqual(req.input[0].content[2], { type: 'input_text', text: 'Analyze this.' });
+    assert.deepEqual(req.input[1], { type: 'function_call', call_id: 'call_1', name: 'emit_x', arguments: '{"a":"bad"}' });
+    assert.deepEqual(req.input[2], { type: 'function_call_output', call_id: 'call_1', output: 'Fix field a' });
 });
 
-test('createOpenAiAssembler reassembles chunked tool_calls, usage, refusals, and salvages truncated JSON', () => {
+test('createOpenAiAssembler reassembles Responses API SSE function_call deltas, usage, refusals, and salvages truncated JSON', () => {
     const asm = createOpenAiAssembler();
-    asm.handle({ id: 'chatcmpl-1', model: 'gpt-5-2026-01-01', choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call_a', function: { name: 'emit', arguments: '{"items":[' } }] }, finish_reason: null }] });
-    asm.handle({ id: 'chatcmpl-1', model: 'gpt-5-2026-01-01', choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: '{"k":1}]}' } }] }, finish_reason: 'tool_calls' }] });
-    asm.handle({ id: 'chatcmpl-1', model: 'gpt-5-2026-01-01', choices: [], usage: { prompt_tokens: 120, completion_tokens: 45 } });
+    asm.handle({ type: 'response.created', response: { id: 'resp_1', model: 'gpt-6.2-sol' } });
+    asm.handle({ type: 'response.output_item.added', output_index: 0, item: { id: 'fc_1', type: 'function_call', call_id: 'call_a', name: 'emit', arguments: '' } });
+    asm.handle({ type: 'response.function_call_arguments.delta', item_id: 'fc_1', output_index: 0, delta: '{"items":[' });
+    asm.handle({ type: 'response.function_call_arguments.delta', item_id: 'fc_1', output_index: 0, delta: '{"k":1}]}' });
+    asm.handle({ type: 'response.function_call_arguments.done', item_id: 'fc_1', output_index: 0, arguments: '{"items":[{"k":1}]}' });
+    asm.handle({ type: 'response.completed', response: { id: 'resp_1', model: 'gpt-6.2-sol', status: 'completed', usage: { input_tokens: 120, output_tokens: 45 } } });
     const out = asm.result();
     assert.equal(out.error, null);
     assert.equal(out.salvaged, false);
@@ -140,15 +140,18 @@ test('createOpenAiAssembler reassembles chunked tool_calls, usage, refusals, and
 
     // Salvage truncated tool arguments when enabled
     const asmSalv = createOpenAiAssembler({ salvage: true });
-    asmSalv.handle({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call_b', function: { name: 'emit', arguments: '{"items":[{"k":1},{"k":' } }] }, finish_reason: 'length' }] });
+    asmSalv.handle({ type: 'response.output_item.added', output_index: 0, item: { id: 'fc_2', type: 'function_call', call_id: 'call_b', name: 'emit', arguments: '' } });
+    asmSalv.handle({ type: 'response.function_call_arguments.delta', item_id: 'fc_2', output_index: 0, delta: '{"items":[{"k":1},{"k":' });
+    asmSalv.handle({ type: 'response.incomplete', response: { status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' } } });
     const outSalv = asmSalv.result();
     assert.equal(outSalv.salvaged, true);
     assert.equal(outSalv.message.stop_reason, 'max_tokens');
     assert.deepEqual(outSalv.message.content[0].input, { items: [{ k: 1 }] });
 
-    // Refusal via delta.refusal
+    // Refusal via response.refusal.delta
     const asmRef = createOpenAiAssembler();
-    asmRef.handle({ choices: [{ index: 0, delta: { refusal: 'Cannot comply.' }, finish_reason: 'stop' }] });
+    asmRef.handle({ type: 'response.refusal.delta', delta: 'Cannot comply.' });
+    asmRef.handle({ type: 'response.completed', response: { status: 'completed', output: [] } });
     assert.equal(asmRef.result().message.stop_reason, 'refusal');
 });
 
@@ -267,27 +270,29 @@ function resetStore(entries = {}) {
     fetchCalls = [];
 }
 
-test('runEntityAuditPass routes to OpenAI with Bearer auth when an OpenAI model is selected', async () => {
+test('runEntityAuditPass routes to OpenAI /v1/responses with Bearer auth when an OpenAI model is selected', async () => {
     resetStore({
-        [LLM_MODEL_STORAGE]: 'gpt-5',
+        [LLM_MODEL_STORAGE]: 'gpt-6-luna',
         [LLM_OPENAI_KEY_STORAGE]: 'sk-openai-test'
     });
     mockHandler = async () => sseChunksResponse([
-        { id: 'c1', model: 'gpt-5', choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call_1', function: { name: 'propose_entity_ops', arguments: '{"ops":[]}' } }] }, finish_reason: 'tool_calls' }] },
-        { id: 'c1', model: 'gpt-5', choices: [], usage: { prompt_tokens: 10, completion_tokens: 5 } }
+        { type: 'response.created', response: { id: 'resp_1', model: 'gpt-6-luna' } },
+        { type: 'response.output_item.added', output_index: 0, item: { id: 'fc_1', type: 'function_call', call_id: 'call_1', name: 'propose_entity_ops', arguments: '' } },
+        { type: 'response.function_call_arguments.delta', item_id: 'fc_1', output_index: 0, delta: '{"ops":[]}' },
+        { type: 'response.completed', response: { id: 'resp_1', model: 'gpt-6-luna', status: 'completed', usage: { input_tokens: 10, output_tokens: 5 } } }
     ]);
 
     const cfg = await client.getLlmConfig();
     assert.equal(cfg.hasKey, true);
     assert.equal(cfg.provider, 'openai');
-    assert.equal(cfg.model, 'gpt-5');
+    assert.equal(cfg.model, 'gpt-6-luna');
 
     const res = await client.runEntityAuditPass({ digest: 'ENTITY DIGEST' });
     assert.equal(res.ok, true, res.error);
-    assert.equal(res.model, 'gpt-5');
+    assert.equal(res.model, 'gpt-6-luna');
     assert.deepEqual(res.ops, []);
     assert.equal(fetchCalls.length, 1);
-    assert.equal(fetchCalls[0].url, 'https://api.openai.com/v1/chat/completions');
+    assert.equal(fetchCalls[0].url, 'https://api.openai.com/v1/responses');
     assert.equal(fetchCalls[0].init.headers.authorization, 'Bearer sk-openai-test');
 });
 

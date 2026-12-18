@@ -11,16 +11,28 @@ import {
 
 const browserApi = (typeof browser !== 'undefined' && browser.runtime) ? browser : chrome;
 
+export const LATEST_GROUP_LABEL = 'Latest';
 export const NEWER_GROUP_LABEL = 'Newer — not yet verified with X-Ray';
 
-/** The picker as data: the roster grouped by provider, then the newer models. */
+export function olderGroupLabel(provider) {
+    return `Older — ${LLM_PROVIDER_LABELS[provider] || 'Anthropic'}`;
+}
+
+/**
+ * The picker as data: all latest models from every provider together at
+ * the top, followed by older models grouped by company, then any newly
+ * discovered account models.
+ */
 export function pickerEntries(discovered) {
+    const latest = LLM_MODELS
+        .filter((m) => m.latest)
+        .map((m) => ({ group: LATEST_GROUP_LABEL, id: m.id, label: m.label }));
+    const older = LLM_MODELS
+        .filter((m) => !m.latest)
+        .map((m) => ({ group: olderGroupLabel(m.provider), id: m.id, label: m.label }));
     return [
-        ...LLM_MODELS.map((m) => ({
-            group: LLM_PROVIDER_LABELS[m.provider] || 'Anthropic',
-            id: m.id,
-            label: m.label
-        })),
+        ...latest,
+        ...older,
         ...discovered.map((m) => ({ group: NEWER_GROUP_LABEL, id: m.id, label: m.label }))
     ];
 }
