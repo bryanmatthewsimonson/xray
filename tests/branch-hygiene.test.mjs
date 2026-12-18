@@ -15,8 +15,7 @@
 // House idiom: a POSITIVE sanity test proves the module and CLI are seen,
 // then the guards enforce. Every date is injected — no test reads the clock.
 //
-// Provenance: INTERPRETATION (2026-09-15) — an agent artifact under
-// RESET_PLAN R0; the maintainer has not ruled on it.
+// Provenance: R-027
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

@@ -33,8 +33,7 @@
 // produced under test keys, not the maintainer's journal export (which
 // is partial per WIRE-09 and carries real identities).
 //
-// Provenance: INTERPRETATION (2026-09-14) — an agent artifact under
-// RESET_PLAN R0; the maintainer has not ruled on it.
+// Provenance: R-027
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
