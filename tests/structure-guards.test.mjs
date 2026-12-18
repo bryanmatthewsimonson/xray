@@ -9,8 +9,7 @@
 //   ARCH-15 the guard itself: each PR may only SHRINK a list below.
 // (docs/audit-2026-09-05/architect.md; structure map of 2026-09-08.)
 //
-// Provenance: INTERPRETATION (2026-09-08) — an agent artifact under
-// RESET_PLAN R0; the maintainer has not ruled on it.
+// Provenance: R-027
 //
 // Idiom: every rule is its own test(); each starts with a POSITIVE
 // sanity assertion proving the scanner sees the thing it guards, then

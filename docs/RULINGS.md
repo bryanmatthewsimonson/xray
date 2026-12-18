@@ -323,3 +323,26 @@ words), then the answer chosen and the maintainer's words, verbatim.
 - **Supersedes:** nothing; `docs/CLAIM_DEPENDENCY_DESIGN.md` §3.4 and §6 red line 3a are written under it.
 - **Pinned by:** none yet; D.4 adds a test that the badge render carries author and standard and emits no majority or consensus string.
 - **Record:** this ledger; `docs/CLAIM_DEPENDENCY_DESIGN.md` §8.
+
+### R-027 — Keep the six R0 engineering-safety guard suites (issue #483)
+
+- **Ruled:** 2026-12-18, by the maintainer, in session (resolving issue #483).
+- **Answer chosen (verbatim):** `(Recommended) Keep all 6 guards from #483 under a new R-027 ruling (leave Dec 20–28 expiries for later)`
+- **In the maintainer's words:**
+
+  > Do #1 first. I've already done some testing on #2, but we'll review that after #1 is done.
+
+  (Followed by selecting the option quoted above when asked which of the six expired guards in #483 to keep or remove.)
+
+- **Applies to:** the six RESET_PLAN R0 engineering-safety guard suites whose 90-day `INTERPRETATION` provenance expired between 2026-12-06 and 2026-12-14 (issue #483):
+  - `tests/backup-fixtures.test.mjs` — golden `xray-backup/1` round-trip invariants and key-material hygiene.
+  - `tests/branch-hygiene.test.mjs` — `scripts/branch-hygiene.mjs` classifier, four-PR cap, tag-before-delete, and zero-write dry-run default.
+  - `tests/idb-fixtures.test.mjs` — golden IndexedDB schema upgrade rungs and schema parity.
+  - `tests/smoke-selectors.test.mjs` — `SMOKE_ANCHORS` (`data-xr`) seam and `markReady('<dir>')` stamp guards.
+  - `tests/structure-guards.test.mjs` — shrink-only import graph, `xray:*` message registry, DOM-in-shared, `index.js` line ceilings, and bare-`console` ratchet.
+  - `tests/wire-fixtures.test.mjs` — golden signed NOSTR wire event fixtures, rebuild determinism, and Art. 10 emitted-kind schedule.
+
+  Upcoming `INTERPRETATION` guard expiries (2026-12-20 through 2026-12-28) are outside this ruling and left for a separate review.
+- **Supersedes:** the temporary `INTERPRETATION` provenance headers on those six test files.
+- **Pinned by:** the six test files listed above (each citing `// Provenance: R-027`); ruling-ID existence checked by `tests/rulings-guards.test.mjs`.
+- **Record:** this ledger; issue #483; JOURNAL 2026-12-18.

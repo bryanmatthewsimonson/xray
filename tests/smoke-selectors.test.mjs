@@ -30,8 +30,7 @@
 // green-on-an-inert-bundle the stamp exists to end. So: no HTML shell may
 // carry the attribute, every discovered page's entry file calls
 // `markReady('<dir>')` exactly once, and nothing else in src/ calls it.
-// Provenance: INTERPRETATION (2026-09-07) — the data-xr convention is an
-// agent choice under RESET_PLAN R0; the maintainer has not ruled on it.
+// Provenance: R-027
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
