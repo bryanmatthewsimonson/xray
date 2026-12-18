@@ -11,6 +11,7 @@ await import('fake-indexeddb/auto');
 
 const {
     recordPublished, recordSigned, recordFlushAttempt,
+    recordPulledEvent, recordPulledEvents, hasConfirmedRelay,
     getByEventId, getByAddress, listByArticleUrl,
     listAll, countAll, exportBundle, eventAddress, clear, _resetForTests,
     FLUSH_BACKOFF_S
@@ -258,4 +259,23 @@ test('getByAddress and exportBundle order on signedAt, so pending rows (publishe
     } finally {
         Date.now = realNow;
     }
+});
+
+test('recordPulledEvents stores verbatim signed events and merges relay provenance safely', async () => {
+    const ev = signedEvent({ id: 'a'.repeat(64), pubkey: '1'.repeat(64) });
+    const stats1 = await recordPulledEvents([
+        { event: ev, relays: ['wss://relay.primal.net/'], articleUrl: 'https://example.com/a' },
+        { event: { id: 'bad' }, relays: ['wss://relay.primal.net'] }
+    ]);
+    assert.deepEqual(stats1, { added: 1, updated: 0, skipped: 1 });
+    let row = await getByEventId(ev.id);
+    assert.deepEqual(row.event, ev);
+    assert.equal(hasConfirmedRelay(row, 'wss://relay.primal.net'), true);
+    assert.equal(hasConfirmedRelay(row, 'wss://target.example'), false);
+
+    // Re-pulling from a second relay merges without clobbering prior provenance.
+    row = await recordPulledEvent(ev, ['wss://nos.lol']);
+    assert.equal(hasConfirmedRelay(row, 'wss://relay.primal.net'), true);
+    assert.equal(hasConfirmedRelay(row, 'wss://nos.lol'), true);
+    assert.equal(row.flush.state, 'flushed');
 });

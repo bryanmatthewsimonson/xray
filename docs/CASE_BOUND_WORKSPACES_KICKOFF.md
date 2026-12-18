@@ -1,6 +1,17 @@
 # Case-bound workspaces — one case, one workspace, one identity
 
-> **Status:** design draft, **2026-07-19**, for maintainer review after
+> **Status: SUPERSEDED / UNDONE (2026-12-14).** Case-bound multi-workspace
+> partitioning (`ws:<id>:*` storage prefixes, `<db>::<id>` IndexedDBs,
+> `case_entity_id` binding, capture/import auto-tagging, active-case
+> chrome, and the cross-workspace graph) was undone on 2026-12-14 to
+> unify captured content into one archive in preparation for RAG-primary
+> selection (JOURNAL 2026-12-14). `IdentityProfiles` remains independent,
+> `type: 'case'` entities and manual case views remain as optional
+> non-binding views, and `src/shared/workspace-consolidation.js` provides
+> a non-destructive consolidation path for any pre-existing non-default
+> workspaces. Retained below as historical record (CONSTITUTION Art. 3).
+>
+> **Original status:** design draft, **2026-07-19**, for maintainer review after
 > the Epistack submission. **NOT approved; no slice here is
 > deadline-week work.** Successor to
 > [`CASE_WORKSPACE_KICKOFF.md`](CASE_WORKSPACE_KICKOFF.md), whose

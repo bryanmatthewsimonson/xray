@@ -225,7 +225,49 @@ export const FLAGS_DEFAULTS = Object.freeze({
   // as a coordinate to a separately signed claim), not a narrow
   // projection. So the default stays off, and turning it on is a
   // decision about disclosure rather than a convenience.
-  extractionAnalysisPublishing: false
+  extractionAnalysisPublishing: false,
+
+  // Blossom binary media archiving (docs/BLOSSOM_ARCHIVING_KICKOFF.md,
+  // Slice B.1): gates the reader's "Archive to Blossom" surface, the
+  // optional pre-publish archive step, and all xray:blossom:* worker
+  // traffic (re-checked on every call for MV3 wake safety). Off by
+  // default: archiving uploads binary media to a configured Blossom
+  // server (local self-hosted or remote HTTPS) and attaches additive
+  // NIP-92 `imeta` metadata to published kind-30023 events.
+  blossomArchiving: false,
+
+  // TypeSafe Jev fast classification (Slices J.1–J.2): gates X-Ray's
+  // opt-in "System One" triage and classification surfaces (news vs.
+  // opinion source-type suggestions, canonical beats-v1 topic tags,
+  // paywall/broken-capture flags) backed by `api.typesafe.ai`. Off by
+  // default, AND requires a user-supplied TypeSafe API key under
+  // `xray:jev:key` (a second consent gate, since capture excerpts
+  // leave the device). Produces non-binding local suggestions only —
+  // never auto-saves, never auto-publishes, and never writes wire
+  // judgment kinds.
+  jevAssist: false,
+
+  // Inline & YouTube overlay (Phase 1): gates in-page text highlighting
+  // (CSS Custom Highlight API primary + reversible <mark> fallback),
+  // YouTube progress-bar spans + watch-page docked context strip +
+  // fullscreen-safe auto-pop, the toolbar badge doorbell, and the
+  // cross-origin context card iframe over local archive & page notes.
+  inlineOverlay: false,
+
+  // Multi-user NOSTR overlay surfacing (Phase 2–3): gates background
+  // author-axis Circle Sync (`xray-context-index` — zero browsing-history
+  // leak), Scope Rings (`Mine · Circle · Network · Everyone`), on-demand
+  // two-hop per-page relay pulls, cross-document contradiction spotlights,
+  // Case Brief omissions, stealth-edit drift alerts, and Membrane accept
+  // inside the overlay card/drawer. Requires `inlineOverlay`.
+  networkOverlay: false,
+
+  // Opt-in Tier 2 live open-web discovery (Phase 4): when enabled on top
+  // of `inlineOverlay` + `networkOverlay`, automatically checks public
+  // `https://` URLs against relays on navigation (blocking localhost,
+  // private IPs, and user/default sensitive domains). Off by default
+  // because automatic URL lookups disclose visited public URLs to relays.
+  liveUrlDiscovery: false
 });
 
 /**

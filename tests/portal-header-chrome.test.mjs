@@ -87,7 +87,8 @@ test('SEAM (D1): the four import buttons are gone from the header; one Add ▾ s
     assert.match(html, /<button[^>]*id="xr-refresh"/, 'Refresh stays a visible button');
     assert.match(html, /<select[^>]*id="xr-more-menu"/, 'the ⋯ overflow exists');
     assert.ok(!html.includes('id="xr-resync"'), 'Full resync moves into the overflow');
-    assert.ok(!html.includes('id="xr-cross-ws"'), 'Across workspaces moves into the overflow');
+    assert.ok(!html.includes('id="xr-cross-ws"'), 'Across workspaces is gone');
+    assert.ok(!html.includes('id="xr-case-switch"'), 'Case/workspace switcher is gone');
 });
 
 test('SEAM (D1): the Add ▾ menu is composed from the pure list, gated on the flag, and drives the panel switch', () => {
@@ -103,11 +104,11 @@ test('SEAM (D1): the Add ▾ menu is composed from the pure list, gated on the f
     }
 });
 
-test('SEAM (D1): the ⋯ overflow routes Across workspaces to the nav stack and Full resync to the cache clear', () => {
+test('SEAM (D1): the ⋯ overflow routes Full resync to the cache clear', () => {
     const src = read('src/portal/index.js');
     const more = /const more = \$\('#xr-more-menu'\)[\s\S]{0,1400}/.exec(src);
     assert.ok(more, 'the overflow is wired');
-    assert.match(more[0], /navigateTo\(\{ name: 'cross-workspace' \}\)/, 'Across workspaces must stay re-traceable (PR-6)');
+    assert.ok(!more[0].includes('cross-workspace'), 'Across workspaces view is retired');
     assert.match(more[0], /clearAll\(\)/, 'Full resync must still clear the cache before refetching');
     assert.match(src, /\$\('#xr-more-menu'\)\.disabled = busy/, 'setBusy must disable the overflow (resync lives there)');
 });

@@ -64,6 +64,39 @@ Both tags are additive: no existing tag moves, and consumers that do not know th
 
 For page-level anchoring of claims quoted from such captures, see `FragmentSelector` (`page=N`) above.
 
+### Archived binary media (kind-30023 additive NIP-92 `imeta` tags)
+
+When the operator archives a capture's source media binary to NOSTR Blossom (BUD-01 / BUD-02; see `docs/BLOSSOM_ARCHIVING_KICKOFF.md`), `kind: 30023` MAY carry one or more standard **NIP-92 `imeta`** tags binding the signed capture to the content-addressed binary without altering the top-level `d` tag or canonical article-hash `x` tag:
+
+```jsonc
+// Public HTTPS Blossom server (routable URL + optional mirrors):
+["imeta", "url https://blossom.example.com/<sha256>.mp4", "m video/mp4", "x <sha256>", "size 184523019", "dim 1280x720", "dur 1842.4", "alt Archived source video (720p faststart MP4)", "fallback https://mirror.example.com/<sha256>.mp4"]
+
+// Local / LAN self-hosted Blossom server (non-routable local URL omitted from signed wire event):
+["imeta", "m video/mp4", "x <sha256>", "size 184523019", "dim 1280x720", "dur 1842.4", "alt Archived source video (720p faststart MP4)"]
+```
+
+| `imeta` entry | meaning |
+|---|---|
+| `url <https://…>` | Routable public HTTPS Blossom blob URL. Omitted by default when the blob has only been archived to a loopback or private LAN Blossom server so signed events never leak internal network topology or dead `127.0.0.1` ports. |
+| `m <mime>` | Container MIME type (`video/mp4`, `video/webm`, `audio/mp4`, etc.). |
+| `x <sha256>` | Lowercase 64-hex SHA-256 of the archived media bytes (the Blossom content address). Distinct from the event's top-level `["x", <canonicalArticleHash>]` tag, which continues to hash the normalized article body. |
+| `size <bytes>` | Exact byte length of the archived binary. |
+| `dim <W>x<H>` | Video frame dimensions when applicable. |
+| `dur <seconds>` | Media duration in seconds (up to millisecond precision). |
+| `alt <text>` | Human-readable label (e.g. quality preset + container). |
+| `fallback <https://…>` | Additional public HTTPS Blossom mirror URLs (optional, repeatable). |
+
+**Consumer notes:** Standard Nostr clients either render NIP-92 `imeta` natively or ignore it cleanly while rendering the Markdown article/transcript. When a primary video/audio binary is archived on a routable public `https://` Blossom server, X-Ray also places that bare `https://…` URL on its own line inside the leading `--- … ---` metadata header of `kind: 30023` `content` — satisfying NIP-92 (every `imeta` URL referenced in `content`) so third-party Nostr clients auto-embed an inline playable video/audio player while `stripMetadataHeader` keeps the canonical article hash (`x`) untouched and local/LAN URLs are never leaked. Consumers that know Blossom resolve `x <sha256>` against `url`, `fallback`, the author's BUD-03 server list (`kind: 10063`), or their own local Blossom server, and MUST verify that downloaded bytes match `x <sha256>`. Ephemeral BUD-02 upload authorizations (`kind: 24242`) are HTTP `Authorization: Nostr <b64>` headers only and are never published to relays. Multiple `imeta` tags may accompany a single `kind: 30023` event — covering primary video/audio, diarized WebVTT transcript sidecars (`m text/vtt`), captured screenshots (`screenshot_url` also populated when on a public HTTPS Blossom host), source PDFs/EPUBs (`m application/pdf` / `application/epub+zip`), extracted figures, article images, and attached files.
+
+### Kind 10063 — Blossom user server list (BUD-03)
+
+X-Ray optionally reads and publishes standard **BUD-03 `kind: 10063`** replaceable server-list events (`[["server", "https://…"], …]`, empty content) from Settings → Relays → Media archiving:
+
+- **Public HTTPS servers only:** loopback (`http://127.0.0.1` / `localhost` / `[::1]`) and private LAN Blossom servers are stripped on build and never published to relays.
+- **Fetch-and-UNION merge on publish:** before signing a new `kind: 10063`, X-Ray queries configured relays for any existing `kind: 10063` and merges remote public servers with local enabled public servers so servers configured on another device are never silently dropped.
+- **Tolerant pull:** pulling `kind: 10063` merges remote public `https://` servers into local storage while preserving the user's local self-hosted / LAN server entries.
+
 ## Kind 1 — Mention note (entity-signed)
 
 When an X-Ray archive publishes an article with entity-corpus publishing enabled, each entity tagged on the article receives one **kind-1 text note signed by the entity's own key**. Deliberately kind 1, not a custom kind: following the entity's npub in ANY NOSTR client surfaces its corpus with no prior knowledge of the publisher.
@@ -928,6 +961,31 @@ This event publishes the **whole** extraction unit — every atom the run propos
 - `status` is REQUIRED on every assertion, source, and open question, and takes exactly one of `unreviewed` / `accepted` / `dismissed`. Consumers MUST treat any unrecognized or absent value as `unreviewed` — unknown must never read as endorsed.
 - An `unreviewed` row is **nobody's assertion**. It is a machine proposal the publisher has not ruled on, and a consumer MUST NOT render it as the publisher's claim, count it as agreement, or aggregate it as a judgment.
 - Model prose is confined to `model_`-prefixed fields — `model_note` (the extractor's rationale) and `model_proposed_text` (its proposed claim wording). It is NEVER `quote`, never `content`, and never the human's `why`. Consumers rendering these fields MUST attribute them to `generator.model`.
+
+## Kind 30071 — EntityRecord (primary-signed addressable entity record)
+
+Addressable. A creator's primary-signed record describing one subject entity in their archive (`d = entity_<16hex>`). Replaces mandatory per-entity `kind 0` profiles for single-pubkey private-relay compatibility while keeping deterministic entity reference pubkeys joinable across claims, articles, findings, and accounts (`docs/ENTITY_IDENTITY_DESIGN.md`). Signed by the **creator's primary key**:
+
+```jsonc
+{
+  "kind": 30071,
+  "tags": [
+    ["d", "entity_<16hex>"],                          // deterministic entity id
+    ["name", "<entity name>"],
+    ["entity-type", "<person|organization|…|case>"],
+    ["p", "<entity reference pubkey>", "", "entity"], // optional: joins claim/article/finding p-tags
+    ["refers_to", "<canonical npub>"],                // optional: alias → canonical npub
+    ["canonical", "<canonical entity id>"],           // optional: alias → canonical entity id
+    ["i", "<external id>", ""],                       // optional: NIP-73/NIP-39 external identifiers
+    ["client", "xray"]
+  ],
+  "content": "{ \"name\", \"type\", \"about\", \"description\", \"nip05\", \"entity_pubkey\", \"canonical_id\" }"
+}
+```
+
+- **Single-pubkey compatible:** 100% of an operator's entity registry publishes under one `npub` and fetches in the same `REQ { authors: [pubkey] }` as articles and claims.
+- **Deterministic custody recovery:** When a consumer holds the creator's primary secret and `HKDF(primary, "xray-entity-v1", d)` matches `entity_pubkey`, full owned entity custody recovers from `kind 30071` without requiring a separate `kind 30078` backup.
+- **Legacy `kind 0` coexistence:** Consumers read both `kind 30071` and legacy `kind 0` profiles; per-entity `kind 0` publishing is opt-in for open public relays.
 - `why` / `why_by` are the **human's** rationale and appear only on an `accepted` row. Consumers MUST ignore them on any other row.
 
 ### Endorsement is a pointer, never a payload

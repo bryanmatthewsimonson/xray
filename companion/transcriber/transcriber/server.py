@@ -33,8 +33,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from . import __version__, config, media_url, providers
-from .jobs import STAGES, Job, JobStore
+from . import __version__, config, media_archive, media_url, providers
+from .jobs import STAGES, Job, JobStore, _now
 
 log = logging.getLogger("xray-transcriber")
 
@@ -55,8 +55,10 @@ store = JobStore()
 # queue slots — bounded slots would let cancelled entries block new
 # submissions.
 _CLOUD_WORKERS = max(1, config.CLOUD_CONCURRENCY)
+_MEDIA_WORKERS = max(1, config.MEDIA_CONCURRENCY)
 _local_queue: "queue.Queue[str]" = queue.Queue()
 _cloud_queue: "queue.Queue[str]" = queue.Queue()
+_media_queue: "queue.Queue[str]" = queue.Queue()
 _device_state = {"device": "unknown"}  # resolved once, by a startup probe
 
 
@@ -171,6 +173,127 @@ def _queue_for(provider: str) -> "queue.Queue[str]":
     return _cloud_queue if providers.is_cloud(provider) else _local_queue
 
 
+class MediaPrepareRequest(BaseModel):
+    url: str
+    quality: "str | None" = None
+    also_transcribe: bool = False
+    provider: "str | None" = None
+    api_key: "str | None" = None
+
+
+class MediaUploadRequest(BaseModel):
+    server_url: str
+    authorization: str
+    mirrors: "list[dict] | None" = None
+
+
+@app.post("/media/prepare", status_code=202)
+def prepare_media(body: MediaPrepareRequest) -> dict:
+    try:
+        url = media_url.validate_media_url(body.url)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    try:
+        quality = media_archive.normalize_quality(body.quality)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    media_key = media_url.media_key_for(url)
+
+    also_transcribe = bool(body.also_transcribe)
+    tx_provider = None
+    api_key = None
+    if also_transcribe:
+        tx_provider = (body.provider or config.PROVIDER).strip().lower()
+        api_key = (body.api_key or "").strip() or None
+        problem = providers.validate_job(tx_provider, has_request_key=api_key is not None)
+        if problem is not None:
+            raise HTTPException(status_code=400, detail=problem)
+
+    job = Job(
+        job_id=str(uuid.uuid4()),
+        url=url,
+        media_key=media_key,
+        provider="media",
+        kind="media",
+        quality=quality,
+        also_transcribe=also_transcribe,
+        transcribe_provider=tx_provider,
+        api_key=api_key if (tx_provider and providers.is_cloud(tx_provider)) else None,
+    )
+    job, created = store.add_or_get_active(job)
+    if not created:
+        return {"job_id": job.job_id, "quality": job.quality, "status": job.status}
+    if store.active_media_count() > config.QUEUE_MAX:
+        store.remove(job.job_id)
+        raise HTTPException(
+            status_code=429,
+            detail=(
+                f"the media archive queue is full ({config.QUEUE_MAX} jobs); "
+                "cancel one or try again later"
+            ),
+        )
+    # Local GPU transcription shares the serialized _local_queue (VRAM discipline).
+    target_queue = _local_queue if (also_transcribe and tx_provider == "local") else _media_queue
+    target_queue.put(job.job_id)
+    log.info(
+        "queued media prepare job %s for %s (%s%s)",
+        job.job_id,
+        media_key,
+        quality,
+        f", +transcribe:{tx_provider}" if also_transcribe else "",
+    )
+    return {"job_id": job.job_id, "quality": quality, "status": job.status}
+
+
+@app.post("/media/jobs/{job_id}/upload", status_code=202)
+def upload_media(job_id: str, body: MediaUploadRequest) -> dict:
+    try:
+        server_url = media_url.validate_blossom_url(
+            body.server_url, allow_lan=config.ALLOW_LAN_BLOSSOM
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    auth = str(body.authorization or "").strip()
+    if not auth.startswith("Nostr ") or len(auth) < 16:
+        raise HTTPException(status_code=400, detail="authorization must be a 'Nostr <base64>' BUD-02 header")
+
+    upload_targets = [{"server_url": server_url, "authorization": auth}]
+    seen_servers = {server_url}
+    for item in body.mirrors or []:
+        if not isinstance(item, dict):
+            raise HTTPException(status_code=400, detail="each mirror entry must be an object")
+        try:
+            m_url = media_url.validate_blossom_url(
+                str(item.get("server_url") or ""), allow_lan=config.ALLOW_LAN_BLOSSOM
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=f"mirror server_url: {exc}")
+        m_auth = str(item.get("authorization") or auth).strip()
+        if not m_auth.startswith("Nostr ") or len(m_auth) < 16:
+            raise HTTPException(status_code=400, detail="mirror authorization must be a 'Nostr <base64>' BUD-02 header")
+        if m_url not in seen_servers:
+            seen_servers.add(m_url)
+            upload_targets.append({"server_url": m_url, "authorization": m_auth})
+
+    job, err = store.begin_media_upload(
+        job_id,
+        server_url,
+        auth,
+        upload_targets=upload_targets if len(upload_targets) > 1 else None,
+    )
+    if err is not None or job is None:
+        status_code = 404 if err == "unknown media job id" else 409
+        raise HTTPException(status_code=status_code, detail=err or "cannot upload media job")
+    _media_queue.put(job.job_id)
+    log.info(
+        "queued media upload job %s -> %s%s",
+        job.job_id,
+        server_url,
+        f" (+{len(upload_targets) - 1} mirror(s))" if len(upload_targets) > 1 else "",
+    )
+    return {"job_id": job.job_id, "status": job.status}
+
+
 @app.get("/jobs/{job_id}")
 def get_job(job_id: str) -> dict:
     job = store.get(job_id)
@@ -184,8 +307,12 @@ def get_job(job_id: str) -> dict:
 
 @app.post("/jobs/{job_id}/cancel")
 def cancel_job(job_id: str) -> dict:
+    job = store.get(job_id)
     status = store.cancel(job_id)
     if status is not None:
+        if job is not None and job.kind == "media" and job.process is None:
+            # Clean up any prepared file resting in tmp/<job_id>/ immediately.
+            shutil.rmtree(config.TMP_DIR / job_id, ignore_errors=True)
         log.info("cancel requested for job %s -> %s", job_id, status)
         return {"status": status}
     from_disk = store.load_from_disk(job_id)
@@ -215,6 +342,12 @@ def health() -> dict:
         # (yt-dlp resolves it), not just YouTube.  The extension refuses
         # to send a non-YouTube URL to a build without this.
         "generic_urls": True,
+        # Capability flag: this build supports two-phase Blossom media
+        # archival (/media/prepare + /media/jobs/{id}/upload), and v2 adds
+        # combined also_transcribe + multi-server mirror upload.
+        "media_archive": True,
+        "media_archive_v2": True,
+        "allow_lan_blossom": bool(config.ALLOW_LAN_BLOSSOM),
         # Cookie-jar CONFIG visibility (2026-08-23: a paid-Substack
         # session failed identically with and without the env set, and
         # nothing anywhere showed whether the service had even loaded
@@ -287,19 +420,38 @@ def _run_job(job: Job) -> None:
     job_tmp = config.TMP_DIR / job.job_id
     job_tmp.mkdir(parents=True, exist_ok=True)
     spec_path = job_tmp / "spec.json"
+    is_media_prepare = job.kind == "media" and job.prepared is None
+    is_media_upload = job.kind == "media" and job.prepared is not None
+
     # The spec deliberately carries NO credentials — it is written to
-    # disk; API keys reach the child via inherited environment only.
-    spec_path.write_text(
-        json.dumps(
-            {
-                "job_id": job.job_id,
-                "url": job.url,
-                "media_key": job.media_key,
-                "provider": job.provider,
-            }
-        ),
-        encoding="utf-8",
-    )
+    # disk; API keys and Blossom Authorization headers reach the child
+    # via inherited environment only.
+    if is_media_prepare:
+        spec_payload = {
+            "mode": "media_prepare",
+            "job_id": job.job_id,
+            "url": job.url,
+            "media_key": job.media_key,
+            "quality": job.quality or media_archive.DEFAULT_QUALITY,
+            "also_transcribe": bool(job.also_transcribe),
+            "transcribe_provider": job.transcribe_provider,
+        }
+    elif is_media_upload:
+        spec_payload = {
+            "mode": "media_upload",
+            "job_id": job.job_id,
+            "server_url": job.server_url,
+            "prepared": job.prepared,
+        }
+    else:
+        spec_payload = {
+            "mode": "transcribe",
+            "job_id": job.job_id,
+            "url": job.url,
+            "media_key": job.media_key,
+            "provider": job.provider,
+        }
+    spec_path.write_text(json.dumps(spec_payload), encoding="utf-8")
     # CAS queued -> running: a cancel that landed between dequeue and
     # here already answered "cancelled" to the client — spawning now (or
     # clobbering the status back to running) would end the job "failed".
@@ -307,7 +459,15 @@ def _run_job(job: Job) -> None:
         shutil.rmtree(job_tmp, ignore_errors=True)
         log.info("job %s cancelled before start", job.job_id)
         return
-    log.info("starting job %s (%s)", job.job_id, job.media_key)
+    log.info("starting %s job %s (%s)", spec_payload["mode"], job.job_id, job.media_key)
+
+    child_env = _child_env(job)
+    # Drop the one-time Blossom Authorization header from memory as soon as
+    # the child environment snapshot has been built.
+    if is_media_upload:
+        with store.lock:
+            job.auth_header = None
+            job.upload_targets = None
 
     proc = subprocess.Popen(
         [sys.executable, "-m", "transcriber.worker", str(spec_path)],
@@ -316,7 +476,7 @@ def _run_job(job: Job) -> None:
         text=True,
         encoding="utf-8",
         errors="replace",
-        env=_child_env(job),  # None = inherit unchanged
+        env=child_env,  # None = inherit unchanged
     )
     with store.lock:
         job.process = proc
@@ -328,6 +488,7 @@ def _run_job(job: Job) -> None:
             pass
 
     last_error = None
+    keep_tmp_for_auth = False
     try:
         assert proc.stdout is not None
         for line in proc.stdout:
@@ -354,6 +515,26 @@ def _run_job(job: Job) -> None:
 
         if job.status == "cancelled":
             log.info("job %s cancelled", job.job_id)
+        elif returncode == 0 and is_media_prepare:
+            prepared = _read_prepared(job.job_id)
+            if prepared is not None:
+                store.update(
+                    job,
+                    status="awaiting_auth",
+                    stage=None,
+                    progress=1.0,
+                    error=None,
+                    prepared=prepared,
+                    prepared_at=_now(),
+                )
+                keep_tmp_for_auth = True
+                log.info("media job %s awaiting_auth (sha256=%s, %s bytes)",
+                         job.job_id, str(prepared.get("sha256", ""))[:12], prepared.get("size"))
+            else:
+                store.update(
+                    job, status="failed", stage=None,
+                    error="media prepare worker exited cleanly but wrote no metadata file",
+                )
         elif returncode == 0:
             result = _read_result(job.job_id)
             if result is not None:
@@ -376,29 +557,62 @@ def _run_job(job: Job) -> None:
     finally:
         with store.lock:
             job.process = None
+            job.auth_header = None
+            job.upload_targets = None
         try:
             proc.kill()  # no-op if already exited
         except Exception:
             pass
-        # The child cleans its tmp dir in a finally, but a terminate()d
-        # child never gets there — sweep it from the parent as well.
-        shutil.rmtree(job_tmp, ignore_errors=True)
+        # Keep tmp/<job_id>/ ONLY while waiting for Phase-B upload auth;
+        # every other exit (done, failed, cancelled, transcribe) sweeps it.
+        if not keep_tmp_for_auth:
+            shutil.rmtree(job_tmp, ignore_errors=True)
 
 
 def _child_env(job: Job) -> "dict | None":
     """The worker child's environment for ``job``.
 
-    A request-supplied cloud key rides the CHILD'S ENVIRONMENT — the
-    one channel that touches neither disk nor logs — and overrides any
-    env-configured key for the same provider (explicit user intent).
-    None = inherit the server's environment unchanged."""
-    if not job.api_key:
-        return None
-    env = dict(os.environ)
-    env_var = {"assemblyai": "ASSEMBLYAI_API_KEY", "deepgram": "DEEPGRAM_API_KEY"}.get(job.provider)
-    if env_var:
-        env[env_var] = job.api_key
+    A request-supplied cloud key or one-time Blossom Authorization header
+    rides the CHILD'S ENVIRONMENT — the one channel that touches neither
+    disk nor logs.  None = inherit the server's environment unchanged."""
+    env = None
+    if job.kind == "media" and (job.auth_header or job.upload_targets):
+        env = dict(os.environ)
+        if job.auth_header:
+            env["BLOSSOM_AUTH_HEADER"] = job.auth_header
+        if job.upload_targets:
+            env["BLOSSOM_UPLOAD_TARGETS"] = json.dumps(job.upload_targets)
+    if job.api_key:
+        if env is None:
+            env = dict(os.environ)
+        tx_prov = job.transcribe_provider if job.kind == "media" else job.provider
+        env_var = {"assemblyai": "ASSEMBLYAI_API_KEY", "deepgram": "DEEPGRAM_API_KEY"}.get(tx_prov)
+        if env_var:
+            env[env_var] = job.api_key
     return env
+
+
+def _read_prepared(job_id: str) -> "dict | None":
+    path = config.TMP_DIR / job_id / "prepared.json"
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _sweep_stale_media_loop() -> None:
+    """Periodically sweep abandoned awaiting_auth media temp directories."""
+    import time
+
+    while True:
+        time.sleep(60)
+        try:
+            expired = store.expire_stale_prepared(config.MEDIA_AUTH_TTL_S)
+            for job_id in expired:
+                shutil.rmtree(config.TMP_DIR / job_id, ignore_errors=True)
+                log.info("swept expired prepared media job %s", job_id)
+        except Exception:
+            log.exception("media sweeper tick failed")
 
 
 def _read_result(job_id: str) -> "dict | None":
@@ -460,6 +674,13 @@ def main() -> None:
         threading.Thread(
             target=_worker_loop, args=(_cloud_queue,), name=f"job-cloud-{i}", daemon=True
         ).start()
+    for i in range(_MEDIA_WORKERS):
+        threading.Thread(
+            target=_worker_loop, args=(_media_queue,), name=f"job-media-{i}", daemon=True
+        ).start()
+    threading.Thread(
+        target=_sweep_stale_media_loop, name="media-ttl-sweeper", daemon=True
+    ).start()
 
     log.info(
         "engines: local (serialized) + cloud up to %d concurrent; "

@@ -79,6 +79,7 @@ const IB = await import('../../src/shared/identity-builders.js');
 const MN = await import('../../src/shared/mention-notes.js');
 const ES = await import('../../src/shared/entity-sync.js');
 const PA = await import('../../src/shared/identity/platform-account.js');
+const BL = await import('../../src/shared/blossom.js');
 
 export const GENERATOR = 'tests/tools/gen-wire-fixtures.mjs';
 export const FIXTURE_DIR = join(REPO_ROOT, 'tests', 'fixtures', 'wire');
@@ -584,6 +585,24 @@ export const SPECS = [
         build(i, createdAt) { return withPubkey(XP.buildExtractionAnalysisEvent({ ...i, createdAt }), TV1); }
     },
     {
+        kind: 30071, shape: 'entity-record', signer: 'TV1', rebuild: 'exact',
+        builder: { module: 'src/shared/identity-builders.js', fn: 'buildEntityRecordEvent' },
+        notes: 'Primary-signed addressable entity record: single-pubkey private-relay compatible; binds entity reference pubkey via p(entity) + content JSON.',
+        inputs: {
+            entity: {
+                id: ENTITY_ID, name: 'Jane Roe', type: 'person',
+                description: 'Investigative journalist covering regulatory policy.',
+                nip05: 'jane@example.com', canonical_id: null,
+                keypair: { pubkey: TV3.pubkey }
+            },
+            userPubkey: TV1.pubkey,
+            canonicalNpub: null,
+            about: 'An X-Ray subject record maintained by TV1 — Investigative journalist covering regulatory policy.',
+            externalIds: ['orcid:0000-0002-1825-0097']
+        },
+        build(i, createdAt) { return IB.buildEntityRecordEvent({ ...i, createdAt }); }
+    },
+    {
         kind: 1, shape: 'mention-note', signer: 'TV3', rebuild: 'exact',
         builder: { module: 'src/shared/mention-notes.js', fn: 'buildMentionNoteEvent' },
         notes: 'ENTITY-signed (TV3) text note: r / a(mention) / x / p(publisher = TV1) / quote / client. A case entity may never sign one.',
@@ -601,6 +620,47 @@ export const SPECS = [
         inputs: { syncEventIds: [H['sync-event:1'], H['sync-event:2']], userPubkey: TV1.pubkey },
         build(i, createdAt) {
             return { kind: 5, pubkey: i.userPubkey, created_at: createdAt, tags: [...i.syncEventIds.map((id) => ['e', id]), ['k', '30078']], content: DELETION_CONTENT };
+        }
+    },
+    {
+        kind: 22242, shape: 'nip42-auth', signer: 'TV1', rebuild: 'exact',
+        builder: { module: 'src/shared/event-builder.js', fn: 'buildAuthEvent' },
+        notes: 'NIP-42 ephemeral client authentication event: sent via ["AUTH", event], never published or journaled.',
+        inputs: { relayUrl: RELAY, challenge: 'fixture-challenge-001', userPubkey: TV1.pubkey },
+        build(i, createdAt) {
+            return { ...EventBuilder.buildAuthEvent(i.relayUrl, i.challenge, i.userPubkey), created_at: createdAt };
+        }
+    },
+    {
+        kind: 24242, shape: 'blossom-auth', signer: 'TV1', rebuild: 'exact',
+        builder: { module: 'src/shared/blossom.js', fn: 'buildBlossomAuthEvent' },
+        notes: 'BUD-02 ephemeral Blossom HTTP authorization event: base64-encoded in Authorization: Nostr header, never published to relays.',
+        inputs: { action: 'upload', sha256: H['input-hash'], expirationSec: 600, content: 'Upload fixture blob', userPubkey: TV1.pubkey },
+        build(i, createdAt) {
+            return BL.buildBlossomAuthEvent({
+                action: i.action,
+                sha256: i.sha256,
+                pubkey: i.userPubkey,
+                createdAt,
+                expirationSec: i.expirationSec,
+                content: i.content
+            });
+        }
+    },
+    {
+        kind: 10063, shape: 'blossom-server-list', signer: 'TV1', rebuild: 'exact',
+        builder: { module: 'src/shared/blossom.js', fn: 'buildBlossomServerListEvent' },
+        notes: 'BUD-03 replaceable Blossom user server list: emits public https:// server tags only (local/LAN servers excluded by design).',
+        inputs: {
+            servers: [
+                { url: 'https://example.com', enabled: true },
+                { url: 'https://example.org', enabled: true },
+                { url: 'http://example.com', enabled: true }
+            ],
+            userPubkey: TV1.pubkey
+        },
+        build(i, createdAt) {
+            return BL.buildBlossomServerListEvent(i.servers, { pubkey: i.userPubkey, createdAt });
         }
     }
 ];

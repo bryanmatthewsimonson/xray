@@ -120,12 +120,13 @@ def upload_file(
     url: str,
     path,
     *,
+    method: str = "POST",
     headers: Optional[dict] = None,
     content_type: str = "application/octet-stream",
     on_progress: Optional[Callable[[float], None]] = None,
     timeout_s: float = 600.0,
 ) -> dict:
-    """POST a file as the raw request body; returns the parsed JSON.
+    """Upload a file as the raw request body (POST or PUT); returns parsed JSON.
 
     Content-Length is set explicitly so http.client streams the file
     in blocks (no chunked encoding, no whole-file buffering)."""
@@ -135,7 +136,7 @@ def upload_file(
     hdrs["Content-Length"] = str(size)
     with open(path, "rb") as fh:
         return request_json(
-            "POST",
+            method,
             url,
             headers=hdrs,
             data=_ProgressFile(fh, size, on_progress),

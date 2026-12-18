@@ -20,6 +20,7 @@ import { Crypto } from './crypto.js';
 
 export const OWNED_KEYS_KIND = 30069;
 export const OWNED_KEYS_D = 'xray-owned-keys';
+export const ENTITY_RECORD_KIND = 30071;
 
 function nowSeconds() { return Math.floor(Date.now() / 1000); }
 
@@ -59,6 +60,111 @@ export function parseOwnedKeysManifest(event) {
         createdAt: event.created_at || 0,
         owned,
         ownedPubkeys: new Set(owned.map((o) => o.pubkey))
+    };
+}
+
+// ------------------------------------------------------------------
+// Primary-signed addressable EntityRecord (kind 30071)
+// ------------------------------------------------------------------
+
+/**
+ * Build an unsigned primary-signed addressable EntityRecord (kind 30071).
+ *
+ * Addressable by `d = entity.id` and authored by the user's primary/active
+ * pubkey so 100% of an operator's entity registry syncs under ONE pubkey
+ * on strict single-pubkey private relays. When the entity holds a derived
+ * or legacy reference pubkey, it is carried via `['p', pubkey, '', 'entity']`
+ * and `content.entity_pubkey` so claim/article/finding p-tag joins continue
+ * to resolve without needing per-entity `kind 0` events.
+ */
+export function buildEntityRecordEvent({
+    entity,
+    userPubkey = null,
+    canonicalNpub = null,
+    about = null,
+    externalIds = null,
+    createdAt = nowSeconds()
+} = {}) {
+    if (!entity || !entity.id) throw new Error('buildEntityRecordEvent: entity.id required');
+    const entityPubkey = (entity.keypair && entity.keypair.pubkey) || entity.entity_pubkey || null;
+    const extList = Array.isArray(externalIds) ? externalIds : (Array.isArray(entity.external_ids) ? entity.external_ids : []);
+    const tags = [
+        ['d', String(entity.id)],
+        ['name', String(entity.name || '')],
+        ['entity-type', String(entity.type || 'person')]
+    ];
+    if (entityPubkey && /^[0-9a-f]{64}$/i.test(entityPubkey)) {
+        tags.push(['p', entityPubkey.toLowerCase(), '', 'entity']);
+    }
+    if (canonicalNpub) tags.push(['refers_to', String(canonicalNpub)]);
+    if (entity.canonical_id) tags.push(['canonical', String(entity.canonical_id)]);
+    for (const extId of extList) {
+        if (extId) tags.push(['i', String(extId), '']);
+    }
+    tags.push(['client', 'xray']);
+
+    const payload = {
+        name: String(entity.name || ''),
+        type: String(entity.type || 'person'),
+        about: about || entity.description || `${entity.type || 'person'} entity created by X-Ray`,
+        description: String(entity.description || ''),
+        nip05: String(entity.nip05 || ''),
+        entity_pubkey: entityPubkey ? entityPubkey.toLowerCase() : null,
+        canonical_id: entity.canonical_id || null
+    };
+
+    const ev = {
+        kind: ENTITY_RECORD_KIND,
+        created_at: createdAt,
+        tags,
+        content: JSON.stringify(payload)
+    };
+    if (userPubkey) ev.pubkey = userPubkey;
+    return ev;
+}
+
+/**
+ * Parse a (signature-verified) kind-30071 EntityRecord event back into a
+ * normalized entity descriptor. Tolerant on read; returns null if malformed.
+ */
+export function parseEntityRecordEvent(event) {
+    if (!event || event.kind !== ENTITY_RECORD_KIND) return null;
+    const tagVal = (name) => {
+        const t = (event.tags || []).find((x) => Array.isArray(x) && x[0] === name);
+        return t && t[1] ? String(t[1]) : '';
+    };
+    const id = tagVal('d');
+    if (!id || !/^entity_[0-9a-f]{8,64}$/.test(id)) return null;
+
+    let body = {};
+    try {
+        const parsed = JSON.parse(event.content || '{}');
+        if (parsed && typeof parsed === 'object') body = parsed;
+    } catch (_) { /* tolerate non-JSON content */ }
+
+    const entityPTag = (event.tags || []).find((t) => Array.isArray(t) && t[0] === 'p' && t[3] === 'entity' && t[1]);
+    const rawEntityPk = (entityPTag && entityPTag[1]) || body.entity_pubkey || null;
+    const entityPubkey = (typeof rawEntityPk === 'string' && /^[0-9a-f]{64}$/i.test(rawEntityPk))
+        ? rawEntityPk.toLowerCase() : null;
+
+    const externalIds = (event.tags || [])
+        .filter((t) => Array.isArray(t) && t[0] === 'i' && t[1])
+        .map((t) => String(t[1]));
+
+    return {
+        id,
+        name: String(body.name || tagVal('name') || ''),
+        type: String(body.type || tagVal('entity-type') || 'person'),
+        description: String(body.description || ''),
+        about: String(body.about || body.description || ''),
+        nip05: String(body.nip05 || ''),
+        entityPubkey,
+        canonicalId: body.canonical_id || tagVal('canonical') || null,
+        refersTo: tagVal('refers_to') || null,
+        externalIds,
+        creatorPubkey: event.pubkey || null,
+        createdAt: event.created_at || 0,
+        eventId: event.id || null
     };
 }
 

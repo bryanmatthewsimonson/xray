@@ -20,10 +20,9 @@
 //      every fixture in memory and they deep-equal the checked-in files.
 //
 // House idiom: a positive sanity test proves the scanner/loader sees the
-// modules and the files, then the guards enforce. Never deleteDatabase
-// (it hangs behind a memoized module handle); one workspace per fixture
-// (module handles are memoized by resolved name); active_workspace is
-// restored to 'default' at the end.
+// modules and the files, then the guards enforce. Between rungs, each
+// module's `_resetForTests()` closes its cached handle synchronously so
+// `deleteDatabase(dbName)` completes cleanly on the real bare DB name.
 //
 // Provenance: INTERPRETATION (2026-09-08) — an agent artifact under
 // RESET_PLAN R0; the maintainer has not ruled on it.
@@ -66,13 +65,10 @@ globalThis.chrome = {
         }
     }
 };
-const setWorkspace = (id) => globalThis.chrome.storage.local.set({ active_workspace: JSON.stringify(id) });
-
 const {
     FIXTURE_DIR, readAllDbConstants, fixtureFileName, seedFixture, describeSchema,
     getAllRows, indexGetAll
 } = await import('./tools/idb-fixture-harness.mjs');
-const { workspaceDbName } = await import('../src/shared/workspace-keys.js');
 const { toSerializable, fromSerializable } = await import('../src/shared/backup.js');
 const { replaceableKey } = await import('../src/shared/nostr-events.js');
 const archive = await import('../src/shared/archive-cache.js');
@@ -89,6 +85,23 @@ const OPENERS = {
     'xray-portal': portal.openPortalDb,
     'xray-network': network.openNetworkDb
 };
+const RESETS = {
+    'xray-archive': archive._resetForTests,
+    'xray-audits': audits._resetForTests,
+    'xray-events': journal._resetForTests,
+    'xray-portal': portal._resetForTests,
+    'xray-network': network._resetForTests
+};
+
+function clearDb(dbName) {
+    RESETS[dbName]();
+    return new Promise((resolve, reject) => {
+        const req = globalThis.indexedDB.deleteDatabase(dbName);
+        req.onsuccess = () => resolve();
+        req.onerror = () => reject(req.error);
+        req.onblocked = () => reject(new Error(`deleteDatabase(${dbName}) blocked`));
+    });
+}
 
 const REGEN_MESSAGE = 'DB_VERSION bumped without a fixture — run node tests/tools/gen-idb-fixtures.mjs and commit the new rung';
 
@@ -142,9 +155,9 @@ test('CI rule: the current-version fixture schema EQUALS the schema the module m
     for (const m of modules) {
         const fx = fixtures.find((f) => f.db === m.db && f.version === m.version);
         assert.ok(fx, `${m.db} v${m.version} fixture — ${REGEN_MESSAGE}`);
-        setWorkspace(`fx_live_${m.db}`);
+        await clearDb(m.db);
         const db = await OPENERS[m.db]();
-        assert.equal(db.name, workspaceDbName(m.db, `fx_live_${m.db}`), 'opener honours the workspace suffix');
+        assert.equal(db.name, m.db, 'opener opens the bare unified database name');
         assert.equal(db.version, m.version);
         assert.deepEqual(describeSchema(db), fx.schema,
             `${m.db}: live schema (stores, keyPaths, index names+keyPaths+unique) drifted from ${fx.file} — a schema edit needs a new rung: ${REGEN_MESSAGE}`);
@@ -323,15 +336,13 @@ async function assertJournalV1Migrated(fx, db) {
 
 for (const fx of fixtures) {
     test(`${fx.db} v${fx.version}: seeds raw, upgrades to v${versionOf[fx.db]} through the module, every row readable`, async () => {
-        const ws = `fx_${fx.db}_v${fx.version}`;
-        const name = workspaceDbName(fx.db, ws);
-        setWorkspace(ws);
+        await clearDb(fx.db);
 
-        const seededAt = await seedFixture(name, fx, fromSerializable);
+        const seededAt = await seedFixture(fx.db, fx, fromSerializable);
         assert.equal(seededAt, fx.version, 'seeded at the rung version, raw');
 
         const db = await OPENERS[fx.db]();
-        assert.equal(db.name, name, 'the module opened the seeded workspace database');
+        assert.equal(db.name, fx.db, 'the module opened the seeded unified database');
         assert.equal(db.version, versionOf[fx.db], 'upgraded to the module DB_VERSION');
 
         const live = describeSchema(db);
@@ -368,9 +379,4 @@ test('determinism: regenerating every fixture in memory deep-equals the checked-
         const { file, ...checkedIn } = fx;
         assert.deepEqual(checkedIn, regenerated.get(file), `${file} is stale — ${REGEN_MESSAGE}`);
     }
-});
-
-test('teardown: active_workspace restored to default', () => {
-    setWorkspace('default');
-    assert.equal(JSON.parse(_stateStore.get('active_workspace')), 'default');
 });

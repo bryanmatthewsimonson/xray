@@ -28,7 +28,6 @@ import { linkRunFindingsToClaims } from '../shared/audit/findings-claims.js';
 import { getArticle } from '../shared/archive-cache.js';
 import { EventBuilder } from '../shared/event-builder.js';
 import { createGroundingIndex } from '../shared/quote-grounding.js';
-import { resolveActiveCaseRef } from '../shared/case-membership.js';
 import { runLlmJob, ackLlmJob, llmJobScopeKey, jobElapsedSeconds } from '../shared/llm-jobs.js';
 import { Signer } from '../shared/signer.js';
 import { Storage } from '../shared/storage.js';
@@ -120,13 +119,7 @@ export function mountEntityPageBlock(host, { entityId } = {}) {
                 return;
             }
 
-            // The active case's frame — byte-identical cache keys with
-            // Analyze / Pre-analyze in a case-bound workspace (§3 rail 5).
-            const binding = await resolveActiveCaseRef().catch(() => null);
-            const frame = {
-                caseName: (binding && binding.caseName) || '',
-                scopeQuestion: (binding && binding.scopeQuestion) || ''
-            };
+            const frame = { caseName: '', scopeQuestion: '' };
 
             // Spend disclosure BEFORE anything runs: exact hit/miss split.
             let misses = 0;

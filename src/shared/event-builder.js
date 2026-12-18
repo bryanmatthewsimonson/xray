@@ -14,6 +14,7 @@ import { ContentExtractor } from './content-extractor.js';
 import { buildRespondsToTag, RESPONDS_TO_RELATIONSHIPS } from './metadata/builders.js';
 import { articleHash } from './audit/article-hash.js';
 import { generateEntityId, canonicalIdOf } from './entity-model.js';
+import { buildImetaTag, parseImetaTags, isPublicBlossomUrl, findArchivedMediaForSource } from './blossom.js';
 
 // Phase 23.1 — the source-type whitelist, inlined (the `media` pattern)
 // to keep event-builder free of a truth-taxonomy import edge. Kept in
@@ -55,6 +56,32 @@ export { buildRespondsToTag, RESPONDS_TO_RELATIONSHIPS } from './metadata/builde
 export function transcriptLangValue(lang, kind, role) {
   const clean = (v) => String(v == null ? '' : v).replace(/[^A-Za-z0-9._-]+/g, '-');
   return `${clean(lang)}:${clean(kind)}:${clean(role)}`;
+}
+
+const HTTP_URL_RE = /^https?:\/\//i;
+
+function parseArticleMetadataHeader(content) {
+  const text = typeof content === 'string' ? content : '';
+  const m = text.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n\r?\n?/);
+  if (!m) return { matchedLength: 0, url: '', title: '', byline: '', siteName: '' };
+  const block = m[1];
+  let url = '';
+  let title = '';
+  let byline = '';
+  let siteName = '';
+  const src = block.match(/\*\*Source\*\*:\s*\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/i);
+  if (src) {
+    title = (src[1] || '').trim();
+    url = (src[2] || '').trim();
+  } else {
+    const bare = block.match(/\*\*(?:Source|URL)\*\*:\s*(https?:\/\/\S+)/i);
+    if (bare) url = bare[1].trim();
+  }
+  const pub = block.match(/\*\*Publisher\*\*:\s*([^|\r\n]+)/i);
+  if (pub) siteName = pub[1].trim();
+  const auth = block.match(/\*\*(?:Author|Channel)\*\*:\s*([^|\r\n]+)/i);
+  if (auth) byline = auth[1].trim();
+  return { matchedLength: m[0].length, url, title, byline, siteName };
 }
 
 export const EventBuilder = {
@@ -158,6 +185,28 @@ export const EventBuilder = {
     dateParts.push(`**Archived**: ${new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })}`);
     metadataHeader += dateParts.join(' | ') + '\n';
 
+    // When a primary video/audio binary is archived on a routable public
+    // HTTPS Blossom server, include the bare URL inside the metadata header
+    // (which stripMetadataHeader removes before computing the canonical `x`
+    // article hash). This satisfies NIP-92 (every `imeta` URL referenced in
+    // `content`) so external NOSTR clients auto-embed a playable player
+    // directly inside the published post without altering the article hash
+    // or leaking local loopback/LAN URLs.
+    const primaryArchived = Array.isArray(article.mediaArchive)
+      ? article.mediaArchive.find((e) => {
+          if (!e || typeof e !== 'object') return false;
+          const m = String(e.mime || '').toLowerCase();
+          return (e.role || 'primary') === 'primary' && (m.startsWith('video/') || m.startsWith('audio/'));
+        })
+      : null;
+    const publicMediaUrl = primaryArchived
+      ? ([primaryArchived.url, ...(Array.isArray(primaryArchived.fallbacks) ? primaryArchived.fallbacks : [])]
+          .find((u) => isPublicBlossomUrl(u)) || null)
+      : null;
+    if (publicMediaUrl) {
+      metadataHeader += `\n${headerField(publicMediaUrl)}\n`;
+    }
+
     metadataHeader += '---\n\n';
 
     // Prepend metadata header to content
@@ -217,7 +266,17 @@ export const EventBuilder = {
     }
     
     if (article.featuredImage) {
-      tags.push(['image', article.featuredImage]);
+      // When the header/featured image is archived on a routable public https://
+      // Blossom server, prefer that durable URL for the NIP-23 `image` tag so
+      // Nostr clients survive publisher link rot. Local loopback/LAN URLs are
+      // never leaked to relays — the original URL stays on `image` while the
+      // `imeta` tag pins `x <sha256>` + `source <orig>` for local resolution.
+      const archivedFeatured = findArchivedMediaForSource(article.mediaArchive, article.featuredImage);
+      const publicFeaturedUrl = archivedFeatured
+        ? ([archivedFeatured.url, ...(Array.isArray(archivedFeatured.fallbacks) ? archivedFeatured.fallbacks : [])]
+            .find((u) => isPublicBlossomUrl(u)) || null)
+        : null;
+      tags.push(['image', publicFeaturedUrl || article.featuredImage]);
     }
     
     if (article.byline) {
@@ -519,6 +578,16 @@ export const EventBuilder = {
       if (article.evidence.htmlSnapshotHash)  tags.push(['html_snapshot_sha256', article.evidence.htmlSnapshotHash]);
     }
 
+    // Blossom binary media archive (Slice B.1, docs/BLOSSOM_ARCHIVING_KICKOFF.md):
+    // Additive NIP-92 `imeta` tags binding archived binaries by SHA-256.
+    // Top-level `x` (canonical article hash) and `d` derivation are untouched.
+    if (Array.isArray(article.mediaArchive) && article.mediaArchive.length > 0) {
+      for (const entry of article.mediaArchive) {
+        const imeta = buildImetaTag(entry);
+        if (imeta) tags.push(imeta);
+      }
+    }
+
     // Add topic tags
     tags.push(['t', 'article']);
     if (article.domain) {
@@ -717,6 +786,24 @@ export const EventBuilder = {
         ['l', 'v1', 'xray/entity-sync']
       ],
       content: encryptedContent
+    };
+  },
+
+  // Build a NIP-42 client authentication event (kind 22242). Ephemeral
+  // relay-handshake frame — sent via `["AUTH", signedEvent]`, never
+  // broadcast as `["EVENT", ...]` and never journaled.
+  buildAuthEvent: (relayUrl, challenge, userPubkey) => {
+    if (!relayUrl || typeof relayUrl !== 'string') throw new Error('buildAuthEvent: relayUrl required');
+    if (!challenge || typeof challenge !== 'string') throw new Error('buildAuthEvent: challenge required');
+    return {
+      kind: 22242,
+      pubkey: userPubkey,
+      created_at: Math.floor(Date.now() / 1000),
+      tags: [
+        ['relay', relayUrl],
+        ['challenge', challenge]
+      ],
+      content: ''
     };
   },
 
@@ -952,14 +1039,18 @@ export const EventBuilder = {
     const key = get('d');
     const accountPubkey = pTag ? pTag[1] : null;
     const platform = get('account-platform');
-    const stableId = get('account-id');
+    const handle = get('account-username') || '';
+    // Predecessor nostr-article-capture (v3.2–v4.2) emitted kind-32126
+    // without an `account-id` tag (d: pacct_<hash>, account-platform,
+    // account-username). Fall back so legacy accounts still reconstruct.
+    const stableId = get('account-id') || handle.replace(/^@/, '').trim() || key;
     if (!key || !accountPubkey || !platform || !stableId) return null;
     return {
       key,
       accountPubkey,
       platform,
       stableId,
-      handle: get('account-username') || '',
+      handle,
       displayName: get('account-name') || '',
       profileUrl: get('r') || '',
       verified: get('account-verified') === 'true',
@@ -1016,6 +1107,28 @@ export const EventBuilder = {
     return refs;
   },
 
+  /**
+   * Extract the canonical source URL from a kind-30023 article event.
+   * Primary identity is always the first non-empty `r` tag; falls back to
+   * legacy `url`/`source`/`i` tags, the `**Source**: [Title](URL)` header
+   * written by nostr-article-capture v2.8–v4.2, or an http(s) `d` tag.
+   */
+  extractArticleUrl: (event) => {
+    if (!event) return '';
+    const tags = Array.isArray(event.tags) ? event.tags : [];
+    const firstR = tags.find((t) => Array.isArray(t) && t[0] === 'r' && String(t[1] || '').trim());
+    if (firstR) return String(firstR[1]).trim();
+    for (const name of ['url', 'source', 'i']) {
+      const hit = tags.find((t) => Array.isArray(t) && t[0] === name && HTTP_URL_RE.test(String(t[1] || '').trim()));
+      if (hit) return String(hit[1]).trim();
+    }
+    const hdr = parseArticleMetadataHeader(event.content);
+    if (hdr.url) return hdr.url;
+    const dTag = tags.find((t) => Array.isArray(t) && t[0] === 'd' && HTTP_URL_RE.test(String(t[1] || '').trim()));
+    if (dTag) return String(dTag[1]).trim();
+    return '';
+  },
+
   reconstructArticleFromEvent: (event) => {
     if (!event || event.kind !== 30023) return null;
 
@@ -1029,15 +1142,15 @@ export const EventBuilder = {
       tagArrays[key].push(values);
     }
 
-    // Extract markdown content, stripping our metadata header
+    // Extract markdown content, stripping our metadata header (capturing
+    // header fields first as fallbacks for legacy captures lacking tags).
     let markdown = event.content || '';
     let description = '';
     let transcript = '';
 
-    // Strip metadata header (between --- markers)
-    const headerMatch = markdown.match(/^---\n[\s\S]*?\n---\n\n?/);
-    if (headerMatch) {
-      markdown = markdown.substring(headerMatch[0].length);
+    const hdr = parseArticleMetadataHeader(markdown);
+    if (hdr.matchedLength > 0) {
+      markdown = markdown.substring(hdr.matchedLength);
     }
 
     // Extract ## Description section
@@ -1086,15 +1199,22 @@ export const EventBuilder = {
       htmlContent = markdown.split('\n\n').map(p => `<p>${p}</p>`).join('');
     }
 
+    const resolvedUrl = EventBuilder.extractArticleUrl(event);
+    const headingMatch = !tags['title'] && !hdr.title ? markdown.match(/^#\s+([^\r\n]+)/m) : null;
+    const rawPublishedAt = parseInt(tags['published_at'], 10);
+    const publishedAt = Number.isFinite(rawPublishedAt) && rawPublishedAt > 0
+      ? (rawPublishedAt > 10_000_000_000 ? Math.floor(rawPublishedAt / 1000) : rawPublishedAt)
+      : event.created_at;
+
     const article = {
-      url: tags['r'] || '',
+      url: resolvedUrl,
       content: htmlContent,
       textContent: markdown,
-      title: tags['title'] || '',
-      byline: tags['author'] || '',
-      siteName: tags['site_name'] || '',
-      domain: (tags['r'] || '').match(/https?:\/\/([^/]+)/)?.[1] || '',
-      publishedAt: parseInt(tags['published_at']) || event.created_at,
+      title: tags['title'] || hdr.title || (headingMatch ? headingMatch[1].trim() : ''),
+      byline: tags['author'] || hdr.byline || '',
+      siteName: tags['site_name'] || hdr.siteName || '',
+      domain: resolvedUrl.match(/https?:\/\/([^/]+)/)?.[1] || '',
+      publishedAt,
       featuredImage: tags['image'] || '',
       publicationIcon: tags['icon'] || '',
       excerpt: tags['summary'] || '',
@@ -1144,6 +1264,7 @@ export const EventBuilder = {
       _nostrEventId: event.id,
       _nostrCreatedAt: event.created_at,
       _nostrPubkey: event.pubkey,
+      _clientTag: tags['client'] || null,
       // Phase 13.4 — the canonical article hash the publisher computed
       // at build time (the `x` tag). Carried as published rather than
       // recomputed: a markdown→HTML→markdown round trip would not
@@ -1247,6 +1368,12 @@ export const EventBuilder = {
         screenshotUrl:     tags['screenshot_url']       || null,
         htmlSnapshotHash:  tags['html_snapshot_sha256'] || null
       };
+    }
+
+    // Blossom archived binary media (NIP-92 `imeta` tags, Slice B.1).
+    const mediaArchive = parseImetaTags(event.tags);
+    if (mediaArchive.length > 0) {
+      article.mediaArchive = mediaArchive;
     }
 
     return article;

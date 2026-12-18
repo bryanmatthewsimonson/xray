@@ -18,7 +18,7 @@ import { NostrClient } from './nostr-client.js';
 
 // The kinds whose silent loss breaks cross-user joining. Pinned by
 // test; extend deliberately.
-export const IDENTITY_KINDS = Object.freeze([0, 3, 10002, 30069, 32125, 32126]);
+export const IDENTITY_KINDS = Object.freeze([0, 3, 10002, 30069, 30071, 32125, 32126]);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 

@@ -140,16 +140,16 @@ export function corpusSourcesForRecord(rec, {
 
 /**
  * Gather corpus sources for ONE article about to be audited — the
- * reader path. Every dependency is injected so the core is testable
- * and failures degrade to [] (enrichment, never a blocker).
+ * reader path. Resolves cited DOI / URL / alias matches across the
+ * whole archive (deterministic identity only, self-excluded, capped).
+ * Every dependency is injected so the core is testable and failures
+ * degrade to [] (enrichment, never a blocker).
  *
  * @param {object} params
  * @param {object} params.article    the audited article (links/references/url)
  * @param {string} params.selfHash   its canonical hash ('' ok)
  * @param {object} params.io {
- *   resolveActiveCaseRef(): Promise<{caseId}|null>,
- *   memberUrlSets(caseId): Promise<{familyIds?, tagUrls, claimUrls}>,
- *   getArticle(url): Promise<archiveRecord|null>,
+ *   listArticles(): Promise<Array<archiveRecord>>,
  *   getArticleExtraction(hash): Promise<record|null>,
  *   loadAliasMap(): Promise<object>,
  *   resolveWithMap(map, url): string,
@@ -159,28 +159,10 @@ export function corpusSourcesForRecord(rec, {
  */
 export async function gatherCorpusSources({ article, selfHash = '', io }) {
     try {
-        const caseRef = await io.resolveActiveCaseRef();
-        if (!caseRef || !caseRef.caseId) return { entries: [], memberCount: 0 };
+        const records = await io.listArticles();
+        if (!Array.isArray(records) || records.length === 0) return { entries: [], memberCount: 0 };
 
-        const sets = await io.memberUrlSets(caseRef.caseId);
-        const urls = [...new Set([...(sets.tagUrls || []), ...(sets.claimUrls || [])])];
-        if (urls.length === 0) return { entries: [], memberCount: 0 };
-
-        const members = [];
-        const recByHash = new Map();
-        for (const url of urls) {
-            const rec = await io.getArticle(url).catch(() => null);
-            if (!rec || !rec.article) continue;
-            const scholar = rec.article.scholar;
-            const member = {
-                articleHash: rec.articleHash || `url:${io.normalizeUrl(rec.url || url)}`,
-                url: rec.url || url,
-                title: rec.article.title || null,
-                doi: scholar && scholar.doi ? String(scholar.doi).toLowerCase() : null
-            };
-            members.push(member);
-            recByHash.set(member.articleHash, rec);
-        }
+        const { members, recByHash } = memberIndexFromRecords(records, io.normalizeUrl);
         if (members.length === 0) return { entries: [], memberCount: 0 };
 
         const extraction = selfHash

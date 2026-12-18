@@ -1,0 +1,68 @@
+{
+  "builder": {
+    "fn": "buildEntityRecordEvent",
+    "module": "src/shared/identity-builders.js"
+  },
+  "createdAt": 1700000000,
+  "event": {
+    "content": "{\"name\":\"Jane Roe\",\"type\":\"person\",\"about\":\"An X-Ray subject record maintained by TV1 — Investigative journalist covering regulatory policy.\",\"description\":\"Investigative journalist covering regulatory policy.\",\"nip05\":\"jane@example.com\",\"entity_pubkey\":\"f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9\",\"canonical_id\":null}",
+    "created_at": 1700000000,
+    "id": "c22240ef7274bc04eec1cb237b39c928fa97932b7229f85ef86de16180a4c715",
+    "kind": 30071,
+    "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+    "sig": "a405032011d77a5bc7df6da3e260d302e806eba7bac9367bb7c8f24f65afc293865d7ea003bf8521c332651307dee4f62063ba46b803821b96a0b2eee38e8ea5",
+    "tags": [
+      [
+        "d",
+        "entity_8f345c643bec5da6"
+      ],
+      [
+        "name",
+        "Jane Roe"
+      ],
+      [
+        "entity-type",
+        "person"
+      ],
+      [
+        "p",
+        "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
+        "",
+        "entity"
+      ],
+      [
+        "i",
+        "orcid:0000-0002-1825-0097",
+        ""
+      ],
+      [
+        "client",
+        "xray"
+      ]
+    ]
+  },
+  "inputs": {
+    "about": "An X-Ray subject record maintained by TV1 — Investigative journalist covering regulatory policy.",
+    "canonicalNpub": null,
+    "entity": {
+      "canonical_id": null,
+      "description": "Investigative journalist covering regulatory policy.",
+      "id": "entity_8f345c643bec5da6",
+      "keypair": {
+        "pubkey": "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9"
+      },
+      "name": "Jane Roe",
+      "nip05": "jane@example.com",
+      "type": "person"
+    },
+    "externalIds": [
+      "orcid:0000-0002-1825-0097"
+    ],
+    "userPubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+  },
+  "kind": 30071,
+  "notes": "Primary-signed addressable entity record: single-pubkey private-relay compatible; binds entity reference pubkey via p(entity) + content JSON.",
+  "rebuild": "exact",
+  "shape": "entity-record",
+  "signer": "TV1"
+}

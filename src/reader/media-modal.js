@@ -24,8 +24,9 @@ import { parseTranscript, describeTranscriptParse } from '../shared/transcript-p
 import { scanPodcastSignals, describePodcastLookup } from '../shared/podcast-identity.js';
 import {
     SOURCE_TYPES, SOURCE_TYPE_LABELS, suggestSourceType,
-    EVIDENCE_ROLES, EVIDENCE_ROLE_LABELS
+    isValidSourceType, EVIDENCE_ROLES, EVIDENCE_ROLE_LABELS
 } from '../shared/truth-taxonomy.js';
+import { formatSourceTypeSpread } from '../shared/jev-triage.js';
 // The same https-only predicate the Transcribe button and runTranscribeFlow
 // enforce (transcribe-flow.js is deliberately import-free, so this is safe)
 // — the modal must never promise a job the flow will immediately refuse.
@@ -65,7 +66,7 @@ function externalLinks(article) {
         .slice(0, MAX_LINK_ROWS);
 }
 
-function linksSection(article) {
+function linksSection(article, canSuggestRoles) {
     const links = externalLinks(article);
     if (!links.length) return '';
     const roleOpts = (sel) => ['<option value="">no role</option>']
@@ -84,16 +85,20 @@ function linksSection(article) {
     }).join('');
     const total = (article.links || []).filter((l) => l && l.url && !l.internal).length;
     const more = total > links.length ? `<span class="xr-media__hint">Showing ${links.length} of ${total} links.</span>` : '';
+    const suggestBar = canSuggestRoles
+        ? `<div class="xr-media__row" style="margin:6px 0;"><button type="button" class="xr-media__btn" id="xr-media-suggest-roles">⚡ Suggest roles (Jev)</button><span class="xr-media__hint" id="xr-media-roles-status" style="align-self:center;"></span></div>`
+        : '';
     return `
       <details class="xr-media__links">
         <summary>Outbound links — how they're cited (${links.length})</summary>
         <span class="xr-media__hint">Mark each link's role: is it the primary source cited as evidence, or merely mentioned, supported, disputed, reviewed?</span>
+        ${suggestBar}
         ${rows}
         ${more}
       </details>`;
 }
 
-function buildHtml(article, canTranscribe) {
+function buildHtml(article, canTranscribe, jevTriage, canSuggestRoles) {
     const media = article.media || '';
     const pod = article.podcast || {};
     const hasTranscript = !!article.transcript_meta;
@@ -102,9 +107,18 @@ function buildHtml(article, canTranscribe) {
 
     // Source type — prefill from the stored value, else the suggestion
     // (a hint, not an auto-set: the dropdown stays on "not set" until
-    // the user picks). Phase 23.1.
+    // the user picks). Phase 23.1 + Slice J.2 Jev estimate fallback.
     const srcType = article.source_type || '';
     const suggestion = srcType ? null : suggestSourceType(article);
+    const jevSt = (!srcType && jevTriage && jevTriage.sourceType
+        && isValidSourceType(jevTriage.sourceType.suggested))
+        ? jevTriage.sourceType : null;
+    const jevSpread = jevSt ? formatSourceTypeSpread(jevSt) : '';
+    const sourceTypeHint = suggestion
+        ? `What KIND of source this is. Suggested: <strong>${escapeHtml(SOURCE_TYPE_LABELS[suggestion])}</strong> — confirm or change.`
+        : jevSt
+            ? `What KIND of source this is. Estimate (Jev): <strong>${escapeHtml(SOURCE_TYPE_LABELS[jevSt.suggested])}</strong>${jevSpread ? ` (${escapeHtml(jevSpread)})` : ''} — confirm or change.`
+            : 'What KIND of source this is — a primary record/paper vs. reporting, analysis, or a summary.';
     const srcOpt = (v) =>
         `<option value="${v}" ${srcType === v ? 'selected' : ''}>${escapeHtml(SOURCE_TYPE_LABELS[v])}</option>`;
 
@@ -121,12 +135,10 @@ function buildHtml(article, canTranscribe) {
               <option value="">not declared</option>
               ${SOURCE_TYPES.map(srcOpt).join('\n              ')}
             </select>
-            <span class="xr-media__hint">${suggestion
-                ? `What KIND of source this is. Suggested: <strong>${escapeHtml(SOURCE_TYPE_LABELS[suggestion])}</strong> — confirm or change.`
-                : 'What KIND of source this is — a primary record/paper vs. reporting, analysis, or a summary.'}</span>
+            <span class="xr-media__hint">${sourceTypeHint}</span>
           </label>
 
-          ${linksSection(article)}
+          ${linksSection(article, canSuggestRoles)}
 
           <label class="xr-media__field">
             <span class="xr-media__label">This URL contains</span>
@@ -206,11 +218,14 @@ function buildHtml(article, canTranscribe) {
 export function openMediaModal(article, opts = {}) {
     ensureStyles();
     const canTranscribe = !!(opts && opts.canTranscribe);
+    const jevTriage = (opts && opts.jevTriage) || null;
+    const suggestCitationRoles = (opts && typeof opts.suggestCitationRoles === 'function')
+        ? opts.suggestCitationRoles : null;
 
     return new Promise((resolve) => {
         const host = document.createElement('div');
         host.className = 'xr-media';
-        host.innerHTML = buildHtml(article || {}, canTranscribe);
+        host.innerHTML = buildHtml(article || {}, canTranscribe, jevTriage, !!suggestCitationRoles);
         document.body.appendChild(host);
         const $ = (sel) => host.querySelector(sel);
 
@@ -225,6 +240,41 @@ export function openMediaModal(article, opts = {}) {
             err.textContent = msg;
             err.hidden = false;
         };
+
+        const suggestBtn = $('#xr-media-suggest-roles');
+        const rolesStatus = $('#xr-media-roles-status');
+        if (suggestBtn && suggestCitationRoles) {
+            suggestBtn.addEventListener('click', async () => {
+                suggestBtn.disabled = true;
+                if (rolesStatus) rolesStatus.textContent = 'Classifying links…';
+                try {
+                    const suggestions = await suggestCitationRoles(externalLinks(article || {}));
+                    let filled = 0;
+                    if (suggestions && typeof suggestions === 'object') {
+                        host.querySelectorAll('.xr-media__link-role').forEach((sel) => {
+                            if (sel.value) return;   // never overwrite a user-chosen role
+                            const url = sel.getAttribute('data-link-url');
+                            const hit = url && suggestions[url];
+                            if (hit && EVIDENCE_ROLES.includes(hit.role)) {
+                                sel.value = hit.role;
+                                const pct = hit.prob != null ? ` (${Math.round(hit.prob * 100)}%)` : '';
+                                sel.title = `Suggested by TypeSafe Jev${pct} — review before clicking Save`;
+                                filled++;
+                            }
+                        });
+                    }
+                    if (rolesStatus) {
+                        rolesStatus.textContent = filled
+                            ? `Suggested ${filled} role${filled === 1 ? '' : 's'} (Jev) — review and press Save.`
+                            : 'No high-confidence role suggestions for unset links.';
+                    }
+                } catch (err) {
+                    if (rolesStatus) rolesStatus.textContent = (err && err.message) || 'Role suggestion failed.';
+                } finally {
+                    suggestBtn.disabled = false;
+                }
+            });
+        }
 
         let lastParse = null;
         // "Transcribe from source" sets this, then delegates to the ONE

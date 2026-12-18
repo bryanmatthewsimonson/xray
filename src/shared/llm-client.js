@@ -21,10 +21,18 @@ import { Utils } from './utils.js';
 import { loadFlags, isEnabled } from './metadata/feature-flags.js';
 import { createSseParser, createMessageAssembler } from './llm-stream.js';
 import {
-    ANTHROPIC_API_URL, ANTHROPIC_MODELS_URL, ANTHROPIC_VERSION, resolveModel,
-    outputBudget as clampToModel, newerThanRoster,
+    buildOpenAiRequest, createOpenAiAssembler,
+    buildGeminiRequest, createGeminiAssembler
+} from './llm-providers.js';
+import {
+    ANTHROPIC_API_URL, ANTHROPIC_MODELS_URL, ANTHROPIC_VERSION,
+    OPENAI_API_URL, OPENAI_MODELS_URL, GEMINI_API_BASE_URL,
+    LLM_PROVIDER_LABELS, modelProvider, keyStorageForProvider,
+    resolveModel, outputBudget as clampToModel,
+    newerThanRoster, newerOpenAiModels, newerGeminiModels,
     withToolChoice, toolNudgeText,
-    LLM_KEY_STORAGE, LLM_MODEL_STORAGE, LLM_DISCOVERED_MODELS_STORAGE
+    LLM_KEY_STORAGE, LLM_OPENAI_KEY_STORAGE, LLM_GEMINI_KEY_STORAGE,
+    LLM_MODEL_STORAGE, LLM_DISCOVERED_MODELS_STORAGE
 } from './llm-prompts.js';
 import {
     AUDIT_TOOL_NAME, STANDING_SINGLE_SHOT_CAVEAT, opinionStandingCaveat, STANDING_OPINION_CAVEAT,
@@ -73,7 +81,7 @@ import {
 
 // Re-exported for callers that wrote against the client (the keys are
 // defined in the pure prompts module so the Options page can share them).
-export { LLM_KEY_STORAGE, LLM_MODEL_STORAGE };
+export { LLM_KEY_STORAGE, LLM_OPENAI_KEY_STORAGE, LLM_GEMINI_KEY_STORAGE, LLM_MODEL_STORAGE };
 
 // Bound the article we send, so a pathologically long capture can't
 // balloon the request. Aliases the shared auditable bound — the READER
@@ -141,11 +149,17 @@ function storageSetRaw(obj) {
     });
 }
 
-/** Read the secret key. Returns '' when unset. Never logged by callers. */
-async function readApiKey() {
-    const res = await storageGetRaw([LLM_KEY_STORAGE]);
-    const raw = res[LLM_KEY_STORAGE];
+/** Read the secret key for a provider. Returns '' when unset. Never logged by callers. */
+async function readApiKey(provider = 'anthropic') {
+    const storageKey = keyStorageForProvider(provider);
+    const res = await storageGetRaw([storageKey]);
+    const raw = res[storageKey];
     return typeof raw === 'string' ? raw.trim() : '';
+}
+
+function missingKeyError(provider) {
+    const label = LLM_PROVIDER_LABELS[provider] || 'Anthropic';
+    return `No ${label} API key set. Add one in Options → Advanced → LLM assist.`;
 }
 
 // The newer models (refreshDiscoveredModels) as the last readModel()
@@ -171,81 +185,136 @@ function outputBudget(passCap, modelId) {
 // waiting on it.
 const MODELS_TIMEOUT_MS = 20000;
 
-/**
- * List the models the saved key can call (Anthropic's Models API) and
- * store the ones newer than the roster (JOURNAL 2026-09-29). Sends only
- * the key, and gives the page the model list, never the key. A failure
- * stores nothing, so a pass keeps resolving a choice already made.
- *
- * @returns {Promise<{ok:true, models:Array} | {ok:false, error:string, status?:number}>}
- */
-export async function refreshDiscoveredModels() {
-    const apiKey = await readApiKey();
-    if (!apiKey) return { ok: false, error: 'No Anthropic API key set.' };
-
+async function fetchProviderModels(provider, apiKey) {
+    const label = LLM_PROVIDER_LABELS[provider] || 'Anthropic';
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), MODELS_TIMEOUT_MS);
+    let url;
+    let headers;
+    if (provider === 'openai') {
+        url = OPENAI_MODELS_URL;
+        headers = { authorization: `Bearer ${apiKey}` };
+    } else if (provider === 'gemini') {
+        url = `${GEMINI_API_BASE_URL}?pageSize=1000`;
+        headers = { 'x-goog-api-key': apiKey };
+    } else {
+        url = `${ANTHROPIC_MODELS_URL}?limit=1000`;
+        headers = {
+            'x-api-key': apiKey,
+            'anthropic-version': ANTHROPIC_VERSION,
+            'anthropic-dangerous-direct-browser-access': 'true'
+        };
+    }
+
     let json;
     try {
-        // One page: limit=1000 covers every model the API has ever listed.
-        const resp = await fetch(`${ANTHROPIC_MODELS_URL}?limit=1000`, {
-            method: 'GET',
-            headers: {
-                'x-api-key': apiKey,
-                'anthropic-version': ANTHROPIC_VERSION,
-                'anthropic-dangerous-direct-browser-access': 'true'
-            },
-            signal: controller.signal
-        });
+        const resp = await fetch(url, { method: 'GET', headers, signal: controller.signal });
         if (!resp.ok) {
             let bodyText = '';
             try { bodyText = await resp.text(); } catch (_) { /* ignore */ }
-            return { ok: false, status: resp.status, error: mapHttpError(resp.status, bodyText) };
+            return { ok: false, provider, status: resp.status, error: mapHttpError(resp.status, bodyText, provider) };
         }
         json = await resp.json();
     } catch (err) {
         return {
             ok: false,
+            provider,
             error: err && err.name === 'AbortError'
-                ? 'The Anthropic model list timed out.'
-                : 'Could not read the Anthropic model list (network error or unreadable reply).'
+                ? `The ${label} model list timed out.`
+                : `Could not read the ${label} model list (network error or unreadable reply).`
         };
     } finally { clearTimeout(timer); }
 
-    // A reply without the list is a changed API, not an empty account:
-    // keep the stored list rather than drop a choice the user made.
-    if (!json || !Array.isArray(json.data)) {
-        return { ok: false, error: 'The Anthropic model list came back in an unexpected shape.' };
+    if (provider === 'gemini') {
+        if (!json || !Array.isArray(json.models)) {
+            return { ok: false, provider, error: `The ${label} model list came back in an unexpected shape.` };
+        }
+        return { ok: true, provider, models: newerGeminiModels(json.models) };
     }
-    const models = newerThanRoster(json.data);
+    if (!json || !Array.isArray(json.data)) {
+        return { ok: false, provider, error: `The ${label} model list came back in an unexpected shape.` };
+    }
+    const models = provider === 'openai' ? newerOpenAiModels(json.data) : newerThanRoster(json.data);
+    return { ok: true, provider, models };
+}
+
+/**
+ * List the models the saved API keys can call (Anthropic, OpenAI, and
+ * Google Gemini Models APIs) and store the ones newer than the roster
+ * (JOURNAL 2026-09-29). Sends only each provider's key, and gives the
+ * page the model list, never any key. A failure across all configured
+ * providers stores nothing, so a pass keeps resolving a choice already made.
+ *
+ * @returns {Promise<{ok:true, models:Array, warnings?:Array<string>} | {ok:false, error:string, status?:number}>}
+ */
+export async function refreshDiscoveredModels() {
+    const [anthropicKey, openaiKey, geminiKey] = await Promise.all([
+        readApiKey('anthropic'),
+        readApiKey('openai'),
+        readApiKey('gemini')
+    ]);
+    const configured = [];
+    if (anthropicKey) configured.push(['anthropic', anthropicKey]);
+    if (openaiKey) configured.push(['openai', openaiKey]);
+    if (geminiKey) configured.push(['gemini', geminiKey]);
+    if (configured.length === 0) {
+        return { ok: false, error: 'No Anthropic, OpenAI, or Google Gemini API key set.' };
+    }
+
+    const prevRaw = await storageGetRaw([LLM_DISCOVERED_MODELS_STORAGE]);
+    const prevModels = newerThanRoster(prevRaw[LLM_DISCOVERED_MODELS_STORAGE] && prevRaw[LLM_DISCOVERED_MODELS_STORAGE].models);
+
+    const results = await Promise.all(configured.map(([p, k]) => fetchProviderModels(p, k)));
+    const successes = results.filter((r) => r.ok);
+    const failures = results.filter((r) => !r.ok);
+    if (successes.length === 0) {
+        const first = failures[0];
+        return { ok: false, ...(first.status ? { status: first.status } : {}), error: first.error };
+    }
+
+    const merged = [];
+    for (const [p] of configured) {
+        const r = results.find((x) => x.provider === p);
+        if (r && r.ok) {
+            merged.push(...r.models);
+        } else {
+            merged.push(...prevModels.filter((m) => (m.provider || 'anthropic') === p));
+        }
+    }
+    const models = newerThanRoster(merged);
     await storageSetRaw({ [LLM_DISCOVERED_MODELS_STORAGE]: { fetched_at: new Date().toISOString(), models } });
     Utils.log('[X-Ray LLM] newer models listed:', models.map((m) => m.id));
-    return { ok: true, models };
+    const warnings = failures.map((f) => f.error);
+    return warnings.length > 0 ? { ok: true, models, warnings } : { ok: true, models };
 }
 
 /**
  * Non-secret config snapshot for gating UIs — reports WHETHER a key is
- * present, never its value, plus the chosen model and flag state.
+ * present for the active model's provider, never its value, plus the
+ * chosen model, provider, and flag state.
  */
 export async function getLlmConfig() {
     await loadFlags();
-    const [key, model] = await Promise.all([readApiKey(), readModel()]);
-    return { enabled: isEnabled('llmAssist'), hasKey: key.length > 0, model };
+    const model = await readModel();
+    const provider = modelProvider(model, discoveredModels);
+    const key = await readApiKey(provider);
+    return { enabled: isEnabled('llmAssist'), hasKey: key.length > 0, model, provider };
 }
 
 // ------------------------------------------------------------------
 // Error mapping
 // ------------------------------------------------------------------
 
-function mapHttpError(status, bodyText) {
+function mapHttpError(status, bodyText, provider = 'anthropic') {
+    const label = LLM_PROVIDER_LABELS[provider] || 'Anthropic';
     if (status === 401 || status === 403) {
-        return 'The Anthropic API key was rejected (401/403). Check the key in Options → Advanced → LLM assist.';
+        return `The ${label} API key was rejected (401/403). Check the key in Options → Advanced → LLM assist.`;
     }
     if (status === 429) {
-        return 'Anthropic rate limit hit (429). Wait a moment and try again.';
+        return `${label} rate limit hit (429). Wait a moment and try again.`;
     }
     if (status >= 500) {
-        return `Anthropic service error (${status}). Try again shortly.`;
+        return `${label} service error (${status}). Try again shortly.`;
     }
     // Surface a trimmed message for 400-class issues without dumping the
     // whole body (which echoes the request).
@@ -254,7 +323,7 @@ function mapHttpError(status, bodyText) {
         const parsed = JSON.parse(bodyText);
         detail = parsed && parsed.error && parsed.error.message ? `: ${parsed.error.message}` : '';
     } catch (_) { /* ignore */ }
-    return `Anthropic request failed (${status})${detail}.`;
+    return `${label} request failed (${status})${detail}.`;
 }
 
 // ------------------------------------------------------------------
@@ -262,17 +331,14 @@ function mapHttpError(status, bodyText) {
 // ------------------------------------------------------------------
 
 /**
- * POST one Messages payload and return the parsed response. Handles
- * network failure, HTTP errors, and unreadable bodies; the caller checks
- * stop_reason and pulls its tool out. NEVER logs the key or request body.
+ * POST one pass payload to the active model's provider (Anthropic,
+ * OpenAI, or Google Gemini) and return the parsed canonical response.
+ * Handles network failure, HTTP errors, and unreadable bodies; the
+ * caller checks stop_reason and pulls its tool out. NEVER logs the key
+ * or request body.
  *
- * ALWAYS STREAMS (`stream: true`), and reassembles the events into the
- * SAME object shape the non-streaming endpoint returns — callers are
- * unchanged by design (shared/llm-stream.js). Streaming is what makes
- * the raised output caps safe: a whole-response fetch must arrive
- * complete before it resolves, so a bigger cap raised the odds of a
- * timeout with nothing to show; a stream delivers continuously and the
- * AbortController stays the sole limiter.
+ * ALWAYS STREAMS (SSE), and reassembles the events into the SAME
+ * canonical object shape — callers are unchanged by design.
  *
  * @param {object} [opts]
  * @param {AbortSignal} [opts.signal]
@@ -284,44 +350,74 @@ function mapHttpError(status, bodyText) {
  *                  | {ok:false, error:string, status?:number, timeout?:boolean}>}
  */
 async function postMessages(payload, apiKey, { signal, salvage = false, onProgress = null } = {}) {
+    const provider = modelProvider(payload.model, discoveredModels);
+    const label = LLM_PROVIDER_LABELS[provider] || 'Anthropic';
+
+    let url;
+    let headers;
+    let bodyObj;
+    let asm;
+    if (provider === 'openai') {
+        url = OPENAI_API_URL;
+        headers = {
+            'content-type': 'application/json',
+            authorization: `Bearer ${apiKey}`
+        };
+        bodyObj = buildOpenAiRequest(payload);
+        asm = createOpenAiAssembler({ salvage, onProgress });
+    } else if (provider === 'gemini') {
+        const built = buildGeminiRequest(payload);
+        url = built.url;
+        headers = {
+            'content-type': 'application/json',
+            'x-goog-api-key': apiKey
+        };
+        bodyObj = built.body;
+        asm = createGeminiAssembler({ onProgress });
+    } else {
+        url = ANTHROPIC_API_URL;
+        headers = {
+            'content-type': 'application/json',
+            'x-api-key': apiKey,
+            'anthropic-version': ANTHROPIC_VERSION,
+            // Browser-origin calls require this opt-in; CORS is enabled
+            // for it. The fetch runs in the SW, not a page with site CSP.
+            'anthropic-dangerous-direct-browser-access': 'true'
+        };
+        bodyObj = { ...payload, stream: true };
+        asm = createMessageAssembler({ salvage, onProgress });
+    }
+
     let resp;
     try {
-        resp = await fetch(ANTHROPIC_API_URL, {
+        resp = await fetch(url, {
             method: 'POST',
-            headers: {
-                'content-type': 'application/json',
-                'x-api-key': apiKey,
-                'anthropic-version': ANTHROPIC_VERSION,
-                // Browser-origin calls require this opt-in; CORS is enabled
-                // for it. The fetch runs in the SW, not a page with site CSP.
-                'anthropic-dangerous-direct-browser-access': 'true'
-            },
-            body: JSON.stringify({ ...payload, stream: true }),
+            headers,
+            body: JSON.stringify(bodyObj),
             signal
         });
     } catch (err) {
         if (err && err.name === 'AbortError') {
-            return { ok: false, timeout: true, error: 'The Anthropic call was aborted before completing (timeout).' };
+            return { ok: false, timeout: true, error: `The ${label} call was aborted before completing (timeout).` };
         }
         // Network failure — DO NOT include the key or request body.
         Utils.error('[X-Ray LLM] network error:', err && err.message);
-        return { ok: false, error: 'Could not reach the Anthropic API (network error). Check your connection and host permissions.' };
+        return { ok: false, error: `Could not reach the ${label} API (network error). Check your connection and host permissions.` };
     }
 
     // An error response is JSON, not SSE — read it whole, as before.
     if (!resp.ok) {
         let bodyText = '';
         try { bodyText = await resp.text(); } catch (_) { /* ignore */ }
-        const error = mapHttpError(resp.status, bodyText);
+        const error = mapHttpError(resp.status, bodyText, provider);
         Utils.error('[X-Ray LLM] HTTP', resp.status, error);
         return { ok: false, error, status: resp.status };
     }
     if (!resp.body || typeof resp.body.getReader !== 'function') {
-        return { ok: false, error: 'Anthropic returned an unreadable response (no stream body).' };
+        return { ok: false, error: `${label} returned an unreadable response (no stream body).` };
     }
 
     const parser = createSseParser();
-    const asm = createMessageAssembler({ salvage, onProgress });
     const reader = resp.body.getReader();
     const decoder = new TextDecoder();
     try {
@@ -335,10 +431,10 @@ async function postMessages(payload, apiKey, { signal, salvage = false, onProgre
     } catch (err) {
         // An abort mid-body is a timeout, not a malformed response.
         if (err && err.name === 'AbortError') {
-            return { ok: false, timeout: true, error: 'The Anthropic call was aborted before completing (timeout).' };
+            return { ok: false, timeout: true, error: `The ${label} call was aborted before completing (timeout).` };
         }
         Utils.error('[X-Ray LLM] stream error:', err && err.message);
-        return { ok: false, error: 'The Anthropic response ended early (stream error). Try again.' };
+        return { ok: false, error: `The ${label} response ended early (stream error). Try again.` };
     } finally {
         try { reader.releaseLock(); } catch (_) { /* already released */ }
     }
@@ -346,7 +442,7 @@ async function postMessages(payload, apiKey, { signal, salvage = false, onProgre
     const { message, error, salvaged } = asm.result();
     // A mid-stream `error` frame is the API reporting failure AFTER a
     // 200 — surface it as an error, never as an empty success.
-    if (error) return { ok: false, error: `Anthropic stream error: ${error}` };
+    if (error) return { ok: false, error: `${label} stream error: ${error}` };
     return { ok: true, data: message, salvaged };
 }
 
@@ -456,16 +552,17 @@ export async function runEntityAuditPass(req = {}) {
     if (!isEnabled('llmAssist')) {
         return { ok: false, error: 'LLM assist is off. Enable it in Options → Advanced → LLM assist.' };
     }
-    const apiKey = await readApiKey();
+    const model = await readModel();
+    const provider = modelProvider(model, discoveredModels);
+    const apiKey = await readApiKey(provider);
     if (!apiKey) {
-        return { ok: false, error: 'No Anthropic API key set. Add one in Options → Advanced → LLM assist.' };
+        return { ok: false, error: missingKeyError(provider) };
     }
     const digest = String(req.digest || '');
     if (!digest.trim()) {
         return { ok: false, error: 'No registry digest to audit.' };
     }
 
-    const model = await readModel();
     const tool = buildEntityAuditTool();
     const payload = {
         model,
@@ -507,14 +604,15 @@ export async function runForensicCorpusPass(req = {}) {
     if (!isEnabled('llmAssist')) {
         return { ok: false, error: 'LLM assist is off. Enable it in Options → Advanced → LLM assist.' };
     }
-    const apiKey = await readApiKey();
+    const model = await readModel();
+    const provider = modelProvider(model, discoveredModels);
+    const apiKey = await readApiKey(provider);
     if (!apiKey) {
-        return { ok: false, error: 'No Anthropic API key set. Add one in Options → Advanced → LLM assist.' };
+        return { ok: false, error: missingKeyError(provider) };
     }
     const bundle = String(req.bundle || '');
     if (!bundle.trim()) return { ok: false, error: 'No subject material to analyze.' };
 
-    const model = await readModel();
     const tool = buildForensicCorpusTool();
     const payload = {
         model,
@@ -568,17 +666,17 @@ export async function runAuditPass(req = {}) {
         return { ok: false, error: 'LLM assist is off. Enable it in Options → Advanced → LLM assist.' };
     }
 
-    const apiKey = await readApiKey();
+    const model = await readModel();
+    const provider = modelProvider(model, discoveredModels);
+    const apiKey = await readApiKey(provider);
     if (!apiKey) {
-        return { ok: false, error: 'No Anthropic API key set. Add one in Options → Advanced → LLM assist.' };
+        return { ok: false, error: missingKeyError(provider) };
     }
 
     const markdown = String(req.markdown || '').slice(0, MAX_ARTICLE_CHARS);
     if (!markdown.trim()) {
         return { ok: false, error: 'No article text to audit.' };
     }
-
-    const model = await readModel();
 
     // Thorough mode moved to reader-orchestrated per-module messages
     // (`xray:audit:module`) — one long-lived response channel behind a
@@ -673,9 +771,11 @@ export async function runAuditModulePass(req = {}) {
     if (!isEnabled('llmAssist')) {
         return { ok: false, error: 'LLM assist is off. Enable it in Options → Advanced → LLM assist.' };
     }
-    const apiKey = await readApiKey();
+    const model = await readModel();
+    const provider = modelProvider(model, discoveredModels);
+    const apiKey = await readApiKey(provider);
     if (!apiKey) {
-        return { ok: false, error: 'No Anthropic API key set. Add one in Options → Advanced → LLM assist.' };
+        return { ok: false, error: missingKeyError(provider) };
     }
 
     const name = String(req.module || '');
@@ -688,7 +788,6 @@ export async function runAuditModulePass(req = {}) {
         return { ok: false, module: name, error: 'No article text to audit.' };
     }
 
-    const model = await readModel();
     const tool = buildSingleModuleTool(name);
     // Corpus-held cited sources ride ONLY on module 04 (methodology 1.1
     // step 7); any other module ignores the field entirely.
@@ -760,8 +859,10 @@ const CORPUS_REDUCE_TIMEOUT_MS = timeoutForBudget(MAX_REDUCE_OUTPUT_TOKENS);
 /** Gating snapshot for the portal's "Analyze corpus" control. */
 export async function getCorpusConfig() {
     await loadFlags();
-    const [key, model] = await Promise.all([readApiKey(), readModel()]);
-    return { enabled: isEnabled('caseSynthesis') && isEnabled('llmAssist'), hasKey: key.length > 0, model };
+    const model = await readModel();
+    const provider = modelProvider(model, discoveredModels);
+    const key = await readApiKey(provider);
+    return { enabled: isEnabled('caseSynthesis') && isEnabled('llmAssist'), hasKey: key.length > 0, model, provider };
 }
 
 async function corpusGate() {
@@ -784,11 +885,13 @@ async function assistGate() {
     if (!isEnabled('llmAssist')) {
         return { error: 'LLM assist is off. Enable it in Options → Advanced → LLM assist.' };
     }
-    const apiKey = await readApiKey();
+    const model = await readModel();
+    const provider = modelProvider(model, discoveredModels);
+    const apiKey = await readApiKey(provider);
     if (!apiKey) {
-        return { error: 'No Anthropic API key set. Add one in Options → Advanced → LLM assist.' };
+        return { error: missingKeyError(provider) };
     }
-    return { apiKey };
+    return { apiKey, model, provider };
 }
 
 /**
@@ -1139,8 +1242,10 @@ const VISION_TIMEOUT_MS = timeoutForBudget(MAX_VISION_OUTPUT_TOKENS);
  */
 export async function getVisionConfig() {
     await loadFlags();
-    const [key, model] = await Promise.all([readApiKey(), readModel()]);
-    return { enabled: isEnabled('aiVision'), hasKey: key.length > 0, model };
+    const model = await readModel();
+    const provider = modelProvider(model, discoveredModels);
+    const key = await readApiKey(provider);
+    return { enabled: isEnabled('aiVision'), hasKey: key.length > 0, model, provider };
 }
 
 /**
@@ -1169,9 +1274,11 @@ export async function runVisionPass(req = {}) {
     if (!isEnabled('aiVision')) {
         return { ok: false, error: 'AI vision is off. Enable it in Options → Advanced → AI vision.' };
     }
-    const apiKey = await readApiKey();
+    const model = await readModel();
+    const provider = modelProvider(model, discoveredModels);
+    const apiKey = await readApiKey(provider);
     if (!apiKey) {
-        return { ok: false, error: 'No Anthropic API key set. Add one in Options → Advanced → LLM assist.' };
+        return { ok: false, error: missingKeyError(provider) };
     }
 
     const imageBase64 = typeof req.imageBase64 === 'string' ? req.imageBase64 : '';
@@ -1182,7 +1289,6 @@ export async function runVisionPass(req = {}) {
         return { ok: false, error: `Unsupported image type: ${req.mediaType || '(none)'}.` };
     }
 
-    const model = await readModel();
     const tool = buildVisionTool();
     const payload = {
         model,
@@ -1247,8 +1353,10 @@ export async function runVisionPass(req = {}) {
  */
 export async function getLensConfig() {
     await loadFlags();
-    const [key, model] = await Promise.all([readApiKey(), readModel()]);
-    return { enabled: isEnabled('moralLens'), hasKey: key.length > 0, model };
+    const model = await readModel();
+    const provider = modelProvider(model, discoveredModels);
+    const key = await readApiKey(provider);
+    return { enabled: isEnabled('moralLens'), hasKey: key.length > 0, model, provider };
 }
 
 /** Coerce the reader-supplied claim set into the §7 target shape. */
@@ -1324,9 +1432,11 @@ export async function runLensPass(req = {}) {
         return { ok: false, refused: true, code: refusal.code, error: refusal.message };
     }
 
-    const apiKey = await readApiKey();
+    const model = await readModel();
+    const provider = modelProvider(model, discoveredModels);
+    const apiKey = await readApiKey(provider);
     if (!apiKey) {
-        return { ok: false, error: 'No Anthropic API key set. Add one in Options → Advanced → LLM assist.' };
+        return { ok: false, error: missingKeyError(provider) };
     }
 
     // The pinned input: the text actually sent, hashed as sent. A slice
@@ -1337,7 +1447,6 @@ export async function runLensPass(req = {}) {
         : [];
     const contentHash = await articleHash(sentText);
 
-    const model = await readModel();
     const tool = buildLensTool();
     const payload = {
         model,
@@ -1440,9 +1549,11 @@ export async function runExtractPass(req = {}) {
     if (!isEnabled('llmAssist')) {
         return { ok: false, error: 'LLM assist is off. Enable it in Options → Advanced → LLM assist.' };
     }
-    const apiKey = await readApiKey();
+    const model = await readModel();
+    const provider = modelProvider(model, discoveredModels);
+    const apiKey = await readApiKey(provider);
     if (!apiKey) {
-        return { ok: false, error: 'No Anthropic API key set. Add one in Options → Advanced → LLM assist.' };
+        return { ok: false, error: missingKeyError(provider) };
     }
 
     const pdfBase64 = typeof req.pdfBase64 === 'string' ? req.pdfBase64 : '';
@@ -1450,7 +1561,6 @@ export async function runExtractPass(req = {}) {
         return { ok: false, error: 'No document bytes to extract.' };
     }
     const mode = req.mode === 'transcription' ? 'transcription' : 'structure';
-    const model = await readModel();
 
     const payload = {
         model,

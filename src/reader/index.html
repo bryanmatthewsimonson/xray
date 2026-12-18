@@ -10,10 +10,6 @@
   <header class="xr-reader__chrome">
     <div class="xr-reader__chrome-left">
       <span class="xr-reader__brand">🩻 X-Ray</span>
-      <!-- The active case, always visible: this is the case new captures
-           and tags belong to. Click opens Settings ▸ Cases. -->
-      <button class="xr-reader__case" id="xr-case-chip" type="button" hidden
-              title="The active case — this capture and its tags belong to it. Manage cases in Settings."></button>
     </div>
     <nav class="xr-reader__modes" role="tablist" aria-label="View mode">
       <button class="xr-reader__mode-btn xr-reader__mode-btn--active" data-mode="reader"   role="tab" aria-selected="true">Reader</button>
@@ -26,6 +22,12 @@
            draft suggestions — nothing saves or publishes without Accept. -->
       <button class="xr-reader__btn xr-reader__btn--ghost" id="xr-suggest" title="Suggest capture artifacts with an LLM" hidden>
         ✨ Suggest…
+      </button>
+      <!-- TypeSafe Jev fast classification (Slice J.2): hidden unless jevAssist
+           flag is on. Evaluates opening excerpt on api.typesafe.ai to suggest
+           source type, canonical beats-v1 tags, and paywall/stub warnings. -->
+      <button class="xr-reader__btn xr-reader__btn--ghost" id="xr-jev-classify" title="Fast classification with TypeSafe Jev (source type, beats, paywall check)" hidden>
+        ⚡ Classify
       </button>
       <!-- Pending import-time suggestions (Phase 28.2): shown only when a
            batch import parked proposals for this URL. Opens the same
@@ -58,6 +60,13 @@
       </button>
       <button class="xr-reader__btn xr-reader__btn--ghost xr-engine-caret" id="xr-transcribe-engine" hidden
               title="Choose the transcription engine for this media">▾</button>
+      <!-- Blossom binary archiving (Slice B.1): hidden unless blossomArchiving
+           flag is on AND this capture is a YouTube video. Prepares faststart
+           MP4 in the companion, signs kind-24242 in X-Ray, uploads to Blossom. -->
+      <button class="xr-reader__btn xr-reader__btn--ghost" id="xr-blossom-archive" hidden
+              title="Archive video binary to NOSTR Blossom (BUD-01/02)">
+        📦 Archive video…
+      </button>
       <!-- Speaker identification: visible on any capture with transcript
            speakers. Binds each detected voice to a person entity (the
            claim provenance for spoken words); same entity on two labels
@@ -95,6 +104,11 @@
       <p>Loading article…</p>
     </div>
   </main>
+
+  <!-- Fast classification (TypeSafe Jev, Slice J.2): local-only,
+       dismissible triage suggestions (source type, beats-v1, integrity
+       warnings). Renders nothing until triage runs. -->
+  <div id="xr-jev-triage-host"></div>
 
   <!-- Entities bar. Populated by reader/index.js via the entity tagger:
        one chip per entity tagged on THIS article, with its verbatim

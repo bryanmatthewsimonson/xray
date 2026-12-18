@@ -10,7 +10,6 @@
 // droppable (docs/EPISTEMIC_AUDIT_DESIGN.md §"Local model and ledger").
 
 import { Utils } from '../utils.js';
-import { resolveActiveDbName } from '../workspace-keys.js';
 
 const DB_NAME = 'xray-audits';
 const DB_VERSION = 7;
@@ -81,28 +80,13 @@ function tx(transaction) {
 }
 
 let _dbPromise = null;
-let _dbName = null;   // the on-disk name _dbPromise opened (28.1)
+let _db = null;
 
 export function openAuditDb() {
-    // 28.1: the DB name is workspace-suffixed; the memoized handle is
-    // keyed by name so a workspace switch in a live context re-opens
-    // the right database instead of reusing the old workspace's.
-    return resolveActiveDbName(DB_NAME).then((dbName) => {
-        if (_dbPromise && _dbName === dbName) return _dbPromise;
-        if (_dbPromise) {
-            _dbPromise.then((db) => { try { db.close(); } catch (_) { /* noop */ } }).catch(() => {});
-            _dbPromise = null;   // never let openNamed short-circuit onto the old workspace's handle
-        }
-        _dbName = dbName;
-        return openNamed(dbName);
-    });
-}
-
-function openNamed(dbName) {
     if (_dbPromise) return _dbPromise;
     _dbPromise = new Promise((resolve, reject) => {
         let open;
-        try { open = idb().open(dbName, DB_VERSION); }
+        try { open = idb().open(DB_NAME, DB_VERSION); }
         catch (err) { reject(err); return; }
 
         open.onupgradeneeded = (ev) => {
@@ -170,8 +154,17 @@ function openNamed(dbName) {
                 }
             }
         };
-        open.onsuccess = () => resolve(open.result);
-        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+            const db = open.result;
+            _db = db;
+            db.onversionchange = () => {
+                try { db.close(); } catch (_) { /* already closing */ }
+                if (_db === db) _db = null;
+                _dbPromise = null;
+            };
+            resolve(db);
+        };
+        open.onerror = () => { _dbPromise = null; reject(open.error); };
     });
     return _dbPromise;
 }
@@ -317,6 +310,7 @@ export async function clear() {
 
 /** Test hook: drop the memoized connection so a fresh fake DB attaches. */
 export function _resetForTests() {
+    if (_db) { try { _db.close(); } catch (_) { /* noop */ } _db = null; }
     if (_dbPromise) {
         _dbPromise.then((db) => { try { db.close(); } catch (_) { /* noop */ } })
             .catch((err) => Utils.error('audit-cache: reset close failed', err));

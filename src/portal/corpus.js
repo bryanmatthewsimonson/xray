@@ -46,6 +46,7 @@ export const CONTENT_KINDS = [
     30068, // Phase 23.2 case briefs (docs/NIP_DRAFT.md §CaseBrief)
     30069, // Phase 24.2 owned-keys manifests (docs/ENTITY_IDENTITY_DESIGN.md)
     30070, // MA.6 extraction analyses (docs/NIP_DRAFT.md §ExtractionAnalysis)
+    30071, // Primary-signed addressable entity records (docs/ENTITY_IDENTITY_DESIGN.md)
     3      // Phase 25.6 follow-list mirror (NIP-02, opt-in)
 ];
 
@@ -60,8 +61,8 @@ export const FALLBACK_RELAYS = [
 ];
 
 const PAGE_LIMIT = 1000;
-const MAX_PAGES_PER_QUERY = 10;
-const QUERY_TIMEOUT_MS = 6000;
+const MAX_PAGES_PER_QUERY = 100;
+const QUERY_TIMEOUT_MS = 10000;
 const ENTITY_AUTHOR_CHUNK = 100;
 
 /** One `xray:relay:query` round-trip. Resolves `{ok,...}`, never rejects. */

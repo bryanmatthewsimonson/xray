@@ -218,7 +218,7 @@ function synthesizeForeignKeypair(record) {
 // read (`xray.entities`), async work first; wholesale writers elsewhere take withEntityStoreLock.
 const ORIGIN_WHAT = 'EntityModel: the entity registry';
 export const withEntityStoreLock = (fn) => withStoreLock(STORE_LOCKS.entities, fn, ORIGIN_WHAT);
-const mutateRegistry = (apply, workspace) => lockedReadModifyWrite({ key: 'entities', label: 'EntityModel', what: ORIGIN_WHAT, apply, workspace });
+const mutateRegistry = (apply) => lockedReadModifyWrite({ key: 'entities', label: 'EntityModel', what: ORIGIN_WHAT, apply });
 
 async function readRegistryStrict(key = 'entities') {   // `local_keys`: judge "is a key installed?" from storage, never the Map
     let all;
@@ -286,7 +286,6 @@ export const EntityModel = {
         assertValidType(type);
 
         const id = await generateEntityId(type, name);
-        const ws = await Storage.activeWorkspaceId();   // the plan's workspace: the record goes there or nowhere
         const all = await readRegistryStrict();
         if (all[id]) {
             const existing = all[id];
@@ -340,7 +339,7 @@ export const EntityModel = {
         // profile instead of silently minting a wrong pubkey. (Legacy
         // pre-Option-C random keys carry null — not recoverable.)
         const child = await Crypto.deriveChildKey(primary.privateKey, ENTITY_KEY_DOMAIN, id);
-        await LocalKeyManager.installDerivedKey(keyName, child, keyMeta, { workspace: ws });
+        await LocalKeyManager.installDerivedKey(keyName, child, keyMeta);
         const derivedFrom = primary.pubkey || Crypto.getPublicKey(primary.privateKey);
 
         const now = Math.floor(Date.now() / 1000);
@@ -368,7 +367,7 @@ export const EntityModel = {
             if (other) throw new Error(`Id collision: entity_${id.slice(7, 15)}… already exists with different type/name`);
             fresh[id] = record;
             return { write: true };
-        }, ws);
+        });
         Utils.log('Created entity:', id, name, type);
         return await EntityModel.get(id);
     },
@@ -403,7 +402,6 @@ export const EntityModel = {
         // empty or stale Map made this re-derive keys that existed —
         // re-keying legacy random-keyed entities (JOURNAL 2026-09-24).
         await LocalKeyManager.refresh();
-        const ws = await Storage.activeWorkspaceId();   // keys and stamps go where the plan was read, or nowhere
         const all = await readRegistryStrict();   // unreadable is an error, never "nothing to restore"
         const restored = [];
         const skipped = [];
@@ -425,7 +423,7 @@ export const EntityModel = {
             try {
                 installed = await LocalKeyManager.installDerivedKey(record.keyName, child, {
                     entityId: record.id, entityName: record.name, entityType: record.type, restored: true
-                }, { workspace: ws });
+                });
             } catch (err) {
                 if (/Key conflict/.test(String(err && err.message))) continue;
                 throw err;
@@ -446,7 +444,7 @@ export const EntityModel = {
                 }
             }
             return { write: dirty };
-            }, ws).catch((err) => { stampFailed = true; Utils.error('restoreDerivedKeys: keys restored, but recording their origin failed:', err); });
+            }).catch((err) => { stampFailed = true; Utils.error('restoreDerivedKeys: keys restored, but recording their origin failed:', err); });
         }
         Utils.log('restoreDerivedKeys:', restored.length, 'restored,', skipped.length, 'skipped (different primary)');
         return { restored, skipped, stampFailed };
@@ -462,7 +460,7 @@ export const EntityModel = {
      * ones are written whole. Keypair installation is the caller's job
      * (LocalKeyManager.importKey) — this only writes the record.
      */
-    importRecord: async (row, { workspace } = {}) => {
+    importRecord: async (row) => {
         if (!row || typeof row.id !== 'string' || !/^entity_[0-9a-f]{16}$/.test(row.id)) {
             throw new Error('importRecord: row.id must be an entity id');
         }
@@ -472,10 +470,9 @@ export const EntityModel = {
         // from the row. A caller-supplied keyName could bind the record
         // to the reserved `xray:user` primary-identity slot.
         const derivedKeyName = `entity:${row.id}`;
-        const ws = workspace ?? await Storage.activeWorkspaceId(), epoch = Storage.workspaceEpoch(), keys = await readRegistryStrict('local_keys');   // ONE workspace
+        const keys = await readRegistryStrict('local_keys');
 
         await mutateRegistry((all) => {
-        if (Storage.workspaceEpoch() !== epoch) throw storeRefusal('EntityModel', 'the workspace changed since its keys were read');   // ws→other→ws
         const existing = all[row.id];
         // Foreign keyless rows (KS.3): a row carrying a foreign_pubkey
         // imports keyless — unless a local key is already installed
@@ -518,7 +515,7 @@ export const EntityModel = {
             };
         }
         return { write: true };
-        }, ws);
+        });
         return await EntityModel.get(row.id);
     },
 
@@ -582,10 +579,9 @@ export const EntityModel = {
         const pk = pubkey.toLowerCase();
         const hash = await Crypto.sha256('foreign:' + pk);
         const id = `entity_${hash.slice(0, 16)}`;
-        const ws = await Storage.activeWorkspaceId(), epoch = Storage.workspaceEpoch(), keys = await readRegistryStrict('local_keys');   // ONE workspace
+        const keys = await readRegistryStrict('local_keys');
 
         const keyedId = await mutateRegistry((all) => {
-        if (Storage.workspaceEpoch() !== epoch) throw storeRefusal('EntityModel', 'the workspace changed since its keys were read');   // ws→other→ws
         for (const record of Object.values(all)) {
             if (!record.keyName) continue;
             const key = keys[record.keyName];
@@ -617,7 +613,7 @@ export const EntityModel = {
             updated:      now
         };
         return { write: true, result: null };
-        }, ws);
+        });
         if (keyedId) return await EntityModel.get(keyedId);
         Utils.log('Adopted foreign entity:', id, cleanName, type, pk.slice(0, 8) + '…');
         return await EntityModel.get(id);
@@ -673,7 +669,6 @@ export const EntityModel = {
      */
     delete: async (id) => {
         let unlinkedAliases = 0;
-        const ws = await Storage.activeWorkspaceId();   // the record and its key go from ONE workspace
         const record = await mutateRegistry((all) => {
         const record = all[id];
         if (!record) return { write: false, result: null };
@@ -689,13 +684,13 @@ export const EntityModel = {
 
         delete all[id];
         return { write: true, result: record };
-        }, ws);
+        });
         if (!record) return false;
 
         // Delete the keypair too — the entity no longer signs for
         // anything. The relay-published kind-0 stays, of course.
         if (record.keyName) {
-            try { await LocalKeyManager.deleteKey(record.keyName, { workspace: ws }); } catch (_) { /* best-effort */ }
+            try { await LocalKeyManager.deleteKey(record.keyName); } catch (_) { /* best-effort */ }
         }
 
         if (unlinkedAliases > 0) {
@@ -849,7 +844,7 @@ export const EntityModel = {
     },
 
     /** The pull's write: each `{ row, updated }` (PULLED stamp, 0 if none) replaces only a staler record. */
-    mergePulledRows: (entries, workspace) => mutateRegistry((all) => {
+    mergePulledRows: (entries) => mutateRegistry((all) => {
         const counts = { added: 0, updated: 0, unchanged: 0 };
         for (const { row, updated } of entries) {
             const local = all[row.id];
@@ -859,7 +854,7 @@ export const EntityModel = {
             else       counts.added++;
         }
         return { write: counts.added + counts.updated > 0, result: counts };
-    }, workspace)
+    })
 };
 
 /**

@@ -55,7 +55,10 @@ const {
     collectBackup, applyBackup, mergeBackup,
     CREDENTIAL_STORAGE_KEYS, IDENTITY_STORAGE_KEYS
 } = await import('../src/shared/backup.js');
-const { LLM_KEY_STORAGE } = await import('../src/shared/llm-prompts.js');
+const {
+    LLM_KEY_STORAGE, LLM_OPENAI_KEY_STORAGE, LLM_GEMINI_KEY_STORAGE
+} = await import('../src/shared/llm-prompts.js');
+const { JEV_KEY_STORAGE } = await import('../src/shared/jev-config.js');
 const {
     TRANSCRIBER_TOKEN_STORAGE, ASSEMBLYAI_KEY_STORAGE, DEEPGRAM_KEY_STORAGE
 } = await import('../src/shared/transcriber-client.js');
@@ -63,6 +66,9 @@ const { WORKSPACE_DATABASES } = await import('../src/shared/identity-profiles.js
 
 const SECRETS = {
     [LLM_KEY_STORAGE]: 'sk-ant-SECRET-LLM',
+    [LLM_OPENAI_KEY_STORAGE]: 'sk-openai-SECRET-LLM',
+    [LLM_GEMINI_KEY_STORAGE]: 'AIza-gemini-SECRET-LLM',
+    [JEV_KEY_STORAGE]: 'jv_live_SECRET-JEV',
     [TRANSCRIBER_TOKEN_STORAGE]: 'hf_SECRET-companion-token',
     [ASSEMBLYAI_KEY_STORAGE]: 'aai-SECRET-key',
     [DEEPGRAM_KEY_STORAGE]: 'dg-SECRET-key'
@@ -81,7 +87,8 @@ function seedStorage() {
 // ---- the credential CLASS never rides in any export -----------------
 
 test('every known credential constant is in CREDENTIAL_STORAGE_KEYS', () => {
-    for (const key of [LLM_KEY_STORAGE, TRANSCRIBER_TOKEN_STORAGE,
+    for (const key of [LLM_KEY_STORAGE, LLM_OPENAI_KEY_STORAGE, LLM_GEMINI_KEY_STORAGE,
+        JEV_KEY_STORAGE, TRANSCRIBER_TOKEN_STORAGE,
         ASSEMBLYAI_KEY_STORAGE, DEEPGRAM_KEY_STORAGE]) {
         assert.ok(CREDENTIAL_STORAGE_KEYS.includes(key),
             `${key} missing from CREDENTIAL_STORAGE_KEYS`);
@@ -90,7 +97,8 @@ test('every known credential constant is in CREDENTIAL_STORAGE_KEYS', () => {
 
 test('backup.js imports the credential constants instead of restating strings', () => {
     const src = read('src/shared/backup.js');
-    assert.match(src, /import \{ LLM_KEY_STORAGE(?:, [A-Z_]+)* \} from '\.\/llm-prompts\.js'/);
+    assert.match(src, /import \{[\s\S]*?LLM_KEY_STORAGE[\s\S]*?LLM_OPENAI_KEY_STORAGE[\s\S]*?LLM_GEMINI_KEY_STORAGE[\s\S]*?\} from '\.\/llm-prompts\.js'/);
+    assert.match(src, /import \{ JEV_KEY_STORAGE(?:, [A-Z_]+)* \} from '\.\/jev-config\.js'/);
     assert.match(src, /TRANSCRIBER_TOKEN_STORAGE, ASSEMBLYAI_KEY_STORAGE, DEEPGRAM_KEY_STORAGE/);
     // The one legitimate string mention left is in comments; the
     // exclusion list itself must be built from the imported class.

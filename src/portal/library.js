@@ -25,7 +25,7 @@ import {
 import { parseBehavioralFindingEvent } from '../shared/forensic-model.js';
 import { parseAdjudicatedVerdictEvent, parseIntegrityFindingEvent } from '../shared/truth-builders.js';
 import { parseCaseBriefEvent } from '../shared/corpus-publish.js';
-import { parseOwnedKeysManifest } from '../shared/identity-builders.js';
+import { parseOwnedKeysManifest, parseEntityRecordEvent } from '../shared/identity-builders.js';
 import { parseExtractionAnalysisEvent } from '../shared/extraction-publish.js';
 
 // Tags written by this extension (current + userscript-era value).
@@ -67,6 +67,7 @@ const KIND_LABELS = {
     30023: 'Article',
     30040: 'Claim',
     30041: 'Comment',
+    30043: 'Legacy link',
     30054: 'Assessment',
     30055: 'Link',
     1985:  'Label',
@@ -87,6 +88,7 @@ const KIND_LABELS = {
     30068: 'Case brief',
     30069: 'Owned keys',
     30070: 'Extraction analysis',
+    30071: 'Entity',
     3:     'Follows'
 };
 
@@ -117,7 +119,7 @@ function domainOf(url) {
  */
 function buildItem(record, entityIndex) {
     const event = record.event;
-    const url = firstTag(event, 'r');
+    const url = event.kind === 30023 ? (EventBuilder.extractArticleUrl(event) || firstTag(event, 'r')) : firstTag(event, 'r');
     const pTags = tagValues(event, 'p');
 
     let typeKey = 'other';
@@ -424,6 +426,19 @@ function buildItem(record, entityIndex) {
                     + (c.ungroundableDropped ? ` · ${c.ungroundableDropped} ungroundable dropped` : '');
                 extra.parsedExtraction = x;
                 haystack.push(title, x.articleUrl, ...x.assertions.map((a) => a.quote));
+            }
+            break;
+        }
+        // ---- Primary-signed addressable EntityRecord (1C) ----------
+        case 30071: {
+            const er = parseEntityRecordEvent(event);
+            if (er) {
+                typeKey = er.type === 'case' ? 'case' : 'entity';
+                title = er.name || er.id;
+                sub = er.about || er.description || er.type;
+                extra.entityId = er.id;
+                extra.entityPubkey = er.entityPubkey || null;
+                haystack.push(title, sub, er.type, er.nip05, ...er.externalIds);
             }
             break;
         }

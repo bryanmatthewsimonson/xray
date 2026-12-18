@@ -51,7 +51,8 @@ import {
 // UA.2 — the resolution ladder: ranked link-or-create candidates
 // (identity rungs pre-select; near-name rungs need the human's pick),
 // replacing both the prompt-time vocabulary and the flat token match.
-import { rankEntityCandidates, defaultEntityChoice, rungLabel } from '../shared/entity-resolution.js';
+import { rankEntityCandidates, mergeSemanticCandidates, defaultEntityChoice, rungLabel } from '../shared/entity-resolution.js';
+import { shortlistRegistryCandidates } from '../shared/jev-entity.js';
 import { createGroundingIndex } from '../shared/quote-grounding.js';
 import { pageFragmentSelector } from '../shared/pdf-layout.js';
 import { timeFragmentSelector } from '../shared/diarized-transcript.js';
@@ -169,7 +170,7 @@ function truncate(s, n) {
 export async function openLlmReview(opts) {
     const { proposals, model, articleText = '', sourceUrl = '', articleHash = '', sourceRef = {},
             onAccepted, onEntityTag, pageForQuote, timeRangeForQuote = null,
-            defaultSourceEntityId = null, sourceForQuote = null } = opts;
+            defaultSourceEntityId = null, sourceForQuote = null, resolveEntitiesWithJev = null } = opts;
     const suggestedByLlm = `llm:${model}`;
     const norm = normalizeProposals(proposals);
     // ONE grounding index for the whole panel — validation, badges, and
@@ -228,7 +229,9 @@ export async function openLlmReview(opts) {
         document.body.appendChild(host);
         let acceptedCount = 0;
 
+        let closed = false;
         const close = () => {
+            closed = true;
             document.removeEventListener('keydown', onKey);
             if (host.parentNode) host.parentNode.removeChild(host);
             resolve({ accepted: acceptedCount });
@@ -283,18 +286,24 @@ export async function openLlmReview(opts) {
                     const mention = quoteHtml(p.mention, { max: 80 });
                     let dedupe = '';
                     if (row.status === 'pending' && row.entityMatches && row.entityMatches.length) {
-                        // Ranked ladder candidates (UA.2): rung wording
+                        // Ranked ladder candidates (UA.2 + Slice J.3): rung wording
                         // rides each option's tooltip; the chip reflects
                         // the TOP rung so an identity match reads
-                        // differently from a near-name guess.
+                        // differently from a near-name or semantic guess.
                         const options = [
                             `<option value="new" ${row.entityChoice === 'new' ? 'selected' : ''}>Create new entity</option>`
                         ].concat(row.entityMatches.map((e) =>
-                            `<option value="${escapeHtml(e.id)}" ${row.entityChoice === e.id ? 'selected' : ''} title="${escapeHtml(rungLabel(e.rung))}">Use existing: ${escapeHtml(e.name)}</option>`
+                            `<option value="${escapeHtml(e.id)}" ${row.entityChoice === e.id ? 'selected' : ''} title="${escapeHtml(rungLabel(e.rung))}">Use existing: ${escapeHtml(e.name)}${e.rung === 'semantic-candidate' ? ' (Jev)' : ''}</option>`
                         )).join('');
-                        dedupe = `<div class="xr-llm__dedupe"><span class="xr-llm__anchor xr-llm__anchor--warn" title="${escapeHtml(rungLabel(row.entityMatches[0].rung))} — link it instead of minting a duplicate">≈ may already exist</span> <select data-act="entity-choice">${options}</select></div>`;
+                        const homonym = row.homonymWarning
+                            ? ' <span class="xr-llm__anchor xr-llm__anchor--bad" title="Jev flagged that this mention may refer to a different entity in context — verify before linking">⚠ context may differ</span>'
+                            : '';
+                        dedupe = `<div class="xr-llm__dedupe"><span class="xr-llm__anchor xr-llm__anchor--warn" title="${escapeHtml(rungLabel(row.entityMatches[0].rung))} — link it instead of minting a duplicate">≈ may already exist</span> <select data-act="entity-choice">${options}</select>${homonym}</div>`;
                     }
-                    return base + mention + dedupe;
+                    const typeHint = (row.status === 'pending' && row.jevSuggestedType && row.jevSuggestedType !== p.entity_type)
+                        ? ` <span class="xr-llm__anchor xr-llm__anchor--warn" title="TypeSafe Jev suggests this mention is a ${escapeHtml(row.jevSuggestedType)} — use Edit to change">⚡ Jev: ${escapeHtml(row.jevSuggestedType)}?</span>`
+                        : '';
+                    return base + typeHint + mention + dedupe;
                 }
                 case 'claim': {
                     const about = asList(p.about).map((r) => norm.entityLabelByRef[String(r)]).filter(Boolean);
@@ -482,6 +491,7 @@ export async function openLlmReview(opts) {
                 const choice = el.querySelector('[data-act="entity-choice"]');
                 if (choice) choice.addEventListener('change', () => {
                     row.entityChoice = choice.value;
+                    row.userTouchedChoice = true;
                     // Re-point the ref's TYPE at the chosen registry
                     // record so rows referencing it re-validate.
                     if (row.ref) {
@@ -732,5 +742,59 @@ export async function openLlmReview(opts) {
         }
 
         render();
+
+        // Slice J.3: async semantic entity resolution enrichment (non-blocking).
+        if (typeof resolveEntitiesWithJev === 'function') {
+            const entityRows = rows.filter((r) => r.kind === 'entity' && r.status === 'pending');
+            const items = [];
+            for (const row of entityRows) {
+                const name = String(row.prop.name || '').trim();
+                const type = row.prop.entity_type || '';
+                if (!name) continue;
+                const detIds = (row.entityMatches || []).map((m) => m.id);
+                const detEntries = detIds.map((id) => recordsById[id]).filter(Boolean).map((rec) => ({
+                    id: rec.id, name: rec.name, type: rec.type, aliases: [], description: rec.description || ''
+                }));
+                const extra = shortlistRegistryCandidates({ name, type }, recordsById, { limit: 10, excludeIds: detIds });
+                const candidates = [...detEntries, ...extra].slice(0, 12);
+                if (!candidates.length) continue;
+                items.push({
+                    key: row.pid,
+                    mention: name,
+                    proposedType: type,
+                    contextSnippet: String(row.prop.mention || '').slice(0, 600),
+                    candidates
+                });
+            }
+            if (items.length > 0) {
+                Promise.resolve(resolveEntitiesWithJev(items))
+                    .then((byKey) => {
+                        if (closed || !byKey || typeof byKey !== 'object') return;
+                        let changed = false;
+                        for (const row of entityRows) {
+                            if (row.status !== 'pending') continue;
+                            const res = byKey[row.pid];
+                            if (!res) continue;
+                            if (Array.isArray(res.matchedIds) && res.matchedIds.length) {
+                                const merged = mergeSemanticCandidates(row.entityMatches, res.matchedIds, recordsById);
+                                if (merged.length !== (row.entityMatches || []).length) {
+                                    row.entityMatches = merged;
+                                    changed = true;
+                                }
+                            }
+                            if (Array.isArray(res.unlikelyIds) && row.entityChoice && row.entityChoice !== 'new' && res.unlikelyIds.includes(row.entityChoice)) {
+                                row.homonymWarning = true;
+                                changed = true;
+                            }
+                            if (res.suggestedType && res.suggestedType !== row.prop.entity_type) {
+                                row.jevSuggestedType = res.suggestedType;
+                                changed = true;
+                            }
+                        }
+                        if (changed && !closed && !rows.some((r) => r.editing)) render();
+                    })
+                    .catch(() => { /* best-effort enrichment */ });
+            }
+        }
     });
 }
