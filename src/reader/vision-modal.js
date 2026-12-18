@@ -27,6 +27,7 @@
 export function openVisionModal(opts) {
     const images = Array.isArray(opts && opts.images) ? opts.images : [];
     const runOne = opts && opts.runOne;
+    const preFilterOne = (opts && typeof opts.preFilterOne === 'function') ? opts.preFilterOne : null;
     ensureStyles();
 
     return new Promise((resolve) => {
@@ -52,6 +53,7 @@ export function openVisionModal(opts) {
   <div class="xr-vision__foot">
     <span class="xr-vision__status"></span>
     <span class="xr-vision__foot-gap"></span>
+    ${preFilterOne && images.length ? '<button type="button" class="xr-vision__btn" data-act="prefilter" title="Classify images cheaply with TypeSafe Jev to uncheck ads and decorative icons before sending to Claude Vision">⚡ Pre-filter (Jev)</button>' : ''}
     <button type="button" class="xr-vision__btn" data-act="cancel">Cancel</button>
     <button type="button" class="xr-vision__btn xr-vision__btn--primary" data-act="run"></button>
     <button type="button" class="xr-vision__btn xr-vision__btn--primary" data-act="accept" hidden>Merge accepted notes</button>
@@ -67,6 +69,7 @@ export function openVisionModal(opts) {
         const list = $card('.xr-vision__list');
         const statusEl = $card('.xr-vision__status');
         const runBtn = $card('[data-act="run"]');
+        const prefilterBtn = $card('[data-act="prefilter"]');
         const acceptBtn = $card('[data-act="accept"]');
 
         // Per-image row state, index-aligned with `images`.
@@ -158,6 +161,54 @@ export function openVisionModal(opts) {
                 box.appendChild(tr);
             }
         };
+
+        if (prefilterBtn && preFilterOne) {
+            prefilterBtn.addEventListener('click', async () => {
+                if (running) return;
+                prefilterBtn.disabled = true;
+                runBtn.disabled = true;
+                let done = 0;
+                let skipped = 0;
+                statusEl.textContent = `Pre-filtering 0/${rows.length} (Jev)…`;
+                const queue = rows.slice();
+                const worker = async () => {
+                    for (;;) {
+                        const row = queue.shift();
+                        if (!row) return;
+                        try {
+                            const resp = await preFilterOne(row.img);
+                            if (resp && resp.ok && resp.triage) {
+                                const t = resp.triage;
+                                const chk = row.el.querySelector('.xr-vision__send');
+                                const nameEl = row.el.querySelector('.xr-vision__name');
+                                let badge = row.el.querySelector('.xr-vision__jev-badge');
+                                if (!badge) {
+                                    badge = document.createElement('div');
+                                    badge.className = 'xr-vision__kind xr-vision__jev-badge';
+                                    nameEl.insertAdjacentElement('afterend', badge);
+                                }
+                                const bits = [`⚡ Jev: ${t.contentKind}`];
+                                if (t.hasLegibleText) bits.push('has text');
+                                if (t.recommendSkip) {
+                                    bits.push('ad/decorative (unchecked)');
+                                    if (chk) chk.checked = false;
+                                    skipped++;
+                                }
+                                badge.textContent = bits.join(' · ');
+                            }
+                        } catch (_) { /* best-effort per image */ }
+                        done++;
+                        statusEl.textContent = `Pre-filtering ${done}/${rows.length} (Jev)…`;
+                    }
+                };
+                await Promise.all([worker(), worker(), worker()]);
+                refreshRunLabel();
+                prefilterBtn.disabled = false;
+                statusEl.textContent = skipped
+                    ? `Jev unchecked ${skipped} likely ad/decorative image${skipped === 1 ? '' : 's'} — review before sending.`
+                    : 'Jev pre-filter complete — all images kept checked.';
+            });
+        }
 
         runBtn.addEventListener('click', async () => {
             if (running || typeof runOne !== 'function') return;

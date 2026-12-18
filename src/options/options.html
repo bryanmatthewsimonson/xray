@@ -53,7 +53,60 @@
       <div class="xr-opt__actions">
         <button class="xr-opt__btn xr-opt__btn--primary" id="relays-save">Save</button>
         <button class="xr-opt__btn" id="relays-reset">Reset to defaults</button>
+        <button class="xr-opt__btn" id="relays-open-sync" title="Pull content from remote relays or push local content to a target relay">⇄ Relay sync…</button>
         <span class="xr-opt__status" id="relays-status"></span>
+      </div>
+
+      <hr style="margin: 24px 0" />
+      <h2>Media archiving (Blossom)</h2>
+      <label class="xr-opt__field xr-opt__field--inline">
+        <input type="checkbox" id="pref-blossom-archiving" />
+        <span>Enable binary media archiving to NOSTR Blossom (BUD-01/02)</span>
+      </label>
+      <p class="xr-opt__hint" style="margin-top:-8px">
+        Off by default. Lets you archive video/audio binaries (YouTube, podcasts,
+        video pages) via your local companion (<code>yt-dlp</code> + lossless
+        <code>ffmpeg -movflags +faststart</code> remux for HTTP range-request
+        clipping) AND archive page images, figures, PDFs/EPUBs, screenshots,
+        WebVTT transcripts, and attached files directly from X-Ray to Blossom
+        servers you configure, attaching additive NIP-92 <code>imeta</code> tags
+        to published <code>kind: 30023</code> events. Your Nostr signing key never
+        leaves X-Ray. <strong>Visibility notice:</strong> public Blossom servers
+        serve uploaded blobs to anyone holding the SHA-256 and often expose
+        <code>/list/&lt;pubkey&gt;</code>, and third-party hosts may remove
+        copyrighted video; use a local self-hosted or access-controlled Blossom
+        server for sensitive unpublished casework.
+      </p>
+      <div class="xr-opt__field">
+        <span>Blossom servers</span>
+        <div id="blossom-servers-list"></div>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:4px;">
+          <input type="text" id="pref-blossom-server-input" style="flex:1; min-width:220px;"
+                 placeholder="http://127.0.0.1:3000 or https://blossom.example.com" />
+          <button class="xr-opt__btn" id="blossom-server-add" type="button">Add server</button>
+        </div>
+        <label class="xr-opt__field xr-opt__field--inline" style="margin-top:4px;">
+          <input type="checkbox" id="pref-blossom-allow-lan" />
+          <span>Allow private LAN server (e.g. 192.168.x.x / *.local; also set <code>TRANSCRIBER_ALLOW_LAN_BLOSSOM=1</code> on companion)</span>
+        </label>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:6px;">
+          <button class="xr-opt__btn" id="blossom-sync-pull" type="button" title="Fetch your BUD-03 kind 10063 Blossom server list from configured relays and merge it">Pull server list (kind 10063)</button>
+          <button class="xr-opt__btn" id="blossom-sync-publish" type="button" title="Publish your enabled public https:// Blossom servers as a BUD-03 kind 10063 list (local/LAN servers are never published)">Publish HTTPS servers (kind 10063)</button>
+        </div>
+        <span class="xr-opt__hint" id="blossom-server-status"></span>
+      </div>
+      <label class="xr-opt__field">
+        <span>Default video quality (overridable per capture &amp; at publish time)</span>
+        <select id="pref-blossom-quality"></select>
+        <span class="xr-opt__hint">
+          Defaults to <strong>720p</strong> (~400–800 MB/hr). 4K and Original
+          are available here or as a one-off override when archiving/publishing
+          and are never enabled by default.
+        </span>
+      </label>
+      <div class="xr-opt__actions">
+        <button class="xr-opt__btn xr-opt__btn--primary" id="blossom-save" type="button">Save media archiving</button>
+        <span class="xr-opt__status" id="blossom-save-status"></span>
       </div>
     </section>
 
@@ -140,11 +193,12 @@
         </div>
         <span class="xr-opt__status" id="local-status"></span>
         <p class="xr-opt__hint" style="margin-top:10px">
-          This is the only place user identity is managed. Per-entity
-          keypairs live with each entity (side panel — entities sign
-          their own profiles). The entity-sync key (<code>xray:user</code>)
-          signs sync events only and is re-minted after a workspace
-          reset. The portal's npub box is a read-only viewer for
+          This is the single root identity for your archive: your captures,
+          primary-signed entity records (<code>kind 30071</code>), encrypted
+          entity sync (<code>kind 30078</code>), and NIP-65 relay lists
+          (<code>kind 10002</code>) all sign with this key. Any legacy
+          <code>xray:user</code> sync key is still read on pull for backward
+          compatibility. The portal's npub box is a read-only viewer for
           <em>other</em> archives, not an identity.
         </p>
       </div>
@@ -185,6 +239,14 @@
           <span class="xr-opt__status" id="bunker-test-status"></span>
         </div>
       </div>
+
+      <label class="xr-opt__field xr-opt__field--inline" style="margin-top:12px">
+        <input type="checkbox" id="pref-publish-entity-kind0" />
+        <span>Also publish legacy per-entity <code>kind 0</code> profiles (for open public relays)</span>
+      </label>
+      <p class="xr-opt__hint" style="margin-top:-6px">
+        Entities always publish as primary-signed addressable records (<code>kind 30071</code>) so single-pubkey private relays accept them. Enable this only if you also want standalone synthetic <code>kind 0</code> profiles published under each entity's own keypair.
+      </p>
 
       <div class="xr-opt__actions">
         <button class="xr-opt__btn xr-opt__btn--primary" id="signing-save">Save</button>
@@ -238,45 +300,42 @@
         survives. Off by default.
       </p>
 
-      <hr />
-      <h3 class="xr-opt__subhead">Cases</h3>
-      <p class="xr-opt__hint">
-        A case is an isolated project workspace owned by a profile — its
-        own entities, claims, archive, audits, and signed-event journal.
-        <strong>New case</strong> creates and binds everything in one
-        step and switches you into it; every capture then joins the case
-        automatically. Switching cases moves the storage namespace
-        <strong>and</strong> the signing identity together — reload any
-        open X-Ray tabs after switching.
-      </p>
-      <div id="ws-list" class="xr-opt__wslist"></div>
-      <div class="xr-opt__actions">
-        <input type="text" id="ws-new-label" placeholder="Case name (e.g. The stolen Legos saga)" />
-        <input type="text" id="ws-new-scope" placeholder="Scope question (optional — frames suggestions and the brief)" />
-        <select id="ws-new-profile" title="Which profile owns this case"></select>
-        <button class="xr-opt__btn" id="ws-create">New case</button>
+      <div id="legacy-ws-section" hidden>
+        <hr />
+        <h3 class="xr-opt__subhead">Legacy workspaces</h3>
+        <p class="xr-opt__hint">
+          X-Ray now stores all captured content in one unified archive so
+          every source is available across cases and retrieval. These
+          pre-unification workspaces are still stored locally.
+          <strong>Consolidate all</strong> merges their entities (with keys),
+          claims, archive captures, audits, and event journals into the
+          unified archive without deleting anything; you can download a
+          backup of each workspace first and remove the legacy copies once
+          you have verified the result.
+        </p>
+        <div id="legacy-ws-list" class="xr-opt__wslist"></div>
+        <div class="xr-opt__actions">
+          <button class="xr-opt__btn" id="legacy-ws-consolidate">Consolidate all into unified archive</button>
+          <button class="xr-opt__btn xr-opt__btn--danger" id="legacy-ws-remove">Remove legacy workspace copies…</button>
+        </div>
+        <span class="xr-opt__status" id="legacy-ws-status"></span>
+        <div id="legacy-ws-report" class="xr-opt__report" hidden></div>
       </div>
-      <p class="xr-opt__hint">
-        Deleting a case workspace requires typing its name and downloads
-        its backup first. The default workspace cannot be deleted.
-      </p>
-      <span class="xr-opt__status" id="ws-status"></span>
 
       <hr />
-      <h3 class="xr-opt__subhead">Active case data</h3>
+      <h3 class="xr-opt__subhead">Archive data</h3>
       <p class="xr-opt__hint">
-        These act on the <strong>active case's workspace</strong> —
-        everything you have captured or authored in it: entities (and
-        their keypairs, including the entity-sync key), claims,
-        evidence links, assessments, forensic findings, truth
-        adjudications, platform accounts, the archive cache, audit
-        records, and the signed-event journal. Settings, relays,
-        feature flags, the LLM key, your <strong>saved
-        identities</strong>, and other cases are untouched.
+        These act on your <strong>local archive</strong> — everything you
+        have captured or authored: entities (and their keypairs, including
+        the entity-sync key), claims, evidence links, assessments, forensic
+        findings, truth adjudications, platform accounts, the archive cache,
+        audit records, and the signed-event journal. Settings, relays,
+        feature flags, the LLM key, and your <strong>saved
+        identities</strong> are untouched.
       </p>
       <div class="xr-opt__actions">
         <button class="xr-opt__btn" id="workspace-backup">Download backup (JSON)</button>
-        <button class="xr-opt__btn xr-opt__btn--danger" id="workspace-reset">Reset this case's data…</button>
+        <button class="xr-opt__btn xr-opt__btn--danger" id="workspace-reset">Reset archive data…</button>
       </div>
       <p class="xr-opt__hint">
         The backup contains your saved identities and their private
@@ -300,8 +359,8 @@
         they bring it in with Import &amp; merge. (Their X-Ray must be
         from 2026-08-10 or later — older versions don't know this file
         kind and their Restore button would treat it as a full backup.)
-        API credentials (the LLM key, cloud transcription keys, and the
-        companion token) are <strong>never</strong> included in either
+        API credentials (the LLM key, TypeSafe Jev key, cloud transcription keys,
+        and the companion token) are <strong>never</strong> included in either
         file.
       </p>
       <label class="xr-opt__field xr-opt__field--inline">
@@ -483,28 +542,47 @@
         <span>Enable LLM-assisted suggestions in the reader</span>
       </label>
       <p class="xr-opt__hint" style="margin-top:-8px">
-        Off by default. When on <strong>and</strong> an API key is set, the
-        reader gains a <strong>✨ Suggest…</strong> control that asks Anthropic's
-        Claude to propose capture artifacts (choose which types below) from the
-        open article. <strong>The article text is sent to Anthropic</strong>
+        Off by default. When on <strong>and</strong> an API key is set for the
+        selected model's provider (Anthropic Claude, OpenAI, or Google Gemini),
+        the reader gains a <strong>✨ Suggest…</strong> control that proposes
+        capture artifacts (choose which types below) from the open article.
+        <strong>The article text is sent to the selected model's provider</strong>
         when you run a pass. Every suggestion is a <strong>draft you review and
         confirm</strong> — nothing is saved or published automatically, and
         publishing still requires the experimental publish switches above.
-      </p>
-      <label class="xr-opt__field">
-        <span class="xr-opt__label">Anthropic API key</span>
-        <input type="password" id="pref-llm-key" autocomplete="off" spellcheck="false"
-               placeholder="sk-ant-… (leave blank to keep the saved key)" />
-      </label>
-      <p class="xr-opt__hint" style="margin-top:-8px">
-        Stored locally on this device, never published, never included in any
-        export, and never logged. <span id="llm-key-status"></span>
       </p>
       <label class="xr-opt__field">
         <span class="xr-opt__label">Model</span>
         <select id="pref-llm-model"></select>
       </label>
       <p class="xr-opt__hint" id="llm-models-status" style="margin-top:-8px" hidden></p>
+      <label class="xr-opt__field">
+        <span class="xr-opt__label">Anthropic API key</span>
+        <input type="password" id="pref-llm-key" autocomplete="off" spellcheck="false"
+               placeholder="sk-ant-… (leave blank to keep the saved key)" />
+      </label>
+      <p class="xr-opt__hint" style="margin-top:-8px">
+        Required for Claude models. Stored locally on this device, never published, never included in any
+        export, and never logged. <span id="llm-key-status"></span>
+      </p>
+      <label class="xr-opt__field">
+        <span class="xr-opt__label">OpenAI API key</span>
+        <input type="password" id="pref-llm-openai-key" autocomplete="off" spellcheck="false"
+               placeholder="sk-… (leave blank to keep the saved key)" />
+      </label>
+      <p class="xr-opt__hint" style="margin-top:-8px">
+        Required for OpenAI (GPT / o-series) models. Stored locally on this device, never published, never included in any
+        export, and never logged. <span id="llm-openai-key-status"></span>
+      </p>
+      <label class="xr-opt__field">
+        <span class="xr-opt__label">Google Gemini API key</span>
+        <input type="password" id="pref-llm-gemini-key" autocomplete="off" spellcheck="false"
+               placeholder="AIza… (leave blank to keep the saved key)" />
+      </label>
+      <p class="xr-opt__hint" style="margin-top:-8px">
+        Required for Gemini models. Stored locally on this device, never published, never included in any
+        export, and never logged. <span id="llm-gemini-key-status"></span>
+      </p>
       <div class="xr-opt__field">
         <span class="xr-opt__label">Suggest these artifact types</span>
         <div id="pref-llm-kinds"></div>
@@ -518,8 +596,57 @@
         (cross-article links, the assess modal, the forensic pass).
       </p>
       <div class="xr-opt__actions">
-        <button class="xr-opt__btn" id="llm-key-clear">Clear key</button>
+        <button class="xr-opt__btn" id="llm-key-clear">Clear Anthropic key</button>
+        <button class="xr-opt__btn" id="llm-openai-key-clear">Clear OpenAI key</button>
+        <button class="xr-opt__btn" id="llm-gemini-key-clear">Clear Gemini key</button>
         <span class="xr-opt__status" id="llm-status"></span>
+      </div>
+
+      <hr />
+      <h3 class="xr-opt__subhead">Fast Classification (TypeSafe Jev)</h3>
+      <label class="xr-opt__field xr-opt__field--inline">
+        <input type="checkbox" id="pref-jev-assist" />
+        <span>Enable fast classification &amp; capture triage in the reader (TypeSafe Jev)</span>
+      </label>
+      <p class="xr-opt__hint" style="margin-top:-8px">
+        Off by default, and independent of Anthropic LLM assist above. When on
+        <strong>and</strong> a TypeSafe API key is set, the reader gains a
+        <strong>⚡ Classify</strong> control that evaluates the open capture’s
+        excerpt on TypeSafe Jev (a non-generative System One classifier) to
+        suggest its source type (reporting vs. analysis/opinion, primary
+        record/research, reference), canonical <code>beats-v1</code> topic
+        tags, and paywall or broken-capture warnings. <strong>The capture’s
+        title, metadata, and opening excerpt are sent to
+        <code>api.typesafe.ai</code></strong> when triage runs. Every result is
+        a <strong>labeled, non-binding local suggestion</strong> — nothing is
+        saved, deleted, or published automatically.
+      </p>
+      <label class="xr-opt__field">
+        <span class="xr-opt__label">TypeSafe API key</span>
+        <input type="password" id="pref-jev-key" autocomplete="off" spellcheck="false"
+               placeholder="TypeSafe API key (leave blank to keep the saved key)" />
+      </label>
+      <p class="xr-opt__hint" style="margin-top:-8px">
+        Stored locally on this device, never published, never included in any
+        export, and never logged. <span id="jev-key-status"></span>
+      </p>
+      <label class="xr-opt__field">
+        <span class="xr-opt__label">Jev model</span>
+        <select id="pref-jev-model"></select>
+      </label>
+      <label class="xr-opt__field xr-opt__field--inline">
+        <input type="checkbox" id="pref-jev-auto-triage" />
+        <span>Run capture triage automatically when a capture opens in the reader</span>
+      </label>
+      <p class="xr-opt__hint" style="margin-top:-8px">
+        Off by default. Leave off to send excerpts to <code>api.typesafe.ai</code>
+        only when you click <strong>⚡ Classify</strong>; turn on for automatic
+        capture-open triage (~$0.0001 per capture, session-cached per article hash).
+      </p>
+      <div class="xr-opt__actions">
+        <button class="xr-opt__btn" id="jev-test-btn" type="button">Test connection</button>
+        <button class="xr-opt__btn" id="jev-key-clear" type="button">Clear key</button>
+        <span class="xr-opt__status" id="jev-status"></span>
       </div>
 
       <!-- PARKED 2026-08-09 (T3, ratified) — the Moral lens control was
@@ -740,6 +867,71 @@
       <label class="xr-opt__field">
         <span>LM Studio model</span>
         <input type="text" id="pref-lmstudio-model" placeholder="qwen/qwen3.6-27b" />
+      </label>
+
+      <hr />
+      <h3 class="xr-opt__subhead">In-page &amp; YouTube overlay</h3>
+      <label class="xr-opt__field xr-opt__field--inline">
+        <input type="checkbox" id="pref-inline-overlay" />
+        <span>Enable in-page text highlighting &amp; YouTube video annotations</span>
+      </label>
+      <p class="xr-opt__hint" style="margin-top:-8px">
+        Highlights passages and marks YouTube video timestamps for pages with
+        X-Ray claims, cross-document contradictions, verdicts, forensic findings,
+        audits, case briefs, or personal notes. Uses non-destructive CSS Custom
+        Highlights (with reversible fallback) and renders all text inside an
+        isolated extension frame so visited sites cannot read your notes.
+      </p>
+      <label class="xr-opt__field xr-opt__field--inline">
+        <input type="checkbox" id="pref-network-overlay" />
+        <span>Surface NOSTR annotations from people you follow &amp; relays (Circle Sync + Scope Rings)</span>
+      </label>
+      <p class="xr-opt__hint" style="margin-top:-8px">
+        Syncs events by followed authors into a local index (<code>xray-context-index</code>)
+        so matching pages you browse happens locally with zero browsing-history
+        disclosure to relays. Adds Mine · Circle · Network · Everyone scope rings
+        and on-demand two-hop relay pulls.
+      </p>
+      <label class="xr-opt__field xr-opt__field--inline">
+        <input type="checkbox" id="pref-live-url-discovery" />
+        <span>Opt-in live open-web discovery (automatically check public <code>https://</code> URLs on relays)</span>
+      </label>
+      <p class="xr-opt__hint" style="margin-top:-8px">
+        <strong>Privacy notice:</strong> Off by default. When enabled, X-Ray
+        queries your configured relays for public <code>https://</code> pages
+        outside your Circle, which discloses those public URLs to your relays.
+        Localhost, private IPs, and sensitive/blocked domains are never queried.
+      </p>
+      <label class="xr-opt__field xr-opt__field--inline">
+        <input type="checkbox" id="pref-overlay-yt-autopop" />
+        <span>Auto-pop YouTube context card as video reaches annotated timestamps</span>
+      </label>
+      <label class="xr-opt__field xr-opt__field--inline">
+        <input type="checkbox" id="pref-overlay-yt-dock" />
+        <span>Show docked X-Ray Video Context strip beside/below YouTube player</span>
+      </label>
+      <div class="xr-opt__field">
+        <span class="xr-opt__label">Circle Sync index</span>
+        <div class="xr-opt__hint" id="overlay-circle-status">Checking Circle index…</div>
+        <div class="xr-opt__actions" style="margin-top:6px">
+          <button class="xr-opt__btn" id="overlay-circle-sync-btn" type="button">Sync follows now</button>
+          <span class="xr-opt__status" id="overlay-sync-status"></span>
+        </div>
+      </div>
+      <div class="xr-opt__field">
+        <span class="xr-opt__label">Import investigator Follow Pack (<code>npub1…</code> lines or NIP-51 <code>kind 30000</code> JSON)</span>
+        <textarea id="overlay-follow-pack-input" rows="3" style="width:100%;font-family:monospace;font-size:12px" placeholder="npub1… Researcher Name&#10;npub1… Another Investigator"></textarea>
+        <div class="xr-opt__actions" style="margin-top:6px">
+          <button class="xr-opt__btn" id="overlay-follow-pack-import" type="button">Import Follow Pack &amp; sync</button>
+        </div>
+      </div>
+      <div class="xr-opt__field">
+        <span class="xr-opt__label">Hidden on these sites</span>
+        <div id="overlay-site-off-list"></div>
+      </div>
+      <label class="xr-opt__field">
+        <span class="xr-opt__label">Never auto-discover domains (one hostname per line)</span>
+        <textarea id="overlay-discovery-blocklist" rows="2" style="width:100%;font-family:monospace;font-size:12px" placeholder="intranet.example.com"></textarea>
       </label>
 
       <hr />

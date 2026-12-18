@@ -40,7 +40,7 @@ import { Utils } from '../shared/utils.js';
 
 // 30060 (snapshots) and 30061 (disputes) have no publish path in 13.8
 // — they stay 'no-ledger' below, never an anomaly.
-const LEDGERED_KINDS = new Set([30023, 30040, 30054, 30055, 0, 30056, 30057, 30058, 30059, 30062, 30063, 30064]);
+const LEDGERED_KINDS = new Set([30023, 30040, 30054, 30055, 0, 30056, 30057, 30058, 30059, 30062, 30063, 30064, 30071]);
 
 async function sha16(s) {
     return (await Crypto.sha256(String(s))).slice(0, 16);
@@ -66,13 +66,17 @@ export async function loadLocalLedger({ pubkeys = [] } = {}) {
             const keys = Array.isArray(c.publishedPubkeys) && c.publishedPubkeys.length
                 ? c.publishedPubkeys
                 : (c.publishedPubkey ? [c.publishedPubkey] : []);
+            // Union recorded pubkey history with the portal's resolved identity
+            // set so claims migrated to the active primary key via Relay Sync
+            // reconcile cleanly alongside their original publish key.
+            const allKeys = [...new Set([...keys, ...pubkeys])];
             entries.push({
                 source: 'claim',
                 localId: c.id,
                 label: c.text || c.id,
                 publishedAt: c.publishedAt,
                 publishedEventId: c.publishedEventId,
-                addrs: keys.map((pk) => `30040:${pk}:${c.id}`)
+                addrs: allKeys.map((pk) => `30040:${pk}:${c.id}`)
             });
         }
     } catch (err) { Utils.error('Reconcile: claim ledger scan failed', err); }
@@ -130,13 +134,16 @@ export async function loadLocalLedger({ pubkeys = [] } = {}) {
         for (const e of Object.values(all || {})) {
             if (!e || !e.publishedAt || !e.publishedEventId) continue;
             const pk = e.keypair && e.keypair.pubkey;
+            const addrs = [];
+            for (const upk of pubkeys) addrs.push(`30071:${upk}:${e.id}`);
+            if (pk) addrs.push(`0:${pk}`);
             entries.push({
                 source: 'entity',
                 localId: e.id,
                 label: e.name || e.id,
                 publishedAt: e.publishedAt,
                 publishedEventId: e.publishedEventId,
-                addrs: pk ? [`0:${pk}`] : []
+                addrs
             });
         }
     } catch (err) { Utils.error('Reconcile: entity ledger scan failed', err); }
@@ -153,6 +160,7 @@ export async function loadLocalLedger({ pubkeys = [] } = {}) {
             entries.push({
                 source: 'article',
                 localId: rec.urlHash,
+                url: rec.url || null,
                 label: (rec.article && rec.article.title) || rec.url || rec.urlHash,
                 publishedAt: rec.cachedAt || null,
                 publishedEventId: rec.publishedEventId,

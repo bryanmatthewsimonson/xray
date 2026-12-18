@@ -10,10 +10,6 @@
   <header class="xr-portal__chrome">
     <div class="xr-portal__chrome-left">
       <span class="xr-portal__brand">🩻 X-Ray — Archive</span>
-      <!-- The active case, always visible (you should never wonder whose
-           data you are looking at) — doubles as the case switcher. -->
-      <select id="xr-case-switch" class="xr-portal__case" hidden
-              title="The active case — everything shown, captured, and published belongs to it. Switching moves the storage namespace and signing identity together."></select>
     </div>
     <div class="xr-portal__chrome-right">
       <!-- PR-8 (docs/PORTAL_UX_REVIEW.md D1): one "Add ▾" menu for the
@@ -21,11 +17,13 @@
            once flags load — "Transcribe a URL" is flag-gated), Refresh
            visible, everything else under "⋯". -->
       <select id="xr-add-menu" class="xr-portal__case xr-portal__menu" aria-label="Add to the archive"></select>
+      <button class="xr-portal__btn xr-portal__btn--ghost" id="xr-relay-sync" title="Pull content from remote relays or push local content to a target relay">⇄ Sync</button>
       <button class="xr-portal__btn" id="xr-refresh" title="Fetch what's new since the last sync">↻ Refresh</button>
       <select id="xr-more-menu" class="xr-portal__case xr-portal__menu" aria-label="More actions"></select>
     </div>
   </header>
   <div id="xr-import-host"></div>
+  <div class="xr-portal__legacy" id="xr-legacy-ws-banner" hidden></div>
 
   <!-- Identity strip: who "me" is, with provenance chips, plus a
        read-only viewer input for OTHER archives (the NIP-07 story —

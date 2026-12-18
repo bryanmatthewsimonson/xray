@@ -18,7 +18,8 @@ import {
 import { deriveCompanionState } from '../shared/companion-status.js';
 import { formatBuildInfo, getBuildInfo } from '../shared/build-info.js';
 import {
-    DEFAULT_LLM_MODEL, LLM_KEY_STORAGE, LLM_MODEL_STORAGE, LLM_DISCOVERED_MODELS_STORAGE,
+    DEFAULT_LLM_MODEL, LLM_KEY_STORAGE, LLM_OPENAI_KEY_STORAGE, LLM_GEMINI_KEY_STORAGE,
+    LLM_MODEL_STORAGE, LLM_DISCOVERED_MODELS_STORAGE,
     LLM_SUGGEST_KINDS_STORAGE, SUGGEST_KIND_LABELS, normalizeSuggestKinds
 } from '../shared/llm-prompts.js';
 import { setupModelPicker, refreshModelPicker } from './llm-models.js';
@@ -26,10 +27,17 @@ import { importAuditJson } from '../shared/audit/import.js';
 import { articleHash as canonicalArticleHash } from '../shared/audit/article-hash.js';
 import { listRuns, listPredictions, listResolutions } from '../shared/audit/audit-cache.js';
 import { listArticles } from '../shared/archive-cache.js';
-import { IdentityProfiles, Workspaces, workspaceBackup, resetWorkspace, identityBindingState } from '../shared/identity-profiles.js';
-import { createCase } from '../shared/case-create.js';
+import { IdentityProfiles, workspaceBackup, resetWorkspace } from '../shared/identity-profiles.js';
+import {
+    detectLegacyWorkspaces, collectLegacyWorkspaceSnapshot,
+    consolidateAllLegacyWorkspaces, removeAllLegacyWorkspaces
+} from '../shared/workspace-consolidation.js';
 import { EntityModel } from '../shared/entity-model.js';
 import { LocalKeyManager } from '../shared/local-key-manager.js';
+import { loadBlossomOptions, saveBlossomOptions, bindBlossomOptions } from './blossom-section.js';
+import { loadJevOptions, saveJevOptions, bindJevOptions } from './jev-section.js';
+import { loadOverlayOptions, saveOverlayOptions, bindOverlayOptions } from './overlay-section.js';
+import { JEV_KEY_STORAGE, JEV_MODEL_STORAGE, JEV_AUTO_TRIAGE_STORAGE } from '../shared/jev-config.js';
 
 // Phase 24.3 — the previously-silent consequences of changing the
 // primary identity, surfaced before every switch/generate/import
@@ -42,7 +50,7 @@ const ROTATION_WARNING =
     '• Entity keys DERIVED from the old primary cannot be re-derived from the new one (stored keys keep working — back them up first).\n' +
     '• The OwnedKeys manifest and entity profiles should be republished under the new identity.\n\n' +
     'Continue?';
-import { collectBackup, applyBackup, mergeBackup, validateBackup, estimateBackupSize, collectWorkspaceSnapshot } from '../shared/backup.js';
+import { collectBackup, applyBackup, mergeBackup, validateBackup, estimateBackupSize } from '../shared/backup.js';
 import { describeImportRefusals } from '../shared/extraction-import.js';
 import { exportBundle } from '../shared/event-journal.js';
 
@@ -88,13 +96,16 @@ function storageClearExtension() {
         'local_primary_identity', 'xr_signing_state',
         // Phase 14.5: the LLM-assist secret key + model preference. The
         // key is a secret, so "erase all" must clear it too.
-        LLM_KEY_STORAGE, LLM_MODEL_STORAGE, LLM_DISCOVERED_MODELS_STORAGE,   // + the key's model list
+        LLM_KEY_STORAGE, LLM_OPENAI_KEY_STORAGE, LLM_GEMINI_KEY_STORAGE,
+        LLM_MODEL_STORAGE, LLM_DISCOVERED_MODELS_STORAGE,   // + the key's model list
         // Cloud transcription keys are secrets under the same rule; the
         // engine preference goes with them — and so does the companion
         // auth token (review finding: it was the one stored secret
         // "erase all" left behind).
         ASSEMBLYAI_KEY_STORAGE, DEEPGRAM_KEY_STORAGE, TRANSCRIBER_ENGINE_STORAGE,
-        TRANSCRIBER_TOKEN_STORAGE
+        TRANSCRIBER_TOKEN_STORAGE,
+        // TypeSafe Jev key + preferences (Slice J.1).
+        JEV_KEY_STORAGE, JEV_MODEL_STORAGE, JEV_AUTO_TRIAGE_STORAGE
     ];
     return new Promise((resolve) => {
         browserApi.storage.local.remove(keys, () => resolve());
@@ -194,6 +205,7 @@ async function loadRelays() {
         _relayState = DEFAULT_RELAYS.map((r) => ({ ...r }));
     }
     renderRelays();
+    await loadBlossomOptions(browserApi);
 }
 
 function renderRelays() {
@@ -264,6 +276,7 @@ async function saveRelays() {
         .filter((r) => r.enabled && r.write)
         .map((r) => r.url);
     await storageSet('preferences', prefs);
+    await saveBlossomOptions();
     flash(status, 'Saved.');
 }
 
@@ -285,6 +298,8 @@ async function loadSigning() {
         r.checked = r.value === method;
     });
     document.getElementById('bunker-url').value = prefs.nsecbunker_url || DEFAULT_BUNKER_URL;
+    const kind0Box = document.getElementById('pref-publish-entity-kind0');
+    if (kind0Box) kind0Box.checked = !!prefs.publish_entity_kind0;
     refreshSigningPanels();
     await refreshLocalKeyState();
     await refreshActiveLine();
@@ -318,6 +333,8 @@ async function saveSigning() {
     const prefs = (await storageGet('preferences')) || {};
     prefs.signing_method = method;
     prefs.signing_method_configured = true;
+    const kind0Box = document.getElementById('pref-publish-entity-kind0');
+    if (kind0Box) prefs.publish_entity_kind0 = !!kind0Box.checked;
     if (url) prefs.nsecbunker_url = url;
     await storageSet('preferences', prefs);
     document.getElementById('signing-firstrun').style.display = 'none';
@@ -596,11 +613,11 @@ async function workspaceDownloadBackup() {
 }
 
 // ------------------------------------------------------------------
-// Case-bound workspaces (28.1b) — list / create / bind / activate /
-// delete. Lifecycle rules live HERE: activate confirms and reloads;
-// delete = typed label + snapshot download first (§7 Q2); binding the
-// active workspace to the current identity/case is the generic form
-// of §7 Q3's retro-bind (one click while the right things are active).
+// Legacy workspaces consolidation (2026-12-14) — shown ONLY when
+// pre-unification non-default workspaces still sit on disk. Lets the
+// user download per-workspace recovery backups, consolidate all content
+// (including same-device entity keys) non-destructively into the
+// unified archive, and remove the legacy copies once verified.
 // ------------------------------------------------------------------
 
 function wsBtn(label, danger = false) {
@@ -611,274 +628,149 @@ function wsBtn(label, danger = false) {
     return b;
 }
 
-async function renderWorkspaces() {
-    const host = document.getElementById('ws-list');
-    const status = document.getElementById('ws-status');
-    if (!host) return;
-    const [list, profiles, active, primary] = await Promise.all([
-        Workspaces.list(), IdentityProfiles.getAll(),
-        Storage.activeWorkspaceId(), Storage.primaryIdentity.get()
-    ]);
-    host.replaceChildren();
-    for (const ws of list) {
-        const isActive = ws.id === active;
-        // Binding health — 'unbound' | 'bound' | 'missing'. A restore
-        // replaces `identity_profiles`, so bindings can DANGLE; the row
-        // must say so instead of masking it as "unbound" (2026-07-20).
-        const idState = identityBindingState(ws, profiles);
-        const profile = idState === 'bound' ? profiles[ws.identity_pubkey] : null;
-        const row = document.createElement('div');
-        row.className = 'xr-opt__wsrow' + (isActive ? ' xr-opt__wsrow--active' : '');
-
-        const title = document.createElement('span');
-        title.className = 'xr-opt__wsname';
-        title.textContent = ws.label;
-        title.title = ws.id;
-        row.appendChild(title);
-
-        // A bound case's NAME resolves only inside its own namespace —
-        // foreign workspaces show the binding state, not a guessed name.
-        // For the ACTIVE row an unresolvable binding is DANGLING (the
-        // restore incident: the registry was replaced under it) and is
-        // reported as missing, which flips the binder into repair mode.
-        let caseName = null;
-        let caseDangling = false;
-        if (isActive && ws.case_entity_id) {
-            const ent = await EntityModel.get(ws.case_entity_id).catch(() => null);
-            caseName = (ent && ent.name) || null;
-            caseDangling = !caseName;
+function summarizeConsolidationResult(res) {
+    const parts = [];
+    if (res.storage.idsAdded > 0) parts.push(`+${res.storage.idsAdded} storage record${res.storage.idsAdded === 1 ? '' : 's'}`);
+    if (res.localKeysAdded > 0) parts.push(`+${res.localKeysAdded} entity key${res.localKeysAdded === 1 ? '' : 's'}`);
+    let dbAdded = 0;
+    let dbMerged = 0;
+    for (const stores of Object.values(res.databases || {})) {
+        for (const st of Object.values(stores || {})) {
+            dbAdded += (st && st.added) || 0;
+            dbMerged += (st && st.merged) || 0;
         }
-        const identityMeta = idState === 'bound' ? `identity: ${profile.label}`
-            : idState === 'missing' ? `identity: MISSING (was ${ws.identity_pubkey.slice(0, 8)}…)`
-            : 'identity: unbound';
-        const caseMeta = !ws.case_entity_id ? 'case: unbound'
-            : caseDangling ? 'case: MISSING (binding does not resolve here)'
-            : `case: ${caseName || '(bound)'}`;
-        const meta = document.createElement('span');
-        meta.className = 'xr-opt__wsmeta';
-        meta.textContent = ` — ${identityMeta} · ${caseMeta}`;
-        row.appendChild(meta);
+    }
+    if (dbAdded > 0) parts.push(`+${dbAdded} archive/audit/journal row${dbAdded === 1 ? '' : 's'}`);
+    if (dbMerged > 0) parts.push(`${dbMerged} extraction${dbMerged === 1 ? '' : 's'} merged`);
+    if (res.keyCollisions && res.keyCollisions.length > 0) {
+        parts.push(`${res.keyCollisions.length} key collision${res.keyCollisions.length === 1 ? '' : 's'} kept local`);
+    }
+    if (res.errors && res.errors.length > 0) {
+        parts.push(`${res.errors.length} database error${res.errors.length === 1 ? '' : 's'}`);
+    }
+    return parts.length ? parts.join(', ') : 'nothing new (already consolidated)';
+}
 
-        if (isActive) {
-            const badge = document.createElement('span');
-            badge.className = 'xr-opt__wsbadge';
-            badge.textContent = 'ACTIVE';
-            row.appendChild(badge);
+async function renderLegacyWorkspaces() {
+    const section = document.getElementById('legacy-ws-section');
+    const host = document.getElementById('legacy-ws-list');
+    const status = document.getElementById('legacy-ws-status');
+    if (!section || !host) return;
+    try {
+        const { workspaces } = await detectLegacyWorkspaces();
+        if (!workspaces.length) {
+            section.hidden = true;
+            host.replaceChildren();
+            return;
         }
+        section.hidden = false;
+        host.replaceChildren();
+        for (const ws of workspaces) {
+            const row = document.createElement('div');
+            row.className = 'xr-opt__wsrow' + (ws.wasActive ? ' xr-opt__wsrow--active' : '');
 
-        const actions = document.createElement('span');
-        actions.className = 'xr-opt__wsactions';
-        if (isActive) {
-            // The binding selects are ALWAYS present on the active row —
-            // a healthy binding is changeable, not locked (2026-07-21:
-            // the repair-only gating left a bound slot with no control
-            // at all). Rebinding the ACTIVE workspace's identity
-            // switches the live signer with it — the same atomic move
-            // activate() makes — so it confirms and reloads.
-            const idSel = document.createElement('select');
-            idSel.title = 'The signing identity bound to this workspace';
-            if (idState !== 'bound') {
-                const lead = new Option(
-                    idState === 'missing' ? `identity MISSING (was ${ws.identity_pubkey.slice(0, 8)}…)`
-                        : Object.keys(profiles).length ? 'Bind an identity…' : 'No saved identities yet', '');
-                lead.disabled = true;
-                lead.selected = true;
-                idSel.appendChild(lead);
-            }
-            for (const p of Object.values(profiles)) {
-                const opt = new Option(`Identity: ${p.label}`, p.pubkey);
-                if (idState === 'bound' && p.pubkey === ws.identity_pubkey) opt.selected = true;
-                idSel.appendChild(opt);
-            }
-            if (ws.identity_pubkey) idSel.appendChild(new Option('— No identity binding —', '__clear__'));
-            idSel.addEventListener('change', async () => {
-                const v = idSel.value;
-                if (!v || v === ws.identity_pubkey) return;
-                try {
-                    if (v === '__clear__') {
-                        await Workspaces.update(ws.id, { identityPubkey: null });
-                        flash(status, `Unbound the identity from "${ws.label}" — the current signer stays active.`);
-                        renderWorkspaces();
-                        return;
-                    }
-                    const target = profiles[v];
-                    if (primary && primary.pubkey === v) {
-                        // Binding the identity that is already live —
-                        // nothing else changes, so no reload.
-                        await Workspaces.update(ws.id, { identityPubkey: v });
-                        flash(status, `Bound "${ws.label}" to identity "${target.label}".`);
-                        renderWorkspaces();
-                        return;
-                    }
-                    // This path SWITCHES the primary identity, so it owes
-                    // the same Phase-24.3 disclosure every other switch
-                    // site shows (Signing ▸ use/create/import). Without
-                    // it this select would be a second, quieter door to
-                    // a rotation with real consequences.
-                    if (!confirm(`Bind workspace "${ws.label}" to identity "${target.label}"?\n\nThis workspace is active, so the live signing identity switches to "${target.label}" now. Reload any open X-Ray tabs afterwards.\n\n${ROTATION_WARNING}`)) {
-                        renderWorkspaces();
-                        return;
-                    }
-                    await Workspaces.update(ws.id, { identityPubkey: v });
-                    await IdentityProfiles.activate(v);
-                    location.reload();
-                } catch (e) { flash(status, 'Rebind failed: ' + (e && e.message), false); }
-            });
-            actions.appendChild(idSel);
+            const title = document.createElement('span');
+            title.className = 'xr-opt__wsname';
+            title.textContent = ws.label;
+            title.title = ws.id;
+            row.appendChild(title);
 
-            const sel = document.createElement('select');
-            sel.title = 'The case bound to this workspace';
-            const cases = Object.values(await EntityModel.getAll()).filter((e) => e.type === 'case');
-            const boundCase = ws.case_entity_id && !caseDangling ? ws.case_entity_id : null;
-            if (!boundCase) {
-                const lead = new Option(
-                    caseDangling ? 'case MISSING — rebind…'
-                        : cases.length ? 'Bind a case…' : 'No case entities yet', '');
-                lead.disabled = true;
-                lead.selected = true;
-                sel.appendChild(lead);
+            const meta = document.createElement('span');
+            meta.className = 'xr-opt__wsmeta';
+            meta.textContent = ` — ${ws.storageKeys.length} storage store${ws.storageKeys.length === 1 ? '' : 's'}`
+                + (ws.databases.length ? ` · ${ws.databases.length} database${ws.databases.length === 1 ? '' : 's'}` : '');
+            row.appendChild(meta);
+
+            if (ws.wasActive) {
+                const badge = document.createElement('span');
+                badge.className = 'xr-opt__wsbadge';
+                badge.textContent = 'PREVIOUSLY ACTIVE';
+                row.appendChild(badge);
             }
-            for (const c of cases) {
-                const opt = new Option(`Case: ${c.name}`, c.id);
-                if (c.id === boundCase) opt.selected = true;
-                sel.appendChild(opt);
-            }
-            if (ws.case_entity_id) sel.appendChild(new Option('— No case binding —', '__clear__'));
-            sel.addEventListener('change', async () => {
-                const v = sel.value;
-                if (!v || v === ws.case_entity_id) return;
+
+            const actions = document.createElement('span');
+            actions.className = 'xr-opt__wsactions';
+            const dlBtn = wsBtn('Download backup');
+            dlBtn.addEventListener('click', async () => {
                 try {
-                    // The case confirms name what the binding actually
-                    // governs and say plainly that nothing moves —
-                    // membership is tag∪claim on the records, so the
-                    // fear a user brings to this control ("do I lose
-                    // the case?") is answered in the dialog itself. A
-                    // DEAD binding clears without a prompt: there is
-                    // nothing to lose and it is a repair, not a change.
-                    if (v === '__clear__') {
-                        if (boundCase && !confirm(`Unbind case "${caseName}" from "${ws.label}"?\n\nNothing is deleted or moved — the case and its records stay in this workspace. New captures stop auto-joining it, Suggest loses its case frame, and it leaves the portal's cross-workspace view until rebound.`)) {
-                            renderWorkspaces();
-                            return;
-                        }
-                        await Workspaces.update(ws.id, { caseEntityId: null });
-                        flash(status, boundCase ? `Unbound the case from "${ws.label}".`
-                            : `Cleared the dead case binding on "${ws.label}".`);
-                    } else {
-                        const next = cases.find((c) => c.id === v);
-                        if (boundCase && !confirm(`Rebind workspace "${ws.label}" from case "${caseName}" to "${next ? next.name : v}"?\n\nNew captures auto-join the new case from now on. Existing membership tags keep pointing at "${caseName}"; nothing is deleted or moved.`)) {
-                            renderWorkspaces();
-                            return;
-                        }
-                        await Workspaces.update(ws.id, { caseEntityId: v });
-                        flash(status, `Bound the case to "${ws.label}".`);
-                    }
-                    renderWorkspaces();
-                } catch (e) { flash(status, 'Rebind failed: ' + (e && e.message), false); }
-            });
-            actions.appendChild(sel);
-        } else {
-            const actBtn = wsBtn('Activate');
-            actBtn.addEventListener('click', async () => {
-                // A dead identity binding would make activate() refuse
-                // (correctly — never sign under a guessed key). Offer
-                // the consented repair instead of a dead end: clear the
-                // binding, then switch. The signer stays whatever is
-                // currently active until the user rebinds.
-                if (idState === 'missing') {
-                    if (!confirm(`Switch to workspace "${ws.label}"?\n\nIts bound signing identity no longer exists (the profile was deleted or replaced by a restore). Switching will CLEAR the dead identity binding — the current signer stays active until you rebind one. Reload any open X-Ray tabs afterwards.`)) return;
-                    try {
-                        await Workspaces.update(ws.id, { identityPubkey: null });
-                        await Workspaces.activate(ws.id);
-                        location.reload();
-                    } catch (e) { flash(status, 'Switch failed: ' + (e && e.message), false); }
-                    return;
+                    const snap = await collectLegacyWorkspaceSnapshot(ws.id);
+                    downloadJson(snap, `xray-legacy-workspace-${ws.label.replace(/[^a-z0-9-]+/gi, '-')}-${new Date().toISOString().slice(0, 10)}.json`);
+                    flash(status, `Downloaded backup for "${ws.label}".`);
+                } catch (e) {
+                    flash(status, 'Backup failed: ' + (e && e.message), false);
                 }
-                if (!confirm(`Switch to workspace "${ws.label}"?\n\nThis moves the storage namespace AND the signing identity together. Reload any open X-Ray tabs afterwards.`)) return;
-                try {
-                    await Workspaces.activate(ws.id);
-                    location.reload();
-                } catch (e) { flash(status, 'Switch failed: ' + (e && e.message), false); }
             });
-            actions.appendChild(actBtn);
-            if (ws.id !== 'default') {
-                const delBtn = wsBtn('Delete…', true);
-                delBtn.addEventListener('click', () => deleteWorkspaceFlow(ws));
-                actions.appendChild(delBtn);
+            actions.appendChild(dlBtn);
+            row.appendChild(actions);
+            host.appendChild(row);
+        }
+    } catch (e) {
+        flash(status, 'Could not inspect legacy workspaces: ' + (e && e.message), false);
+    }
+}
+
+async function consolidateLegacyWorkspacesFlow() {
+    const status = document.getElementById('legacy-ws-status');
+    const report = document.getElementById('legacy-ws-report');
+    const btn = document.getElementById('legacy-ws-consolidate');
+    if (btn) btn.disabled = true;
+    try {
+        flash(status, 'Consolidating legacy workspaces into the unified archive…');
+        const { results, totalErrors } = await consolidateAllLegacyWorkspaces();
+        if (report) {
+            report.replaceChildren();
+            const ul = document.createElement('ul');
+            for (const res of results) {
+                const li = document.createElement('li');
+                li.textContent = `${res.label}: ${summarizeConsolidationResult(res)}`;
+                ul.appendChild(li);
             }
+            report.appendChild(ul);
+            report.hidden = results.length === 0;
         }
-        row.appendChild(actions);
-        host.appendChild(row);
-    }
-
-    // The owner picker: the CURRENT saved profile is the default (a
-    // profile owns its cases), then the other profiles, then the two
-    // escape hatches — mint a fresh identity for this case, or bind no
-    // identity at all (NIP-07 / keep whatever signer is active).
-    const profSel = document.getElementById('ws-new-profile');
-    if (profSel) {
-        profSel.replaceChildren();
-        for (const p of Object.values(profiles)) {
-            const opt = new Option(`Owner: ${p.label}`, p.pubkey);
-            if (primary && primary.pubkey === p.pubkey) opt.selected = true;
-            profSel.appendChild(opt);
+        if (totalErrors > 0) {
+            flash(status, `Consolidated with ${totalErrors} database error(s) — see report below. Legacy copies were left intact; re-run to retry.`, false);
+        } else {
+            flash(status, `Consolidated ${results.length} legacy workspace${results.length === 1 ? '' : 's'} into the unified archive. Reload any open X-Ray tabs; remove the legacy copies once verified.`);
         }
-        profSel.appendChild(new Option('New identity for this case', 'new'));
-        profSel.appendChild(new Option('No identity binding (keep current signer)', ''));
+        await renderLegacyWorkspaces();
+    } catch (e) {
+        flash(status, 'Consolidation failed: ' + (e && e.message), false);
+    } finally {
+        if (btn) btn.disabled = false;
     }
 }
 
-// One-step "New case" (the 28.x simplification): workspace + identity +
-// case entity + scope + binding in a single verb, then reload into the
-// new case. The mechanics live in shared/case-create.js.
-async function createCaseFlow() {
-    const status = document.getElementById('ws-status');
-    const nameEl = document.getElementById('ws-new-label');
-    const scopeEl = document.getElementById('ws-new-scope');
-    const profSel = document.getElementById('ws-new-profile');
-    const name = nameEl.value.trim();
-    if (!name) { flash(status, 'Name the case first.', false); return; }
-    const sel = profSel ? profSel.value : '';
-    if (!confirm(`Create the case "${name}"?\n\nThis creates its workspace, switches you into it (storage namespace + signing identity together), and binds the case automatically. Reload any other open X-Ray tabs afterwards.`)) return;
-    try {
-        await createCase({
-            caseName: name,
-            scopeQuestion: scopeEl ? scopeEl.value.trim() : '',
-            profilePubkey: sel && sel !== 'new' ? sel : null,
-            newProfileLabel: sel === 'new' ? name : null
-        });
-        location.reload();
-    } catch (e) { flash(status, 'Create failed: ' + (e && e.message), false); }
-}
-
-async function deleteWorkspaceFlow(ws) {
-    const status = document.getElementById('ws-status');
+async function removeLegacyWorkspacesFlow() {
+    const status = document.getElementById('legacy-ws-status');
     const typed = prompt(
-        `Delete workspace "${ws.label}"?\n\n` +
-        'Its backup downloads first (restorable into any workspace). This removes its ' +
-        'entities (with their keypairs), claims, archive, audits, and signed-event ' +
-        'journal from this device. Published events stay on the relays.\n\n' +
-        `Type the label (${ws.label}) to continue.`);
+        'Remove all legacy workspace copies from this device?\n\n'
+        + 'Make sure you have consolidated them (or downloaded backups) first. '
+        + 'Your unified archive, saved identities, and settings are untouched.\n\n'
+        + 'Type REMOVE to delete the legacy workspace copies.');
     if (typed === null) return;
-    if (String(typed).trim() !== ws.label) { flash(status, 'Not deleted — the label did not match.', false); return; }
+    if (String(typed).trim().toUpperCase() !== 'REMOVE') {
+        flash(status, 'Not removed — confirmation text did not match.', false);
+        return;
+    }
     try {
-        downloadJson(await collectWorkspaceSnapshot(ws.id),
-            `xray-workspace-${ws.label.replace(/[^a-z0-9-]+/gi, '-')}-${new Date().toISOString().slice(0, 10)}.json`);
-        await Workspaces.remove(ws.id);
-        flash(status, `Deleted "${ws.label}" — its backup downloaded first.`);
-        renderWorkspaces();
-    } catch (e) { flash(status, 'Delete failed: ' + (e && e.message), false); }
+        const { removed } = await removeAllLegacyWorkspaces();
+        flash(status, `Removed ${removed.length} legacy workspace cop${removed.length === 1 ? 'y' : 'ies'}.`);
+        await renderLegacyWorkspaces();
+    } catch (e) {
+        flash(status, 'Remove failed: ' + (e && e.message), false);
+    }
 }
 
 async function workspaceResetFlow() {
     const status = document.getElementById('workspace-status');
     const typed = prompt(
-        'Start a fresh workspace?\n\n' +
+        'Reset your local archive?\n\n' +
         'CLEARS: entities (+ their keypairs and the entity-sync key), claims, ' +
         'evidence links, assessments, forensic findings, truth adjudications, ' +
         'platform accounts, portal viewer npubs, the archive cache, audit ' +
         'records (audits cost money to recompute!), the signed-event ' +
-        'journal, and the portal/network relay caches (rebuildable — they ' +
-        'would otherwise keep showing the old project).\n\n' +
+        'journal, and the portal/network relay caches (rebuildable).\n\n' +
         'KEEPS: settings, relays, feature flags, the LLM key, and your saved ' +
         'identities.\n\n' +
         'Close every other X-Ray tab first — an open portal tab can block ' +
@@ -892,8 +784,8 @@ async function workspaceResetFlow() {
     try {
         const safety = await workspaceBackup();
         downloadJson(safety, `xray-workspace-${new Date().toISOString().slice(0, 10)}.json`);
-        const result = await resetWorkspace({ workspace: safety.workspace });   // the file's workspace, or refused
-        flash(status, `Fresh workspace: cleared ${result.cleared.length} stores and ${result.databases.length} caches. Reload any open X-Ray pages.`);
+        const result = await resetWorkspace();
+        flash(status, `Archive reset: cleared ${result.cleared.length} stores and ${result.databases.length} caches. Reload any open X-Ray pages.`);
         await refreshLocalKeyState();
         await refreshActiveLine();
     } catch (e) {
@@ -1380,15 +1272,23 @@ async function loadAdvanced() {
     // + model live under their own chrome.storage.local keys. We never
     // load the key VALUE back into the DOM — only whether one is set.
     document.getElementById('pref-llm-assist').checked = isEnabled('llmAssist');
-    const hasKey = (await llmRawGet(LLM_KEY_STORAGE)).length > 0;
-    await setupModelPicker({ saved: await llmRawGet(LLM_MODEL_STORAGE), hasKey });
-    const keyStatus = document.getElementById('llm-key-status');
-    if (keyStatus) {
-        keyStatus.textContent = hasKey
-            ? 'A key is saved on this device.'
-            : 'No key saved yet.';
-    }
+    const [hasKey, hasOpenAiKey, hasGeminiKey] = await Promise.all([
+        llmRawGet(LLM_KEY_STORAGE).then((v) => v.length > 0),
+        llmRawGet(LLM_OPENAI_KEY_STORAGE).then((v) => v.length > 0),
+        llmRawGet(LLM_GEMINI_KEY_STORAGE).then((v) => v.length > 0)
+    ]);
+    await setupModelPicker({
+        saved: await llmRawGet(LLM_MODEL_STORAGE),
+        hasKey: hasKey || hasOpenAiKey || hasGeminiKey
+    });
+    setKeyStatus('llm-key-status', hasKey);
+    setKeyStatus('llm-openai-key-status', hasOpenAiKey);
+    setKeyStatus('llm-gemini-key-status', hasGeminiKey);
     document.getElementById('pref-llm-key').value = '';
+    const openAiEl = document.getElementById('pref-llm-openai-key');
+    if (openAiEl) openAiEl.value = '';
+    const geminiEl = document.getElementById('pref-llm-gemini-key');
+    if (geminiEl) geminiEl.value = '';
 
     // Per-kind suggestion toggles (default: entities + claims).
     populateLlmKinds();
@@ -1401,6 +1301,9 @@ async function loadAdvanced() {
         const cb = document.getElementById(`pref-llm-kind-${kind}`);
         if (cb) cb.checked = enabledKinds.includes(kind);
     }
+
+    await loadJevOptions(browserApi);
+    await loadOverlayOptions();
 
     const overrides = prefs.config_overrides || {};
     document.getElementById('pref-cache-enabled').checked =
@@ -1561,15 +1464,22 @@ async function saveAdvanced() {
     const llmOn = document.getElementById('pref-llm-assist').checked;
     await setOverride('llmAssist', llmOn ? true : null);
     await llmRawSet(LLM_MODEL_STORAGE, document.getElementById('pref-llm-model').value || DEFAULT_LLM_MODEL);
-    const keyField = document.getElementById('pref-llm-key');
-    const typedKey = (keyField.value || '').trim();
-    if (typedKey) {
-        await llmRawSet(LLM_KEY_STORAGE, typedKey);
-        refreshModelPicker();   // a new key may reach a different account
-        keyField.value = '';
-        const keyStatus = document.getElementById('llm-key-status');
-        if (keyStatus) keyStatus.textContent = 'A key is saved on this device.';
+    let anyKeyUpdated = false;
+    for (const [fieldId, storageKey, statusId] of [
+        ['pref-llm-key', LLM_KEY_STORAGE, 'llm-key-status'],
+        ['pref-llm-openai-key', LLM_OPENAI_KEY_STORAGE, 'llm-openai-key-status'],
+        ['pref-llm-gemini-key', LLM_GEMINI_KEY_STORAGE, 'llm-gemini-key-status']
+    ]) {
+        const keyField = document.getElementById(fieldId);
+        const typedKey = keyField ? (keyField.value || '').trim() : '';
+        if (typedKey) {
+            await llmRawSet(storageKey, typedKey);
+            keyField.value = '';
+            setKeyStatus(statusId, true);
+            anyKeyUpdated = true;
+        }
     }
+    if (anyKeyUpdated) refreshModelPicker();   // a new key may reach a different account
 
     // Enabled suggestion kinds — stored as an explicit array (an empty
     // array is a valid "suggest nothing" choice; the pass surfaces that).
@@ -1580,6 +1490,8 @@ async function saveAdvanced() {
             return cb && cb.checked;
         });
     await llmRawSet(LLM_SUGGEST_KINDS_STORAGE, checkedKinds);
+    await saveJevOptions(browserApi);
+    await saveOverlayOptions();
 
     flash(document.getElementById('advanced-status'), 'Saved.');
 }
@@ -1779,12 +1691,14 @@ function populateLlmKinds() {
     host.appendChild(note);
 }
 
-async function clearLlmKey() {
-    await llmRawRemove(LLM_KEY_STORAGE);
-    const keyStatus = document.getElementById('llm-key-status');
-    if (keyStatus) keyStatus.textContent = 'No key saved yet.';
-    document.getElementById('pref-llm-key').value = '';
-    flash(document.getElementById('llm-status'), 'Key cleared.');
+function clearProviderLlmKey(storageKey, fieldId, statusId, label) {
+    return async () => {
+        await llmRawRemove(storageKey);
+        setKeyStatus(statusId, false);
+        const field = document.getElementById(fieldId);
+        if (field) field.value = '';
+        flash(document.getElementById('llm-status'), `${label} key cleared.`);
+    };
 }
 
 function setKeyStatus(statusId, saved, noun = 'key') {
@@ -1866,6 +1780,11 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     document.getElementById('relays-save').addEventListener('click', saveRelays);
     document.getElementById('relays-reset').addEventListener('click', resetRelays);
+    document.getElementById('relays-open-sync').addEventListener('click', () => {
+        const url = browserApi.runtime.getURL('src/portal/index.html#sync');
+        if (browserApi.tabs && typeof browserApi.tabs.create === 'function') browserApi.tabs.create({ url });
+        else window.open(url, '_blank', 'noopener');
+    });
     document.getElementById('relays-add').addEventListener('click', onRelayAdd);
 
     document.querySelectorAll('input[name="signing-method"]').forEach((r) => {
@@ -1882,8 +1801,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.getElementById('restore-entity-keys').addEventListener('click', restoreEntityKeys);
     document.getElementById('workspace-backup').addEventListener('click', workspaceDownloadBackup);
     document.getElementById('workspace-reset').addEventListener('click', workspaceResetFlow);
-    document.getElementById('ws-create').addEventListener('click', createCaseFlow);
-    renderWorkspaces();
+    document.getElementById('legacy-ws-consolidate').addEventListener('click', consolidateLegacyWorkspacesFlow);
+    document.getElementById('legacy-ws-remove').addEventListener('click', removeLegacyWorkspacesFlow);
+    renderLegacyWorkspaces();
     document.getElementById('backup-download').addEventListener('click', backupDownloadFull);
     document.getElementById('backup-download-shareable').addEventListener('click', backupDownloadShareable);
     document.getElementById('backup-restore').addEventListener('click', () => {
@@ -1925,7 +1845,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
 
     document.getElementById('advanced-save').addEventListener('click', saveAdvanced);
-    document.getElementById('llm-key-clear').addEventListener('click', clearLlmKey);
+    document.getElementById('llm-key-clear').addEventListener('click',
+        clearProviderLlmKey(LLM_KEY_STORAGE, 'pref-llm-key', 'llm-key-status', 'Anthropic'));
+    document.getElementById('llm-openai-key-clear').addEventListener('click',
+        clearProviderLlmKey(LLM_OPENAI_KEY_STORAGE, 'pref-llm-openai-key', 'llm-openai-key-status', 'OpenAI'));
+    document.getElementById('llm-gemini-key-clear').addEventListener('click',
+        clearProviderLlmKey(LLM_GEMINI_KEY_STORAGE, 'pref-llm-gemini-key', 'llm-gemini-key-status', 'Gemini'));
     document.getElementById('aai-key-clear').addEventListener('click',
         clearTranscriberKey(ASSEMBLYAI_KEY_STORAGE, 'pref-aai-key', 'aai-key-status'));
     document.getElementById('dg-key-clear').addEventListener('click',
@@ -1933,6 +1858,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.getElementById('transcriber-token-clear').addEventListener('click',
         clearTranscriberKey(TRANSCRIBER_TOKEN_STORAGE, 'pref-transcriber-token',
             'transcriber-token-status', 'token'));
+    bindBlossomOptions(browserApi);
+    bindJevOptions(browserApi, { flash });
+    bindOverlayOptions({ flash });
     document.getElementById('clear-all').addEventListener('click', clearAll);
 
     // Last act of init: the browser smoke waits for this stamp

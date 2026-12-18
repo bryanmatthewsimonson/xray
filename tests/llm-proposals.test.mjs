@@ -467,9 +467,14 @@ test('the model picker offers Fable 5.1, Opus 5.5 and Sonnet 5.5 beside their pr
     // The predecessors stay: dropping one would silently reset every
     // user who picked it to the default.
     assert.deepEqual(ids, [
-        'claude-fable-5-1', 'claude-fable-5',
+        'claude-fable-5-2', 'claude-fable-5-1', 'claude-fable-5',
         'claude-opus-5-5', 'claude-opus-5', 'claude-opus-4-8', 'claude-opus-4-7',
-        'claude-sonnet-5-5', 'claude-sonnet-5', 'claude-sonnet-4-6', 'claude-haiku-4-5'
+        'claude-sonnet-5-5', 'claude-sonnet-5', 'claude-sonnet-4-6',
+        'claude-haiku-5-5', 'claude-haiku-4-5',
+        'gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-luna',
+        'gpt-5.4', 'gpt-5.4-mini', 'gpt-5.4-nano', 'gpt-5.2', 'gpt-5', 'gpt-5-mini', 'gpt-5-nano', 'o3', 'o4-mini',
+        'gemini-4-carbon', 'gemini-4-neon', 'gemini-4-hydrogen',
+        'gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'
     ]);
     // The default is chosen for the dominant workload (long-form
     // transcripts, where input price dominates), not by roster position.

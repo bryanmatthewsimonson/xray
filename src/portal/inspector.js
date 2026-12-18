@@ -19,6 +19,9 @@ import { buildReviewRequestLabelEvent } from '../shared/metadata/builders.js';
 import { loadFlags, isEnabled } from '../shared/metadata/feature-flags.js';
 import { Signer } from '../shared/signer.js';
 import { gatePublish, relayPublishTransport } from '../shared/publish-gate.js';
+import { getArticle } from '../shared/archive-cache.js';
+import { openArchivedInReader } from './open-archived.js';
+import { renderPortalBlossomSection } from './blossom-view.js';
 
 // Audit section (13.7): every run anchored to this article —
 // side-by-side, never averaged (PHILOSOPHY P8) — with module results
@@ -514,8 +517,32 @@ export function renderInspector(host, item, { status = 'no-ledger', onClose, aud
             });
         });
         actions.appendChild(open);
+        if (item.url) {
+            getArticle(item.url).then((localRec) => {
+                if (!localRec || !localRec.article || !actions.isConnected) return;
+                const openLocal = el('button', 'xr-portal__btn', 'Open local copy in reader');
+                openLocal.type = 'button';
+                openLocal.title = 'Open the locally synced/cached copy of this article in the writable reader';
+                openLocal.addEventListener('click', async () => {
+                    openLocal.disabled = true;
+                    const out = await openArchivedInReader(item.url);
+                    if (!out.ok) {
+                        Utils.error('Inspector: local reader open failed', out.error);
+                        openLocal.textContent = 'Local open failed';
+                    }
+                    openLocal.disabled = false;
+                });
+                actions.insertBefore(openLocal, open);
+            }).catch(() => { /* best-effort */ });
+        }
     }
     host.appendChild(actions);
+
+    // Blossom media archive (Slices B.1–B.4): playable preview, HEAD health,
+    // and one-click local -> remote (e.g. Cloudflare R2) mirroring.
+    if (item.kind === 30023) {
+        renderPortalBlossomSection(host, item);
+    }
 
     // 13.7: the audit record for articles, when any run anchors here.
     if (audit && audit.runs && audit.runs.length > 0) {

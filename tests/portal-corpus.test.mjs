@@ -73,6 +73,8 @@ test('CONTENT_KINDS pins the full corpus kind list from the design note', () => 
         30069,
         // MA.6: extraction analyses
         30070,
+        // Primary-signed addressable entity records
+        30071,
         30078, 32125, 32126
     ]);
 });

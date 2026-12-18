@@ -33,7 +33,9 @@ let currentSelectionText  = '';
 let onTagCallback         = null;
 let onClaimCallback       = null;
 let onFindingCallback     = null;
+let onClassifyCallback    = null;
 let taggerRoot            = null;
+let popoverEpoch          = 0;
 
 /**
  * Wire the tagger up to a container element (typically the article
@@ -49,11 +51,12 @@ let taggerRoot            = null;
  *                               // seeded with the selected span
  * }} opts
  */
-export function installEntityTagger({ container, onTag, onClaim, onFinding }) {
+export function installEntityTagger({ container, onTag, onClaim, onFinding, onClassifySelection }) {
     if (!container) return () => {};
     onTagCallback = onTag;
     onClaimCallback = onClaim || null;
     onFindingCallback = onFinding || null;
+    onClassifyCallback = onClassifySelection || null;
     taggerRoot = container;
 
     const onMouseUp = (ev) => {
@@ -278,6 +281,54 @@ function openPopover({ x, y, initialText }) {
     search.select();
     // Initial render — seed autocomplete with the pre-filled text.
     renderResults(results, search.value);
+
+    // Slice J.3: non-blocking TypeSafe Jev type + semantic-match hint.
+    if (typeof onClassifyCallback === 'function') {
+        const epoch = ++popoverEpoch;
+        const context = extractParagraphContext(currentSelectionRange);
+        Promise.resolve(onClassifyCallback({ text: initialText, context }))
+            .then(async (hint) => {
+                if (!hint || !popover || epoch !== popoverEpoch) return;
+                if (hint.suggestedType) {
+                    const btn = popover.querySelector(`.xr-tagger-popover__type-btn[data-type="${hint.suggestedType}"]`);
+                    if (btn) {
+                        btn.classList.add('xr-tagger-popover__type-btn--suggested');
+                        const sub = hint.subtype ? ` · ${hint.subtype}` : '';
+                        btn.title = `${btn.title} — suggested by Jev${sub}`;
+                    }
+                }
+                if (Array.isArray(hint.matchedIds) && hint.matchedIds.length > 0 && search.value.trim() === initialText.trim()) {
+                    const shown = new Set([...results.querySelectorAll('.xr-tagger-popover__result')].map((b) => b.dataset.id));
+                    const extra = [];
+                    for (const id of hint.matchedIds) {
+                        if (shown.has(id)) continue;
+                        const rec = await EntityModel.get(id);
+                        if (rec) extra.push(rec);
+                    }
+                    if (!popover || epoch !== popoverEpoch || extra.length === 0) return;
+                    const head = document.createElement('div');
+                    head.className = 'xr-tagger-popover__jev-head';
+                    head.textContent = '⚡ Possible existing (Jev — review)';
+                    results.appendChild(head);
+                    for (const e of extra) {
+                        const row = document.createElement('button');
+                        row.type = 'button';
+                        row.className = 'xr-tagger-popover__result';
+                        row.dataset.id = e.id;
+                        row.innerHTML = `
+                          <span class="xr-tagger-popover__result-icon">${ENTITY_ICONS[e.type] || '🔷'}</span>
+                          <span class="xr-tagger-popover__result-name">${escapeHtml(e.name)}</span>
+                        `;
+                        row.addEventListener('click', async () => {
+                            const entity = await EntityModel.get(e.id);
+                            if (entity) applyTag(entity);
+                        });
+                        results.appendChild(row);
+                    }
+                }
+            })
+            .catch(() => { /* non-blocking hint */ });
+    }
 }
 
 /**
@@ -300,6 +351,7 @@ export function extractParagraphContext(range) {
 }
 
 function closePopover() {
+    popoverEpoch++;
     if (popover && popover.parentNode) popover.parentNode.removeChild(popover);
     popover = null;
 }

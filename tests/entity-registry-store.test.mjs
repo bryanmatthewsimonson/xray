@@ -188,18 +188,14 @@ const { Storage } = await import('../src/shared/storage.js');
 const { Crypto } = await import('../src/shared/crypto.js');
 const { Utils } = await import('../src/shared/utils.js');
 const { LocalKeyManager, lockedReadModifyWrite, withStoreLock } = await import('../src/shared/local-key-manager.js');
-const { EntityModel: A, withEntityStoreLock } = await import('../src/shared/entity-model.js');
+const { EntityModel: A } = await import('../src/shared/entity-model.js');
 const { EntityModel: B } = await import('../src/shared/entity-model.js?page=B');
-const { pullEntities, pushEntities, serializeEntityForSync } = await import('../src/shared/entity-sync.js');
+const { pullEntities, serializeEntityForSync } = await import('../src/shared/entity-sync.js');
 const { NostrClient } = await import('../src/shared/nostr-client.js');
-const { applyBackup, mergeBackup, collectBackup, BACKUP_FORMAT } = await import('../src/shared/backup.js');
-const { resetWorkspace, workspaceBackup, Workspaces } = await import('../src/shared/identity-profiles.js');
-const { ClaimModel } = await import('../src/shared/claim-model.js');
-const { importCaseBundle, collectCaseBundle, CASE_BUNDLE_FORMAT } = await import('../src/shared/case-bundle.js');
-const { activeWorkspaceId: wsKeysActiveWorkspaceId, resolveActiveDbName } = await import('../src/shared/workspace-keys.js');
+const { applyBackup, mergeBackup, BACKUP_FORMAT } = await import('../src/shared/backup.js');
+const { resetWorkspace, workspaceBackup } = await import('../src/shared/identity-profiles.js');
+const { importCaseBundle, CASE_BUNDLE_FORMAT } = await import('../src/shared/case-bundle.js');
 const { TV1, TV2, TV3, FIXED_TIME_S } = await import('./tools/fixture-keys.mjs');
-const { openArchiveDb } = await import('../src/shared/archive-cache.js');
-const { openEventJournalDb } = await import('../src/shared/event-journal.js');
 
 // ---- helpers ---------------------------------------------------------------
 const settle = () => new Promise((r) => setTimeout(r, 15));
@@ -267,15 +263,8 @@ async function reset() {
     for (const k of Object.keys(fail)) fail[k] = null;
     _registryHook = _registryWriteHook = null;
     await settle();
-    await Storage.setActiveWorkspaceId('default');
-    await settle();
     _store.clear();
     await LocalKeyManager.init();
-}
-/** Point storage at `ws` the way another page does it (a raw write + a change event). */
-async function otherPageSwitchesTo(ws) {
-    await rawSet({ active_workspace: JSON.stringify(ws) });
-    await settle();
 }
 
 async function syncEvent(record, eventId) {
@@ -519,660 +508,25 @@ test('a case-bundle import whose key install the keystore refuses stops there �
     assert.equal(err && err.name, 'StoreRefusedError', 'the typed refusal reached the caller');
 });
 
-// ---- 2. ONE workspace pointer per page: a fault misroutes consistently, never straddles
+// ---- 2. signing pubkey guard & wholesale safety ------------------------------
 
-const claim = (id, text) => ({ id, text, about: [], source: null, is_key: false, source_url: 'https://example.com/a', created: 1, updated: 1 });
-async function seedClaims() {
-    seed('article_claims', { claim_d1: claim('claim_d1', 'DEFAULT workspace claim') });
-    seed('ws:wsb:article_claims', { claim_w1: claim('claim_w1', 'wsb claim 1'), claim_w2: claim('claim_w2', 'wsb claim 2') });
-}
-/** Another page switches to wsb while this page's pointer reads fail: the page caches the
- *  'default' fallback (origin/main's rule) and keeps it once the pointer is readable again. */
-async function cacheFallsBackWhileWsbIsActive(mode = 'lastError') {
-    failReads('pointer', mode);
-    await otherPageSwitchesTo('wsb');
-    const cached = await Storage.activeWorkspaceId();
-    fail.pointer = null;
-    assert.equal(cached, 'default', 'sanity: the page cached the fallback');
-    assert.equal(JSON.parse(_store.get('active_workspace')), 'wsb', 'sanity: the stored pointer is wsb');
-}
-const wsbKeys = () => JSON.stringify([..._store.entries()].filter(([k]) => k.startsWith('ws:wsb:')).sort());
-
-// S1–S3: the verifiers' probes (a failed pointer read inside PLAIN
-// read-then-write code the fix did not convert). Outcome identical to
-// origin/main: the active workspace loses nothing and gains nothing.
-test('S1: a failed pointer read inside ClaimModel.create erases nothing in the active workspace — the claim lands in the page\'s cached workspace, as on main', async () => {
+test('signEvent refuses a key that does not hold the event\'s pubkey', async () => {
     await reset();
-    await seedClaims();
-    const errs = captureErrors();
-    let made;
-    try {
-        failReads('pointer', 'lastError', { times: 1 });   // exactly one, as in the probe
-        await otherPageSwitchesTo('wsb');
-        made = await ClaimModel.create({ text: 'A new claim made in wsb', source_url: 'https://example.com/b' });
-    } finally { fail.pointer = null; errs.restore(); }
-    assert.deepEqual(ids('ws:wsb:article_claims'), ['claim_w1', 'claim_w2'], 'wsb keeps its own claims and gains none of the default workspace\'s');
-    assert.deepEqual(ids('article_claims'), ['claim_d1', made.id].sort(), 'the claim lands beside what its own read saw — the default workspace');
-});
-
-test('S2: Storage.initialize under a failed pointer read seeds nothing over the active workspace\'s accounts — main\'s outcome', async () => {
-    await reset();
-    seed('ws:wsb:platform_accounts', { acct1: { key: 'acct1' } });
-    const errs = captureErrors();
-    try {
-        failReads('pointer', 'lastError', { times: 1 });
-        await otherPageSwitchesTo('wsb');
-        await Storage.initialize();
-    } finally { fail.pointer = null; errs.restore(); }
-    assert.deepEqual(ids('ws:wsb:platform_accounts'), ['acct1'], 'wsb keeps its platform accounts');
-    assert.equal(_store.get('platform_accounts'), '{}', 'the empty seed went where its read went — the default workspace');
-});
-
-test('S3: a fallen-back plain read, a second plain read of the same key, then set(first snapshot + new) — the active workspace loses nothing', async () => {
-    await reset();
-    await seedClaims();
-    const errs = captureErrors();
-    let snap, again, wrote;
-    try {
-        failReads('pointer', 'lastError', { times: 1 });
-        await otherPageSwitchesTo('wsb');
-        snap = await Storage.get('article_claims', {});
-        again = await Storage.get('article_claims', {});
-        snap.claim_new = claim('claim_new', 'new');
-        wrote = await Storage.set('article_claims', snap);
-    } finally { fail.pointer = null; errs.restore(); }
-    assert.deepEqual(ids('ws:wsb:article_claims'), ['claim_w1', 'claim_w2'], 'wsb\'s claims are intact');
-    assert.deepEqual(ids('article_claims'), ['claim_d1', 'claim_new'], 'the write landed in the workspace both reads saw');
-    assert.deepEqual(Object.keys(again), ['claim_d1'], 'the second read used the cached fallback — no read/write straddle');
-    assert.equal(wrote, true);
-    await otherPageSwitchesTo('wsb');
-    assert.deepEqual(Object.keys(await Storage.get('article_claims', {})).sort(), ['claim_w1', 'claim_w2'],
-        'the next pointer change re-reads it: the page follows the real workspace again');
-});
-
-for (const mode of ['lastError', 'throw']) {
-    test(`an entity write under a fallen-back pointer lands in the page's cached workspace beside that workspace's records — nothing erased in either (${mode})`, async () => {
-        await reset();
-        seed('entities', { [E1]: row(E1, 'Default One') });
-        seed('ws:wsb:entities', { [E2]: row(E2, 'B One') });
-        const wsbBefore = wsbKeys();
-        const errs = captureErrors();
-        try {
-            await cacheFallsBackWhileWsbIsActive(mode);
-            await A.importRecord({ id: EX, name: 'Imported', type: 'person' });
-            await A.update(E1, { description: 'edited under the fallback' });
-        } finally { errs.restore(); }
-        assert.equal(wsbKeys(), wsbBefore, 'wsb is byte-for-byte untouched');
-        assert.deepEqual(ids('entities'), [E1, EX].sort(), 'both writes joined the default workspace\'s records — the page\'s workspace, as on origin/main');
-        assert.equal(readJson('entities')[E1].description, 'edited under the fallback');
-
-        await otherPageSwitchesTo('wsb');
-        await A.importRecord({ id: E3, name: 'After The Switch', type: 'person' });
-        assert.deepEqual(ids('ws:wsb:entities'), [E2, E3].sort(), 'after the next pointer change the page writes wsb again');
-        assert.deepEqual(ids('entities'), [E1, EX].sort(), 'and leaves the default workspace alone');
-    });
-}
-
-// The join: records (a plain read) and keys (the keystore Map, loaded by a
-// strict VALUE read) come from the same cached pointer, so a record is only
-// ever paired with its own workspace's key — in display, signing, the sync
-// push and the case bundle that ships keys. Both workspaces hold the SAME
-// entity id with different keys (TV2 in default, TV3 in wsb).
-test('no straddle: with the cache fallen back to \'default\' and the pointer at wsb, every read, write, key join, signature, bundle and push acts on the default workspace alone', async () => {
-    await reset();
-    await Storage.primaryIdentity.set(TV1.privateKey);
     const kn = `entity:${E1}`;
-    seed('entities', { [E1]: row(E1, 'Shared Name', { description: 'DEFAULT workspace text' }) });
     seed('local_keys', { [kn]: keyRecord(kn, TV2) });
-    seed('ws:wsb:entities', { [E1]: row(E1, 'Shared Name', { description: 'WSB workspace text' }) });
-    seed('ws:wsb:local_keys', { [kn]: keyRecord(kn, TV3) });
-    const wsbBefore = wsbKeys();
-    const errs = captureErrors();
-    try { await cacheFallsBackWhileWsbIsActive(); } finally { errs.restore(); }
-    await LocalKeyManager.refresh();                   // the keystore's own read — through the same cache
-
-    const sent = [];
-    const origPublish = NostrClient.publishToRelays;
-    NostrClient.publishToRelays = async (relays, ev) => { sent.push(ev); return { successful: 1, total: 1, results: [] }; };
-    let one, all, bundle, pushed, signed;
-    try {
-        one = await A.get(E1);
-        all = await A.getAll();
-        signed = await LocalKeyManager.signEvent({ kind: 0, content: '{}', tags: [], created_at: FIXED_TIME_S }, kn);
-        bundle = await collectCaseBundle(E1);
-        pushed = await pushEntities({ userPrivkey: TV1.privateKey, relays: ['wss://relay.example'] });
-        await A.update(E1, { nip05: 'under@fallback.example' });
-        await A.importRecord({ id: EX, name: 'Imported', type: 'person' });
-        await A.create({ name: 'Made Under The Fallback', type: 'person' });
-    } finally { NostrClient.publishToRelays = origPublish; }
-    const convKey = await Crypto.nip44GetConversationKey(TV1.privateKey, TV1.pubkey);
-    const payloads = [];
-    for (const ev of sent.filter((e) => e.kind === 30078)) payloads.push(JSON.parse(await Crypto.nip44Decrypt(ev.content, convKey)));
-    const isTV2 = (k) => !!k && k.pubkey === TV2.pubkey && (k.privateKey === undefined || k.privateKey === TV2.privateKey);
-
-    assert.ok(LocalKeyManager.getKey(kn).pubkey === TV2.pubkey, 'the keystore refresh loaded the default workspace\'s keys');
-    assert.equal(one.description, 'DEFAULT workspace text', 'get(): the default record…');
-    assert.ok(isTV2(one.keypair), '…with the default workspace\'s key');
-    assert.ok(all[E1].description === 'DEFAULT workspace text' && isTV2(all[E1].keypair), 'getAll(): the same pair');
-    assert.equal(signed.pubkey, TV2.pubkey, 'signEvent signs with the default workspace\'s key');
-    const shipped = bundle.entities.find((e) => e.id === E1);
-    assert.ok(shipped.description === 'DEFAULT workspace text' && shipped.privkey === TV2.privateKey, 'the case bundle ships the default record with its own key');
-    const p = payloads.find((x) => x.id === E1);
-    assert.ok(pushed.pushed >= 1 && p && p.description === 'DEFAULT workspace text' && p.keypair.privateKey === TV2.privateKey,
-        'the sync push publishes the default record with its own key');
-    const ents = readJson('entities');
-    const madeId = Object.keys(ents).find((id) => ![E1, EX].includes(id));
-    assert.equal(ents[E1].nip05, 'under@fallback.example', 'the update landed in the default workspace');
-    assert.ok(ents[EX] && madeId, 'so did the import and the create');
-    assert.ok(readJson('local_keys')[ents[madeId].keyName], 'and the created entity\'s key is in the default workspace\'s keystore');
-    assert.equal(await resolveActiveDbName('xray-archive'), 'xray-archive', 'the IndexedDB names resolve the same cached workspace');
-    assert.equal(await wsKeysActiveWorkspaceId(), 'default', 'as does every workspace-keys caller (the LLM-job scope)');
-    assert.equal(wsbKeys(), wsbBefore, 'wsb is byte-for-byte untouched');
-
-    await otherPageSwitchesTo('wsb');                  // the pointer changes: the cache re-reads, the Map refreshes
     await LocalKeyManager.refresh();
-    const again = await A.get(E1);
-    assert.ok(again.description === 'WSB workspace text' && again.keypair.pubkey === TV3.pubkey, 'following the pointer again, the page pairs wsb\'s record with wsb\'s key');
-    const ok = await LocalKeyManager.signEvent({ kind: 0, content: '{}', tags: [], created_at: FIXED_TIME_S }, kn);
-    assert.equal(ok.pubkey, TV3.pubkey, 'and signs with it');
-    assert.equal(await resolveActiveDbName('xray-archive'), 'xray-archive::wsb');
-});
-
-// Both workspaces hold the SAME entity id: default with TV2, wsb with TV3.
-function sameEntityInTwoWorkspaces({ defaultUpdated = FIXED_TIME_S, wsbUpdated = FIXED_TIME_S } = {}) {
-    const kn = `entity:${E1}`;
-    seed('entities', { [E1]: row(E1, 'Shared Name', { description: 'DEFAULT workspace text', updated: defaultUpdated }) });
-    seed('local_keys', { [kn]: keyRecord(kn, TV2) });
-    seed('ws:wsb:entities', { [E1]: row(E1, 'Shared Name', { description: 'WSB workspace text', updated: wsbUpdated }) });
-    seed('ws:wsb:local_keys', { [kn]: keyRecord(kn, TV3) });
-    return kn;
-}
-const unsignedProfile = () => ({ kind: 0, content: '{}', tags: [], created_at: FIXED_TIME_S });
-/** Page code that runs on every pointer change (the side panel re-renders). Returns its remover. */
-function onPointerChange(fn) {
-    const l = (changes) => { if ('active_workspace' in changes) fn(); };
-    _areaListeners.push(l);
-    return () => { _areaListeners.splice(_areaListeners.indexOf(l), 1); };
-}
-/** Another page's switch, landing synchronously inside whatever is running. */
-function switchNow(ws) {
-    _store.set('active_workspace', JSON.stringify(ws));
-    emit({ active_workspace: { newValue: JSON.stringify(ws) } });
-}
-async function pushCapture() {
-    const sent = [];
-    const origPublish = NostrClient.publishToRelays;
-    NostrClient.publishToRelays = async (relays, ev) => { sent.push(ev); return { successful: 1, total: 1, results: [] }; };
-    let pushed;
-    try { pushed = await pushEntities({ userPrivkey: TV1.privateKey, relays: ['wss://relay.example'] }); } finally { NostrClient.publishToRelays = origPublish; }
-    const convKey = await Crypto.nip44GetConversationKey(TV1.privateKey, TV1.pubkey);
-    const payloads = [];
-    for (const ev of sent.filter((e) => e.kind === 30078)) payloads.push(JSON.parse(await Crypto.nip44Decrypt(ev.content, convKey)));
-    return { pushed, payloads };
-}
-
-// SINGLE FLIGHT: every caller that finds the cache empty shares ONE pointer
-// read, so one failed read can never hand one caller the fallback and
-// another the real pointer (the verifiers' erase2 and race probes).
-test('single flight: page code racing the keystore\'s re-read after a switch shares its ONE pointer read — a plain read-modify-write stays in one workspace', async () => {
-    await reset();
-    await seedClaims();
-    let rmw = null, other = null;
-    const off = onPointerChange(() => {
-        rmw = (async () => { const snap = await Storage.get('article_claims', {}); snap.claim_new = claim('claim_new', 'new'); return Storage.set('article_claims', snap); })();
-        other = Storage.get('platform_accounts', {});
-    });
-    const errs = captureErrors();
-    failReads('pointer', 'lastError', { skip: 1, times: 1 });   // a SECOND pointer read would fail
-    try { await otherPageSwitchesTo('wsb'); await rmw; await other; await settle(); } finally { off(); fail.pointer = null; errs.restore(); }
-    assert.equal(await Storage.activeWorkspaceId(), 'wsb', 'one read, one answer');
-    assert.deepEqual(ids('ws:wsb:article_claims'), ['claim_new', 'claim_w1', 'claim_w2'], 'wsb keeps both its claims and gains the new one');
-    assert.deepEqual(ids('article_claims'), ['claim_d1'], 'the default workspace neither lost nor gained a claim');
-});
-
-test('single flight: the keystore\'s refresh and a re-render racing it get ONE answer, even a failed one — each record is shown, signed and bundled with its own workspace\'s key', async () => {
-    await reset();
-    await Storage.primaryIdentity.set(TV1.privateKey);
-    const kn = sameEntityInTwoWorkspaces();
-    await LocalKeyManager.refresh();
-    let rerender = null;
-    const off = onPointerChange(() => { rerender = A.getAll(); });
-    const errs = captureErrors();
-    failReads('pointer', 'lastError', { times: 1 });   // the one shared read fails
-    try { await otherPageSwitchesTo('wsb'); await rerender; await settle(); } finally { off(); fail.pointer = null; errs.restore(); }
-    const shown = await rerender;
-    const one = await A.get(E1);
-    const signed = await LocalKeyManager.signEvent(unsignedProfile(), kn);
-    const shipped = (await collectCaseBundle(E1)).entities.find((e) => e.id === E1);
-    assert.equal(await Storage.activeWorkspaceId(), 'default', 'the page took the fallback, consistently (as on main — a named follow-up)');
-    assert.ok(shown[E1].description === 'DEFAULT workspace text' && shown[E1].keypair.pubkey === TV2.pubkey, 'the re-render: the default record with its own key');
-    assert.ok(one.description === 'DEFAULT workspace text' && one.keypair.pubkey === TV2.pubkey, 'get(): the same pair');
-    assert.equal(signed.pubkey, TV2.pubkey, 'signEvent: the default workspace\'s key, for the default workspace\'s record');
-    assert.ok(shipped.description === 'DEFAULT workspace text' && shipped.privkey === TV2.privateKey, 'the case bundle: one workspace\'s record with its own key');
-});
-
-test('a pointer read that started before a switch never fills the cache after it — the page re-reads instead of keeping the old workspace', async () => {
-    await reset();
-    const invalidate = (ws) => {                       // storage.js's own listener (registered first)
-        _store.set('active_workspace', JSON.stringify(ws));
-        _areaListeners[0]({ active_workspace: { newValue: JSON.stringify(ws) } });
-    };
-    invalidate('default');
-    assert.equal(Storage.cachedWorkspaceId(), undefined, 'sanity: the cache is cold');
-    const early = Storage.activeWorkspaceId();         // its read snapshots 'default'…
-    invalidate('wsb');                                  // …and the switch lands before it returns
-    assert.equal(await early, 'default', 'sanity: the early caller got the pointer as it was when it asked');
-    assert.equal(await Storage.activeWorkspaceId(), 'wsb', 'the next caller reads the pointer afresh');
-});
-
-// THE KEYSTORE MAP answers only while the page's pointer names the workspace
-// it was loaded under: a Map kept from before a switch (a failed refresh, or
-// the refresh still in flight) serves no key at all.
-test('the keystore Map answers only for its own workspace: after a switch whose keystore read fails, nothing is shown, signed, bundled or pushed with the previous workspace\'s key', async () => {
-    await reset();
-    await Storage.primaryIdentity.set(TV1.privateKey);
-    const kn = sameEntityInTwoWorkspaces();
-    await LocalKeyManager.refresh();
-    assert.equal(LocalKeyManager.getKey(kn).pubkey, TV2.pubkey, 'sanity: the Map holds the default workspace\'s key');
-    const errs = captureErrors();
-    failReads('keystore', 'lastError', { times: 1 });   // the refresh the switch triggers
-    try { await otherPageSwitchesTo('wsb'); } finally { fail.keystore = null; errs.restore(); }
-    assert.equal(await Storage.activeWorkspaceId(), 'wsb', 'sanity: the page follows the switch');
-    assert.ok(LocalKeyManager.keys.has(kn), 'sanity: the failed refresh kept the previous Map');
-
-    const one = await A.get(E1);
-    const all = await A.getAll();
-    const signErr = await attempt(() => LocalKeyManager.signEvent(unsignedProfile(), kn));
-    const shipped = (await collectCaseBundle(E1)).entities.find((e) => e.id === E1);
-    const { pushed, payloads } = await pushCapture();
-    assert.ok(one.description === 'WSB workspace text' && one.keypair === null, 'get(): wsb\'s record, with NO key — never the default workspace\'s');
-    assert.equal(all[E1].keypair, null, 'getAll(): the same');
-    assert.match(String(signErr && signErr.message), /Key not found/, 'signEvent refuses instead of signing with the default workspace\'s key');
-    assert.ok(shipped && !shipped.privkey, 'the case bundle ships no private key with wsb\'s record');
-    assert.ok(pushed.pushed === 0 && payloads.length === 0, 'the sync push publishes no record with a key');
-    assert.deepEqual(LocalKeyManager.listKeys(), [], 'listKeys serves nothing either');
-
-    await LocalKeyManager.refresh();                   // readable again
-    const again = await A.get(E1);
-    assert.ok(again.description === 'WSB workspace text' && again.keypair.pubkey === TV3.pubkey, 'with wsb\'s keys loaded, wsb\'s record gets its own key');
-});
-
-test('the keystore Map answers only for its own workspace: between this page\'s switch and the refresh it triggers, no key is served', async () => {
-    await reset();
-    const kn = sameEntityInTwoWorkspaces();
-    await LocalKeyManager.refresh();
-    await Storage.setActiveWorkspaceId('wsb');        // the change event is still queued
-    assert.ok(LocalKeyManager.keys.has(kn), 'sanity: the Map still holds the default workspace\'s key');
-    assert.equal(LocalKeyManager.getKey(kn), null, 'getKey serves nothing from the previous workspace');
-    await assert.rejects(() => LocalKeyManager.signEvent(unsignedProfile(), kn), /Key not found/, 'signEvent refuses');
-    await settle();                                    // the event: the Map refreshes under wsb
-    assert.equal(LocalKeyManager.getKey(kn).pubkey, TV3.pubkey, 'then wsb\'s own key');
-});
-
-// A STEP of an operation planned in one workspace never lands in another:
-// a switch from another page mid-operation refuses the rest (nothing is
-// redone in the new workspace — the plan was never read there).
-test('a create that another page\'s switch interrupts after its plan makes nothing — no record and no key in either workspace', async () => {
-    await reset();
-    await Storage.primaryIdentity.set(TV1.privateKey);
-    seed('ws:wsb:entities', { [E2]: row(E2, 'B One') });
-    const wsbBefore = wsbKeys();
-    onRegistryRead(1, () => otherPageSwitchesTo('wsb'));   // create's planning read (the default workspace's)
-    const errs = captureErrors();
-    let err;
-    try { err = await attempt(() => A.create({ name: 'Fresh Person', type: 'person' })); } finally { errs.restore(); }
-    assert.equal(wsbKeys(), wsbBefore, 'wsb gained no record and no key');
-    assert.deepEqual(ids(), [], 'the default workspace gained no record…');
-    assert.deepEqual(Object.keys(readJson('local_keys')), [], '…and no orphan key');
-    assertRefused(err, 'create');
-    assert.equal(err.name, 'StoreRefusedError');
-});
-
-test('a delete that another page\'s switch interrupts never reaches into that workspace: wsb keeps its record AND its key', async () => {
-    await reset();
-    const kn = sameEntityInTwoWorkspaces();
-    await LocalKeyManager.refresh();
-    _registryWriteHook = () => switchNow('wsb');       // lands right on the record delete
-    const errs = captureErrors();
-    let ok;
-    try { ok = await A.delete(E1); } finally { errs.restore(); }
-    await settle();
-    assert.ok(readJson('ws:wsb:entities')[E1], 'wsb\'s record stays');
-    assert.ok(readJson('ws:wsb:local_keys')[kn].privateKey === TV3.privateKey, 'wsb\'s key stays (value not printed)');
-    assert.equal(readJson('entities')[E1], undefined, 'the default record is gone — the delete ran there');
-    assert.ok(readJson('local_keys')[kn], 'its key stays behind (the key delete refused rather than follow the switch; nothing points at it)');
-    assert.equal(ok, true);
-});
-
-test('a pull that another page\'s switch interrupts after its plan installs no key and writes no row — wsb\'s fresher record keeps its own key', async () => {
-    await reset();
-    await Storage.primaryIdentity.set(TV1.privateKey);
-    const kn = sameEntityInTwoWorkspaces({ defaultUpdated: FIXED_TIME_S, wsbUpdated: FIXED_TIME_S + 1000 });
-    await LocalKeyManager.refresh();
-    const pulled = { id: E1, name: 'Shared Name', type: 'person', created: FIXED_TIME_S, updated: FIXED_TIME_S + 500,
-        keypair: { privateKey: TV1.privateKey, pubkey: TV1.pubkey, npub: TV1.npub, nsec: TV1.nsec } };
-    const ev = await syncEvent(pulled, 'ev-mid-switch');   // fresher than default's record, staler than wsb's
-    onRegistryRead(1, () => otherPageSwitchesTo('wsb'));   // the pull's planning read (the default workspace's)
-    const errs = captureErrors();
-    let out;
-    try { out = await pullWith([ev]); } finally { errs.restore(); }
-    assert.ok(readJson('ws:wsb:local_keys')[kn].privateKey === TV3.privateKey, 'wsb\'s key was not replaced (value not printed)');
-    assert.equal(readJson('ws:wsb:entities')[E1].updated, FIXED_TIME_S + 1000, 'wsb\'s record is as it was');
-    assert.ok(readJson('local_keys')[kn].privateKey === TV2.privateKey && readJson('entities')[E1].updated === FIXED_TIME_S,
-        'and the default workspace, where it planned, is untouched too');
-    assert.ok(out.failed === 1 && out.updated === 0 && out.added === 0, 'the pull reports the refusal as a failure');
-});
-
-// RECORDS AND PLANS HELD ACROSS A SWITCH (the verifiers' probes T4, T6–T8 and
-// the case-bundle probe). A record read before another page's switch, a
-// bundle collected across one, an import whose key and record straddle one,
-// and an import judging "is a key installed?" from a Map that has not caught
-// up: each is refused (or judged from storage) — never paired with another
-// workspace's key.
-/** One-shot: `fn` runs after the first raw write of `key` landed, before its callback. */
-function onRawWrite(key, fn) {
-    const orig = localArea.set;
-    localArea.set = function (obj, cb) {
-        if (!(key in obj)) return orig.call(this, obj, cb);
-        localArea.set = orig;
-        const r = orig.call(this, obj, cb);
-        fn();
-        return r;
-    };
-    return () => { const fired = localArea.set === orig; localArea.set = orig; return fired; };
-}
-/** One-shot: `fn` runs after the first read of a key matching `pred` took its snapshot, before the reader sees it. */
-function onKeyRead(pred, fn) {
-    const orig = localArea.get;
-    localArea.get = function (keys, cb) {
-        if (keys === null || ![].concat(keys).some(pred)) return orig.call(this, keys, cb);
-        localArea.get = orig;
-        return orig.call(this, keys, (res) => { Promise.resolve().then(fn).then(() => cb(res)); });
-    };
-    return () => { const fired = localArea.get === orig; localArea.get = orig; return fired; };
-}
-
-test('T7: a record read before a switch is never signed with the key the new workspace holds under the same name — signEvent refuses a key that does not hold the event\'s pubkey', async () => {
-    await reset();
-    const kn = sameEntityInTwoWorkspaces();
-    await otherPageSwitchesTo('wsb');
-    await LocalKeyManager.refresh();
-    const entity = await A.get(E1);                    // wsb's record with wsb's key (TV3)
-    const unsigned = { ...unsignedProfile(), pubkey: entity.keypair.pubkey };   // as buildProfileEvent sets it
-    await otherPageSwitchesTo('default');              // lands during the publish's own awaits
-    await LocalKeyManager.refresh();
-    assert.equal(LocalKeyManager.getKey(kn).pubkey, TV2.pubkey, 'sanity: the Map now serves the default workspace\'s key under that name');
+    const unsigned = { kind: 0, content: '{}', tags: [], created_at: FIXED_TIME_S, pubkey: TV3.pubkey };
     const err = await attempt(() => LocalKeyManager.signEvent(unsigned, kn));
     assert.equal(unsigned.sig, undefined, 'nothing was signed');
     assert.match(String(err && err.message), /Key mismatch: entity:\S+ does not hold the event's pubkey/);
-    const ok = await LocalKeyManager.signEvent({ ...unsignedProfile(), pubkey: TV2.pubkey }, kn);
+    const ok = await LocalKeyManager.signEvent({ kind: 0, content: '{}', tags: [], created_at: FIXED_TIME_S, pubkey: TV2.pubkey }, kn);
     assert.ok(ok.pubkey === TV2.pubkey && await Crypto.verifySignature(ok), 'an event whose pubkey the key holds still signs');
 });
 
-test('T4: a case-bundle import that another page\'s switch interrupts between a row\'s key and its record writes the record nowhere — never beside the other workspace\'s different key', async () => {
-    await reset();
-    await otherPageSwitchesTo('wsb');
-    const kn2 = `entity:${E2}`;
-    seed('entities', { [E2]: row(E2, 'Default E2', { description: 'DEFAULT E2' }) });
-    seed('local_keys', { [kn2]: keyRecord(kn2, TV3) });   // a DIFFERENT key — the conflict the import would refuse
-    const defaultBefore = [_store.get('entities'), _store.get('local_keys')];
-    const bundle = { format: CASE_BUNDLE_FORMAT, version: 1, case_id: E2,
-        entities: [{ ...row(E2, 'Bundle E2', { description: 'BUNDLE E2' }), privkey: TV2.privateKey }] };
-    const unhook = onRawWrite('ws:wsb:local_keys', () => switchNow('default'));
-    let out, err;
-    try { err = await attempt(async () => { out = await importCaseBundle(bundle); }); } finally { assert.ok(unhook(), 'sanity: the switch landed right after the key write'); }
-    await settle();
-    assert.deepEqual([_store.get('entities'), _store.get('local_keys')], defaultBefore, 'the default workspace is untouched: no bundle record beside its different key');
-    assert.equal(readJson('ws:wsb:entities')[E2], undefined, 'and no record in wsb either — the step was refused, not redone');
-    assert.equal(out, undefined, 'no import summary');
-    assert.equal(err && err.name, 'StoreRefusedError');
-});
-
-// Default holds the case and E1 (TV2); wsb holds E1 with TV3. Each switch
-// point lands another page's switch to wsb mid-collection.
-const EC = 'entity_000000000000cafe';
-function seedCaseInTwoWorkspaces() {
-    const kn = sameEntityInTwoWorkspaces();
-    const all = readJson('entities');
-    seed('entities', { ...all, [EC]: row(EC, 'The Case', { type: 'case', keyName: null }) });
-    seed('article_claims', { claim_1: { ...claim('claim_1', 'about the case'), about: [EC, E1] } });
-    return kn;
-}
-for (const [where, arm] of [
-    ['the orbit\'s claims read', () => onKeyRead((k) => k === 'article_claims', () => otherPageSwitchesTo('wsb'))],
-    ['the orbit\'s claims read, there and back', () => onKeyRead((k) => k === 'article_claims', async () => { await otherPageSwitchesTo('wsb'); await otherPageSwitchesTo('default'); })],
-    ['the first registry read', () => { onRegistryRead(1, () => otherPageSwitchesTo('wsb')); return () => _registryHook === null; }],
-    ['the second registry read', () => { onRegistryRead(2, () => otherPageSwitchesTo('wsb')); return () => _registryHook === null; }]
-]) {
-    test(`T6: a case bundle that another page's switch interrupts (${where}) produces no file — never one workspace's records or keys beside another's`, async () => {
-        await reset();
-        seedCaseInTwoWorkspaces();
-        await LocalKeyManager.refresh();
-        const unhook = arm();
-        let out, err;
-        try { err = await attempt(async () => { out = await collectCaseBundle(EC); }); } finally { const fired = unhook(); _registryHook = null; assert.ok(fired, 'sanity: the switch landed mid-bundle'); }
-        assert.equal(out, undefined, 'no bundle (it ships private keys)');
-        assert.equal(err && err.name, 'StoreRefusedError');
-        assert.match(err.message, /workspace changed mid-bundle — no file/);
-    });
-}
-
-test('T6 control: with no switch the case bundle ships each record with its own workspace\'s key', async () => {
-    await reset();
-    seedCaseInTwoWorkspaces();
-    await LocalKeyManager.refresh();
-    const bundle = await collectCaseBundle(EC);
-    assert.equal(bundle.case_id, EC);
-    const e1 = bundle.entities.find((e) => e.id === E1);
-    assert.ok(e1.description === 'DEFAULT workspace text' && e1.privkey === TV2.privateKey, 'the default record with its own key (value not printed)');
-});
-
-test('T8: an import judging "is a key installed?" while the Map has not caught up with a switch never downgrades a keyed entity to foreign, nor adopts a shadow of it', async () => {
-    await reset();
-    const kn = sameEntityInTwoWorkspaces();
-    await LocalKeyManager.refresh();
-    const errs = captureErrors();
-    failReads('keystore', 'lastError', { times: 1 });   // the refresh the switch triggers
-    try { await otherPageSwitchesTo('wsb'); } finally { fail.keystore = null; errs.restore(); }
-    assert.equal(LocalKeyManager.getKey(kn), null, 'sanity: the Map (the default workspace\'s) serves nothing in wsb');
-    const imported = await A.importRecord({ id: E1, name: 'Shared Name', type: 'person', foreign_pubkey: TV1.pubkey });
-    const adopted = await B.importForeign({ name: 'Somebody', type: 'person', pubkey: TV3.pubkey });
-    const w = readJson('ws:wsb:entities');
-    assert.ok(w[E1].keyName === kn && !w[E1].foreign_pubkey, 'wsb\'s E1 keeps its key binding — not downgraded to foreign');
-    assert.equal(imported.id, E1);
-    assert.deepEqual(Object.keys(w), [E1], 'no foreign shadow of wsb\'s own keyed entity was adopted');
-    assert.equal(adopted.id, E1, 'importForeign returns the local keyed entity');
-    assert.ok(readJson('ws:wsb:local_keys')[kn].privateKey === TV3.privateKey, 'wsb\'s key is still stored (value not printed)');
-});
-
-// ABA (the verifiers' last probe): a switch THERE AND BACK around the two
-// imports' key read. The pointer names the planned workspace again by the
-// write, so the pin alone passes, but the key list came from the other
-// workspace. Both imports refuse unless the pointer held still
-// (Storage.workspaceEpoch) from before that read to the write.
-test('ABA: a pinned importRecord whose key read lands in another workspace, the pointer back by its write, writes nothing — never judged from that workspace\'s keys', async () => {
-    await reset();
-    const kn = `entity:${E1}`;
-    seed('entities', { [E1]: row(E1, 'Shared Name', { keyName: null, foreign_pubkey: TV1.pubkey }) });
-    seed('local_keys', { [kn]: keyRecord(kn, TV2) });   // default holds the key (a bundle's importKey just installed it)
-    seed('ws:wsb:local_keys', {});                      // wsb holds none
-    await otherPageSwitchesTo('wsb');
-    const before = _store.get('entities');
-    const unhook = onKeyRead((k) => k === 'ws:wsb:local_keys', () => { switchNow('default'); return settle(); });
-    let err;
-    try { err = await attempt(() => A.importRecord({ id: E1, name: 'Shared Name', type: 'person' }, { workspace: 'default' })); } finally { assert.ok(unhook(), 'sanity: the key read went to wsb'); }
-    await settle();
-    assert.equal(_store.get('entities'), before, 'default\'s record is untouched — not re-written foreign from wsb\'s key list');
-    assert.equal(_store.get('ws:wsb:entities'), undefined, 'and nothing was written into wsb');
-    assert.equal(err && err.name, 'StoreRefusedError');
-    assertRefused(err, 'importRecord');
-    const retried = await A.importRecord({ id: E1, name: 'Shared Name', type: 'person' }, { workspace: 'default' });
-    assert.ok(retried.keyName === kn && !retried.foreign_pubkey, 'with the pointer still, the retry judges from default\'s own keys: keyed');
-});
-
-test('ABA: an importForeign whose key read lands in another workspace, the pointer back by its write, adopts nothing — never a foreign shadow of the page\'s own keyed entity', async () => {
-    await reset();
-    const kn = `entity:${E1}`;
-    seed('entities', { [E1]: row(E1, 'Mine') });
-    seed('local_keys', { [kn]: keyRecord(kn, TV2) });   // default: E1 holds TV2
-    seed('ws:wsb:local_keys', {});                      // wsb holds none
-    _areaListeners[0]({ active_workspace: { newValue: JSON.stringify('default') } });   // storage.js's own listener: a cold cache
-    let unhookKeys = () => false;
-    const unhookPointer = onKeyRead((k) => k === 'active_workspace', async () => {   // the import's pointer read took 'default' ...
-        switchNow('wsb');                                                             // ... another page switches before it returns ...
-        await settle();                                                              // (the keystore's own refresh runs in wsb)
-        unhookKeys = onKeyRead((k) => k === 'ws:wsb:local_keys', () => { switchNow('default'); return settle(); });   // ... and back, around the key read
-    });
-    const before = _store.get('entities');
-    let err;
-    try { err = await attempt(() => A.importForeign({ name: 'Somebody', type: 'person', pubkey: TV2.pubkey })); } finally { assert.ok(unhookPointer() && unhookKeys(), 'sanity: the pointer read and the key read both landed'); }
-    await settle();
-    assert.equal(_store.get('entities'), before, 'no foreign shadow of default\'s own keyed E1 was adopted');
-    assertRefused(err, 'importForeign');
-    const again = await A.importForeign({ name: 'Somebody', type: 'person', pubkey: TV2.pubkey });
-    assert.equal(again.id, E1, 'with the pointer still, the retry returns the local keyed entity');
-});
-
-test('a destructive check on a cold cache adopts the pointer it verified — no fallback read is cached behind it', async () => {
-    await reset();
-    _store.set('active_workspace', JSON.stringify('wsb'));
-    _areaListeners[0]({ active_workspace: { newValue: JSON.stringify('wsb') } });   // storage.js's own listener (registered first): cold, nothing in flight
-    assert.equal(Storage.cachedWorkspaceId(), undefined, 'sanity: the cache is cold');
-    failReads('pointer', 'lastError', { skip: 1 });   // the strict read succeeds; any later pointer read would fail
-    let verified;
-    try { verified = await Storage.verifiedWorkspaceId('probe'); } finally { fail.pointer = null; }
-    assert.equal(verified, 'wsb');
-    assert.equal(await Storage.activeWorkspaceId(), 'wsb', 'the page follows the pointer it just verified');
-});
-
-// ---- 3. destructive wholesale operations verify the page's pointer first ---------
-// Each acts on the page's cached workspace only when a STRICT re-read of the
-// pointer agrees with it; unreadable or different, it refuses with a
-// StoreRefusedError before writing, deleting or producing anything.
-
-const WORKSPACES = { default: { id: 'default', label: 'Default workspace' }, wsb: { id: 'wsb', label: 'B' }, wsc: { id: 'wsc', label: 'C' } };
-function seedThreeWorkspaces() {
-    seed('workspaces', WORKSPACES);
-    seed('entities', { [E1]: row(E1, 'Default One') });
-    seed('article_claims', { d1: { id: 'd1' } });
-    seed('ws:wsb:entities', { [E2]: row(E2, 'B One') });
-    seed('ws:wsb:article_claims', { b1: { id: 'b1' } });
-    seed('ws:wsc:entities', { [EX]: row(EX, 'C One') });
-}
-const storeSnapshot = () => JSON.stringify([..._store.entries()].sort());
 const fromFile = () => backupWith({ entities: JSON.stringify({ [E3]: row(E3, 'From File') }) });
-// Stamped newer than any schema: the version check would refuse it too, after opening
-// the databases — so a pointer refusal proves it came FIRST, before anything opened.
-const newerFile = () => ({ ...fromFile(), dbVersions: { 'xray-archive': 9999 } });
-const DESTRUCTIVE = [
-    ['resetWorkspace', () => resetWorkspace({ idb: NO_IDB })],
-    ['Workspaces.remove', () => Workspaces.remove('wsc', { idb: NO_IDB })],
-    ['applyBackup (replace-all restore)', () => applyBackup(newerFile())],
-    ['mergeBackup', () => mergeBackup(newerFile())],
-    ['collectBackup (export)', () => collectBackup()],
-    ['workspaceBackup (the reset\'s safety file)', () => workspaceBackup()]
-];
 function assertStoreRefused(err, label) {
     assertRefused(err, label);
     assert.equal(err.name, 'StoreRefusedError', `${label}: a typed store refusal (got ${err.name}: ${err.message})`);
-}
-
-for (const [label, run] of DESTRUCTIVE) {
-    test(`${label}: refused, nothing changed, when the page's cached pointer ('default', fallen back) differs from the stored one (wsb)`, async () => {
-        await reset();
-        seedThreeWorkspaces();
-        const errs = captureErrors();
-        try { await cacheFallsBackWhileWsbIsActive(); } finally { errs.restore(); }
-        const before = storeSnapshot();
-        let out;
-        const err = await attempt(async () => { out = await run(); });
-        assert.equal(storeSnapshot(), before, 'storage is byte-for-byte unchanged');
-        assert.equal(out, undefined, 'nothing was produced (no file to download)');
-        assertStoreRefused(err, label);
-    });
-
-    for (const mode of ['lastError', 'throw', 'ffLastError']) {
-        test(`${label}: refused, nothing changed, when the strict pointer read fails (${mode})`, async () => {
-            await reset();
-            seedThreeWorkspaces();
-            assert.equal(await Storage.activeWorkspaceId(), 'default', 'sanity: the cache is warm and right');
-            const before = storeSnapshot();
-            let out, err;
-            failReads('pointer', mode);
-            try { err = await attempt(async () => { out = await run(); }); } finally { fail.pointer = null; }
-            assert.equal(storeSnapshot(), before, 'storage is byte-for-byte unchanged');
-            assert.equal(out, undefined, 'nothing was produced (no file to download)');
-            assertStoreRefused(err, label);
-        });
-    }
-}
-
-test('with the pointer verified (cache == stored == wsb), every destructive operation proceeds — on wsb, and only wsb', async () => {
-    await reset();
-    seedThreeWorkspaces();
-    await otherPageSwitchesTo('wsb');
-    const defaultBefore = [_store.get('entities'), _store.get('article_claims')];
-
-    const exported = await collectBackup();
-    assert.deepEqual(Object.keys(JSON.parse(exported.storage.entities)), [E2], 'the export holds wsb\'s registry');
-    const safety = await workspaceBackup();
-    assert.equal(safety.workspace, 'wsb', 'the safety file names its workspace');
-    assert.deepEqual(Object.keys(safety.data.entities), [E2], 'and holds wsb\'s registry');
-    await mergeBackup(fromFile());
-    assert.deepEqual(ids('ws:wsb:entities'), [E2, E3].sort(), 'the merge accrued into wsb');
-    await applyBackup(backupWith({ entities: JSON.stringify({ [E1]: row(E1, 'Restored') }) }));
-    assert.deepEqual(ids('ws:wsb:entities'), [E1], 'the restore replaced wsb\'s registry');
-    assert.equal(_store.has('ws:wsb:article_claims'), false, 'and its other content');
-    await Workspaces.remove('wsc', { idb: NO_IDB });
-    assert.equal(_store.has('ws:wsc:entities'), false, 'removing wsc deleted its data');
-    const removal = await attempt(() => Workspaces.remove('wsb', { idb: NO_IDB }));
-    assert.match(String(removal && removal.message), /switch away from the active workspace/, 'removing the active workspace is refused');
-    seed('ws:wsb:article_claims', { b2: { id: 'b2' } });
-    await resetWorkspace({ idb: NO_IDB, workspace: safety.workspace });
-    assert.ok(!_store.has('ws:wsb:entities') && !_store.has('ws:wsb:article_claims'), 'the reset cleared wsb');
-    assert.deepEqual([_store.get('entities'), _store.get('article_claims')], defaultBefore, 'the default workspace was never touched');
-});
-
-test('the reset clears exactly the workspace its safety file holds, and refuses any other', async () => {
-    await reset();
-    seedThreeWorkspaces();
-    await otherPageSwitchesTo('wsb');
-    const safety = await workspaceBackup();
-    assert.equal(safety.workspace, 'wsb');
-    assert.deepEqual(safety.data.entities, readJson('ws:wsb:entities'), 'the file holds wsb\'s registry');
-    await otherPageSwitchesTo('wsc');                  // another page switches between the download and the reset
-    const before = storeSnapshot();
-    const err = await attempt(() => resetWorkspace({ idb: NO_IDB, workspace: safety.workspace }));
-    assert.equal(storeSnapshot(), before, 'nothing cleared: this page now verifies wsc, which the file does not hold');
-    assertStoreRefused(err, 'resetWorkspace');
-    await otherPageSwitchesTo('wsb');
-    await resetWorkspace({ idb: NO_IDB, workspace: safety.workspace });
-    assert.equal(_store.has('ws:wsb:entities'), false, 'with the page back on wsb, the reset cleared wsb — the file\'s workspace');
-    assert.ok(_store.has('entities') && _store.has('ws:wsc:entities'), 'and nothing else');
-});
-
-for (const [label, start, expect] of [
-    ['a workspace reset', () => resetWorkspace({ idb: NO_IDB }), /nothing written/],
-    ['a replace-all restore', () => applyBackup(fromFile()), /nothing written/],
-    ['a merge-import', () => mergeBackup(fromFile()), /nothing written/]
-]) {
-    test(`${label} whose workspace is switched while it waits for the locks writes nothing`, async () => {
-        await reset();
-        seedThreeWorkspaces();
-        const before = storeSnapshot();
-        let release;
-        const holding = withEntityStoreLock(() => new Promise((r) => { release = r; }));
-        const running = start();                      // verifies 'default', then waits on the registry lock
-        await settle();
-        await otherPageSwitchesTo('wsb');
-        const afterSwitch = storeSnapshot();
-        release();
-        await holding;
-        const err = await attempt(() => running);
-        assert.notEqual(afterSwitch, before, 'sanity: the switch itself wrote the pointer');
-        assert.equal(storeSnapshot(), afterSwitch, 'nothing was written after the switch — in either workspace');
-        assert.match(String(err && err.message), expect, `${label}: refused`);
-    });
 }
 
 test('the safety backup a reset downloads first refuses on a failed registry read — the reset flow never clears after an empty file', async () => {
@@ -1210,95 +564,10 @@ test('a replace-all restore whose read of current storage fails refuses instead 
     assertStoreRefused(err, 'applyBackup');
 });
 
-// MID-OPERATION: a multi-step destructive operation re-verifies right before
-// each step resolves the workspace (a database open, a key read) in the same
-// microtask chain, so every step acts on the verified workspace or the rest
-// is refused. An IndexedDB transaction hook lands another page's switch in
-// the middle of one database.
-function onIdbTransaction(pred, fn) {
-    const P = globalThis.IDBDatabase.prototype;
-    const orig = P.transaction;
-    let fired = false;
-    P.transaction = function (stores, mode, ...rest) {
-        if (!fired && pred(this.name, mode)) { fired = true; fn(); }
-        return orig.call(this, stores, mode, ...rest);
-    };
-    return () => { P.transaction = orig; return fired; };
-}
-const EVENTS = Array.from((await openEventJournalDb()).objectStoreNames)[0];
-async function putRow(open, store, value) {
-    const db = await open();
-    await new Promise((res, rej) => { const tx = db.transaction(store, 'readwrite'); tx.objectStore(store).put(value); tx.oncomplete = res; tx.onerror = () => rej(tx.error); });
-}
-async function rowKeys(open, store, field) {
-    const db = await open();
-    return new Promise((res) => { const r = db.transaction(store, 'readonly').objectStore(store).getAll(); r.onsuccess = () => res(r.result.map((x) => x[field])); });
-}
-const articleHashes = () => rowKeys(openArchiveDb, 'articles', 'urlHash');
-/** Seed one article in wsb's archive (and come back to the default workspace). */
-async function seedWsbArticle(hash) {
-    await otherPageSwitchesTo('wsb');
-    await putRow(openArchiveDb, 'articles', { urlHash: hash, url: `https://wsb.example/${hash}` });
-    await otherPageSwitchesTo('default');
-}
-
-test('a replace-all restore that another page\'s switch interrupts mid-database stops before the next one — the other workspace\'s databases are untouched', async () => {
-    await reset();
-    seed('entities', { [E1]: row(E1, 'Default One') });
-    await seedWsbArticle('h-wsb-restore');
-    const file = { ...fromFile(), databases: { 'xray-events': { [EVENTS]: [] }, 'xray-archive': { articles: [] } } };
-    const unhook = onIdbTransaction((name, mode) => name === 'xray-events' && mode === 'readwrite', () => switchNow('wsb'));
-    let err;
-    try { err = await attempt(() => applyBackup(file)); } finally { assert.ok(unhook(), 'sanity: the switch landed mid-restore'); }
-    await settle();
-    assert.equal(await Storage.activeWorkspaceId(), 'wsb', 'sanity: the page followed the switch');
-    assert.ok((await articleHashes()).includes('h-wsb-restore'), 'wsb\'s archive was never cleared');
-    assert.deepEqual(ids(), [E3], 'the default workspace\'s storage was restored before the switch');
-    assert.equal(err && err.name, 'StoreRefusedError');
-    assert.match(err.message, /stopped/);
-});
-
-test('a merge-import that another page\'s switch interrupts mid-database merges nothing into the other workspace, and reports what it did not merge', async () => {
-    await reset();
-    seed('entities', { [E1]: row(E1, 'Default One') });
-    const file = { ...fromFile(), databases: { 'xray-events': { [EVENTS]: [] }, 'xray-archive': { articles: [{ urlHash: 'h-merged', url: 'https://merged.example/' }] } } };
-    const unhook = onIdbTransaction((name, mode) => name === 'xray-events' && mode === 'readwrite', () => switchNow('wsb'));
-    let result;
-    try { result = await mergeBackup(file); } finally { assert.ok(unhook(), 'sanity: the switch landed mid-merge'); }
-    await settle();
-    assert.ok(!(await articleHashes()).includes('h-merged'), 'nothing was merged into wsb\'s archive');
-    await otherPageSwitchesTo('default');
-    assert.ok(!(await articleHashes()).includes('h-merged'), 'nor, after the switch, into the default one');
-    assert.ok(ids().includes(E3), 'the storage merge that ran before the switch stands');
-    assert.ok(result.errors.some((e) => e.database === 'xray-archive' && /stopped/.test(e.error)), 'the unmerged database is reported');
-});
-
-test('an export that another page\'s switch interrupts mid-dump produces no file — never one workspace\'s storage beside another\'s databases', async () => {
-    await reset();
-    seed('entities', { [E1]: row(E1, 'Default One') });
-    await otherPageSwitchesTo('wsb');
-    await putRow(openEventJournalDb, EVENTS, { eventId: 'ev-wsb-export', kind: 1, flush: { state: 'done' } });
-    await otherPageSwitchesTo('default');
-    const unhook = onIdbTransaction((name, mode) => name === 'xray-archive' && mode === 'readonly', () => switchNow('wsb'));
-    let out, err;
-    try { err = await attempt(async () => { out = await collectBackup(); }); } finally { assert.ok(unhook(), 'sanity: the switch landed mid-export'); }
-    assert.equal(out, undefined, 'no file');
-    assert.equal(err && err.name, 'StoreRefusedError');
-});
-
-test('the reset\'s safety backup that another page\'s switch interrupts mid-read produces no file — never one naming a workspace it only partly holds', async () => {
-    await reset();
-    seedThreeWorkspaces();
-    onRegistryRead(1, () => otherPageSwitchesTo('wsb'));   // its first key read (the default workspace's registry)
-    let snap, err;
-    try { err = await attempt(async () => { snap = await workspaceBackup(); }); } finally { _registryHook = null; }
-    assert.equal(snap, undefined, 'no safety file, so the Options flow never reaches the reset');
-    assert.equal(err && err.name, 'StoreRefusedError');
-});
-
 test('a reset whose delete fails stops there: the stores after it and every database are left, and it says how far it got', async () => {
     await reset();
-    seedThreeWorkspaces();
+    seed('entities', { [E1]: row(E1, 'Default One') });
+    seed('article_claims', { d1: { id: 'd1' } });
     const deleted = [];
     failReads('remove', 'lastError', { skip: 1, times: 1 });   // the first store clears; the second fails
     let err;
@@ -1309,9 +578,9 @@ test('a reset whose delete fails stops there: the stores after it and every data
     assert.match(String(err && err.message), /clearing local_keys failed after 1 of/);
 });
 
-test('the wholesale writers nest the registry lock inside the keystore lock (restore, reset, removal); the merge takes the registry lock alone', async () => {
+test('the wholesale writers nest the registry lock inside the keystore lock (restore, reset); the merge takes the registry lock alone', async () => {
     await reset();
-    seedThreeWorkspaces();
+    seed('entities', { [E1]: row(E1, 'Default One') });
     const taken = [];
     const locks = { request(name, cb) { taken.push(name); return Promise.resolve().then(() => cb({ name })); } };
     const saved = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
@@ -1321,7 +590,6 @@ test('the wholesale writers nest the registry lock inside the keystore lock (res
         for (const [label, run] of [
             ['applyBackup', () => applyBackup(fromFile())],
             ['mergeBackup', () => mergeBackup(fromFile())],
-            ['Workspaces.remove', () => Workspaces.remove('wsc', { idb: NO_IDB })],
             ['resetWorkspace', () => resetWorkspace({ idb: NO_IDB })]
         ]) {
             taken.length = 0;
@@ -1333,7 +601,7 @@ test('the wholesale writers nest the registry lock inside the keystore lock (res
         else delete globalThis.navigator;
     }
     const nested = ['xray.local_keys', 'xray.entities'];
-    assert.deepEqual(order, { applyBackup: nested, mergeBackup: ['xray.entities'], 'Workspaces.remove': nested, resetWorkspace: nested });
+    assert.deepEqual(order, { applyBackup: nested, mergeBackup: ['xray.entities'], resetWorkspace: nested });
 });
 
 test('a replace-all restore or merge whose raw storage remove or write fails says so — never "restored" over an emptied workspace', async () => {

@@ -26,7 +26,7 @@ function resultOf({ confirmed, successful }) {
 }
 
 test('IDENTITY_KINDS is pinned exactly', () => {
-    assert.deepEqual([...IDENTITY_KINDS], [0, 3, 10002, 30069, 32125, 32126]);
+    assert.deepEqual([...IDENTITY_KINDS], [0, 3, 10002, 30069, 30071, 32125, 32126]);
 });
 
 test('confirmed on the first attempt: ok, no retry', async () => {

@@ -3,6 +3,7 @@
  * Reader typography is optimized for 680px content width. */
 
 :root {
+  color-scheme: dark;
   /* tokens kept in sync with popup/options so the three surfaces share a look */
   --xr-bg: #1a1a1a;
   --xr-surface: #242424;
@@ -25,6 +26,7 @@
 
 @media (prefers-color-scheme: light) {
   :root {
+    color-scheme: light;
     --xr-bg: #fafafa;
     --xr-surface: #ffffff;
     --xr-surface-2: #f3f4f6;
@@ -77,23 +79,6 @@ body {
 .xr-reader__brand {
   font-weight: 700;
   font-size: 14px;
-}
-
-/* The active-case chip — the case this capture and its tags belong to;
-   click opens Settings ▸ Cases */
-.xr-reader__case {
-  max-width: 240px;
-  padding: 2px 10px;
-  border: 1px solid var(--xr-accent);
-  border-radius: 999px;
-  background: var(--xr-surface-2);
-  color: var(--xr-text);
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .xr-reader__modes {
@@ -1069,6 +1054,20 @@ body {
   outline: none;
   border-color: var(--xr-primary);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--xr-primary) 30%, transparent);
+}
+
+.xr-tagger-popover__type-btn--suggested {
+  border-color: var(--xr-primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--xr-primary) 35%, transparent);
+  background: color-mix(in srgb, var(--xr-primary) 16%, transparent);
+}
+
+.xr-tagger-popover__jev-head {
+  padding: 4px 10px 2px;
+  font-size: 11px;
+  font-weight: 600;
+  opacity: 0.72;
+  border-top: 1px solid var(--xr-border);
 }
 
 .xr-tagger-popover__handoff {

@@ -13,6 +13,7 @@ providers.
 
 import json
 import logging
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -98,6 +99,102 @@ def _ffprobe_duration(path: Path) -> Optional[float]:
         return None
 
 
+_JS_RUNTIME_CANDIDATES = (
+    ("deno", "deno"),
+    ("node", "node"),
+    ("bun", "bun"),
+    ("quickjs", "qjs"),
+)
+
+
+def detect_js_runtimes() -> dict:
+    """Return available yt-dlp JS runtimes found on PATH.
+
+    yt-dlp 2026+ defaults `js_runtimes` to `{'deno': {}}` only. On macOS /
+    developer machines where `node` is installed (for X-Ray's build) without
+    `deno`, yt-dlp cannot solve YouTube's n-challenge and YouTube responds
+    with HTTP 403 Forbidden. Detecting every installed runtime unlocks YouTube
+    challenge solving out of the box.
+    """
+    found = {}
+    for name, binary in _JS_RUNTIME_CANDIDATES:
+        resolved = shutil.which(binary)
+        if resolved:
+            found[name] = {"path": resolved}
+    return found or {"deno": {}}
+
+
+def yt_dlp_base_opts(url: str) -> dict:
+    """Shared yt-dlp options for both audio transcription and Blossom archiving."""
+    opts: dict = {
+        "quiet": True,
+        "no_warnings": True,
+        "noplaylist": True,
+        "color": "no_color",
+        "js_runtimes": detect_js_runtimes(),
+        # Allow yt-dlp to download & cache its own SHA3-512-verified YouTube
+        # EJS challenge solver when the optional `yt-dlp-ejs` wheel is absent.
+        "remote_components": ["ejs:github"],
+    }
+    # Cookies are a credential: only for hosts the user named
+    # (TRANSCRIBER_COOKIES_HOSTS, default YouTube) — never for every URL
+    # the widened funnel now admits.  See media_url.cookies_allowed_for.
+    if config.COOKIES_FILE and media_url.cookies_allowed_for(url, config.COOKIES_HOSTS):
+        opts["cookiefile"] = config.COOKIES_FILE
+    return opts
+
+
+_SUBSTACK_PRELOADS_SCRIPT_RE = re.compile(
+    r'<script\b[^>]*\bid=["\']preloads-json["\'][^>]*>(.*?)</script>',
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def extract_substack_preloads_json(webpage: str) -> Optional[str]:
+    """Return raw JSON from Substack's ``<script id="preloads-json">`` tag.
+
+    Substack moved ``window._preloads`` from an inline ``JSON.parse("...")``
+    string literal to ``JSON.parse(document.querySelector(
+    'script#preloads-json[type="application/json"]').textContent)``, breaking
+    yt-dlp's ``SubstackIE._real_extract`` (``Unable to extract json string``)
+    through at least yt-dlp 2026.12.12.
+    """
+    match = _SUBSTACK_PRELOADS_SCRIPT_RE.search(webpage or "")
+    if not match:
+        return None
+    payload = match.group(1).strip()
+    return payload or None
+
+
+def patch_yt_dlp_extractors() -> None:
+    """Apply runtime compatibility shims to yt-dlp extractors (idempotent).
+
+    Kept function-local so importing this module never pulls in ``yt_dlp``.
+    Tries yt-dlp's built-in extraction first, so once upstream yt-dlp ships a
+    fix this shim becomes a harmless no-op.
+    """
+    from yt_dlp.extractor.substack import SubstackIE
+    from yt_dlp.utils import ExtractorError
+
+    if getattr(SubstackIE._search_json, "_xray_substack_preloads_patched", False):
+        return
+
+    orig_search_json = SubstackIE._search_json
+
+    def _patched_search_json(self, start_pattern, string, name, video_id, **kwargs):
+        try:
+            return orig_search_json(self, start_pattern, string, name, video_id, **kwargs)
+        except ExtractorError:
+            if name == "json string" and "_preloads" in str(start_pattern):
+                payload = extract_substack_preloads_json(string)
+                if payload is not None:
+                    return payload
+            raise
+
+    _patched_search_json._xray_substack_preloads_patched = True
+    SubstackIE._search_json = _patched_search_json
+
+
 def download_audio(url: str, tmp_dir: Path, emit: Emit) -> "tuple[dict, Path]":
     """Probe metadata, enforce the duration cap, download bestaudio.
 
@@ -106,14 +203,10 @@ def download_audio(url: str, tmp_dir: Path, emit: Emit) -> "tuple[dict, Path]":
     """
     import yt_dlp
 
+    patch_yt_dlp_extractors()
     emit({"stage": "downloading", "progress": 0.0})
 
-    base_opts = {"quiet": True, "no_warnings": True, "noplaylist": True}
-    # Cookies are a credential: only for hosts the user named
-    # (TRANSCRIBER_COOKIES_HOSTS, default YouTube) — never for every URL
-    # the widened funnel now admits.  See media_url.cookies_allowed_for.
-    if config.COOKIES_FILE and media_url.cookies_allowed_for(url, config.COOKIES_HOSTS):
-        base_opts["cookiefile"] = config.COOKIES_FILE
+    base_opts = yt_dlp_base_opts(url)
 
     with yt_dlp.YoutubeDL(dict(base_opts)) as ydl:
         info = ydl.extract_info(url, download=False)

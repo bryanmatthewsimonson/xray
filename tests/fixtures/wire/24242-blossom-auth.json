@@ -1,0 +1,41 @@
+{
+  "builder": {
+    "fn": "buildBlossomAuthEvent",
+    "module": "src/shared/blossom.js"
+  },
+  "createdAt": 1700000000,
+  "event": {
+    "content": "Upload fixture blob",
+    "created_at": 1700000000,
+    "id": "05c1ed4a9e8295aecd5c1b3e3210f102614df0c4183ef6d651ca4af2c710b528",
+    "kind": 24242,
+    "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+    "sig": "693df0f352d83c5de09b2dadc309505352145caf11d4adf1c6fc3e09321b7398506bcdddaf9556ef32b95c6ca08fbeb58db993ec0f10aed8665c894a532e9969",
+    "tags": [
+      [
+        "t",
+        "upload"
+      ],
+      [
+        "x",
+        "b72b74defaa1ab17ebf90560119da6cf553c510fc493b47b17d19592c8456c6e"
+      ],
+      [
+        "expiration",
+        "1700000600"
+      ]
+    ]
+  },
+  "inputs": {
+    "action": "upload",
+    "content": "Upload fixture blob",
+    "expirationSec": 600,
+    "sha256": "b72b74defaa1ab17ebf90560119da6cf553c510fc493b47b17d19592c8456c6e",
+    "userPubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+  },
+  "kind": 24242,
+  "notes": "BUD-02 ephemeral Blossom HTTP authorization event: base64-encoded in Authorization: Nostr header, never published to relays.",
+  "rebuild": "exact",
+  "shape": "blossom-auth",
+  "signer": "TV1"
+}

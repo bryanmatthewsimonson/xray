@@ -30,6 +30,8 @@ from transcriber.download import (
     _check_duration_after_download,
     _check_duration_before_download,
     _ffprobe_duration,
+    extract_substack_preloads_json,
+    patch_yt_dlp_extractors,
 )
 
 
@@ -156,6 +158,87 @@ class RealBlubrryUrlProbe(unittest.TestCase):
         # This is exactly what download_audio does with `info` before the
         # old code's blanket refusal: no raise means the download proceeds.
         _check_duration_before_download(real_probe_info["duration"], max_duration_s=14400)
+
+
+class SubstackPreloadsCompat(unittest.TestCase):
+    def test_extracts_json_from_preloads_script_tag(self):
+        html = (
+            '<html><head></head><body>'
+            '<script id="preloads-json" type="application/json">'
+            '{"post":{"id":228642507,"type":"podcast","podcast_url":"https://api.substack.com/api/v1/audio/upload/abc/src"}}'
+            '</script>'
+            '<script>window._preloads = JSON.parse(document.querySelector(\'script#preloads-json[type="application/json"]\').textContent)</script>'
+            '</body></html>'
+        )
+        raw = extract_substack_preloads_json(html)
+        self.assertIsNotNone(raw)
+        data = json.loads(raw)
+        self.assertEqual(data["post"]["id"], 228642507)
+
+    def test_returns_none_when_tag_absent_or_empty(self):
+        self.assertIsNone(extract_substack_preloads_json("<html><body>no preloads</body></html>"))
+        self.assertIsNone(
+            extract_substack_preloads_json('<script id="preloads-json" type="application/json">   </script>')
+        )
+
+    def test_patch_yt_dlp_extractors_handles_new_and_legacy_substack_pages(self):
+        try:
+            import yt_dlp
+            from yt_dlp.extractor.substack import SubstackIE
+            from yt_dlp.utils import ExtractorError, js_to_json
+        except ImportError:
+            self.skipTest("yt-dlp not installed in this environment")
+
+        patch_yt_dlp_extractors()
+        patched_fn = SubstackIE._search_json
+        # Idempotent: calling again does not double-wrap.
+        patch_yt_dlp_extractors()
+        self.assertIs(SubstackIE._search_json, patched_fn)
+
+        with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True}) as ydl:
+            ie = SubstackIE(ydl)
+
+            # New Substack format (<script id="preloads-json">): previously raised
+            # "Unable to extract json string".
+            new_html = (
+                '<script type="application/json" id="preloads-json">'
+                '{"post":{"id":228642507,"type":"podcast"}}'
+                '</script>'
+                '<script>window._preloads = JSON.parse(document.querySelector(\'script#preloads-json[type="application/json"]\').textContent)</script>'
+            )
+            extracted = ie._search_json(
+                r'window\._preloads\s*=\s*JSON\.parse\(',
+                new_html,
+                'json string',
+                'libertarian-inflections-and-infections',
+                transform_source=js_to_json,
+                contains_pattern=r'"{(?s:.+)}"',
+            )
+            self.assertEqual(json.loads(extracted)["post"]["id"], 228642507)
+
+            # Legacy inline JSON.parse("...") still works via yt-dlp's original path.
+            legacy_html = '<script>window._preloads = JSON.parse("{\\"post\\":{\\"id\\":42}}")</script>'
+            legacy_extracted = ie._search_json(
+                r'window\._preloads\s*=\s*JSON\.parse\(',
+                legacy_html,
+                'json string',
+                'legacy-post',
+                transform_source=js_to_json,
+                contains_pattern=r'"{(?s:.+)}"',
+            )
+            self.assertEqual(json.loads(legacy_extracted)["post"]["id"], 42)
+
+            # Missing preloads still raises ExtractorError cleanly.
+            with self.assertRaises(ExtractorError):
+                ie._search_json(
+                    r'window\._preloads\s*=\s*JSON\.parse\(',
+                    '<html><body>nothing here</body></html>',
+                    'json string',
+                    'missing-post',
+                    transform_source=js_to_json,
+                    contains_pattern=r'"{(?s:.+)}"',
+                )
+
 
 
 if __name__ == "__main__":

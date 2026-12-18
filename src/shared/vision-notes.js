@@ -48,7 +48,7 @@ function parseAttrs(tag) {
 function refFromImgTag(tag) {
     const attrs = parseAttrs(tag);
     if (attrs['data-xray-figure']) return { ref: 'xray-figure:' + attrs['data-xray-figure'], alt: attrs.alt || '' };
-    const src = attrs.src || '';
+    const src = attrs['data-xray-origin-src'] || attrs.src || '';
     // blob: URLs are session-scoped hydrations — without a figure hash
     // there is nothing durable to fetch or to key a note on.
     if (!src || src.startsWith('blob:')) return null;

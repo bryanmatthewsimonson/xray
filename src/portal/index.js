@@ -31,10 +31,9 @@ import { createImportPanelSwitch } from './import-panel.js';
 import { renderEntityView } from './entity-view.js';
 import { renderCaseView } from './case-view.js';
 import { renderEntityDossierView } from './entity-dossier-view.js';
-import { renderCrossWorkspaceView } from './cross-workspace-view.js';
 import { renderEntityCorpusView } from './entity-corpus-view.js';
-import { Workspaces } from '../shared/identity-profiles.js';
-import { describeActiveContext } from '../shared/case-membership.js';
+import { renderRelaySyncView } from './relay-sync-view.js';
+import { detectLegacyWorkspaces } from '../shared/workspace-consolidation.js';
 import { findingsForEntity } from './forensic-data.js';
 import { loadLocalLedger, reconcile, countLocalOnly, listLocalArtifacts } from './reconcile.js';
 import { getByEventId as journalGetByEventId } from '../shared/event-journal.js';
@@ -44,7 +43,6 @@ import { openArchivedInReader } from './open-archived.js';
 import { createNavStack } from './nav-stack.js';
 import { inspectButton, TIMELINE_HINT } from './row-controls.js';
 import { addMenuOptions, moreMenuOptions, identitySummaryLine } from './header-chrome.js';
-import { resolveActiveCaseRef } from '../shared/case-membership.js';
 import {
     buildAuditIndex, mergeLocalRuns, mergeLocalResolutions, auditsForArticle,
     latestAuditFor, dossierInputsForEntity, computeEntityDossier,
@@ -69,6 +67,7 @@ const state = {
     entityIndex: {},     // pubkey → {entityId, name, type}
     signer: null,        // {method, pubkey, reason}
     relays: [],
+    writeRelays: [],
     records: [],         // [{event, relays}] — raw, pre-dedupe
     items: [],           // library items (deduped, parsed, sorted)
     localArtifacts: [],  // itemized never-published local records
@@ -713,7 +712,8 @@ async function rebroadcastMissing(entry, statusEl) {
         // (publish-gate.js rebroadcastEvent).
         let resp;
         try {
-            resp = { ok: true, results: await rebroadcastEvent(state.relays, row.event) };
+            const targetRelays = state.writeRelays.length ? state.writeRelays : state.relays;
+            resp = { ok: true, results: await rebroadcastEvent(targetRelays, row.event) };
         } catch (err) {
             resp = { ok: false, error: (err && err.message) || null };
         }
@@ -750,6 +750,12 @@ function renderReconPanel() {
         + '.');
     line.classList.toggle('xr-recon__line--warn', s.missing > 0);
     host.appendChild(line);
+    const syncBtn = el('button', 'xr-portal__btn xr-portal__btn--ghost xr-recon__sync-btn', '⇄ Open Relay Sync…');
+    syncBtn.type = 'button';
+    syncBtn.title = 'Pull remote events to this machine or push local/missing items to a target relay';
+    syncBtn.addEventListener('click', () => navigateTo({ name: 'relay-sync' }));
+    line.appendChild(document.createTextNode(' '));
+    line.appendChild(syncBtn);
     host.appendChild(el('div', 'xr-recon__legend',
         'Comments, linked accounts, and entity↔article links have no local publish ledger — '
         + 'they appear from relays only and are never counted as missing.'));
@@ -764,7 +770,14 @@ function renderReconPanel() {
             const row = el('li', 'xr-row');
             const head = el('div', 'xr-row__head');
             head.appendChild(el('span', 'xr-row__kind', entry.source));
-            head.appendChild(el('span', 'xr-row__title', truncate(entry.label, 140)));
+            if (entry.source === 'article' && entry.url) {
+                const link = el('a', 'xr-row__title xr-row__title--link', truncate(entry.label, 140));
+                link.href = '#';
+                link.addEventListener('click', (ev) => { ev.preventDefault(); openArchivedInReader(entry.url); });
+                head.appendChild(link);
+            } else {
+                head.appendChild(el('span', 'xr-row__title', truncate(entry.label, 140)));
+            }
             if (entry.publishedAt) {
                 head.appendChild(el('span', 'xr-row__date',
                     'marked published ' + new Date(entry.publishedAt * 1000).toLocaleString()));
@@ -909,11 +922,12 @@ function closeInspector() {
 let analysisInFlight = false;
 let userEditQueuedDuringAnalysis = false;
 let currentAnalysisToken = null;
+let activeRelaySync = null;
 
 // Display-only background/boot renders: dropped (not queued) during a
 // run — the data is in state and repaints on the next render.
 function scheduleRender() {
-    if (analysisInFlight) return;
+    if (analysisInFlight || state.view.name === 'relay-sync') return;
     render();
 }
 
@@ -989,7 +1003,8 @@ const viewCallbacks = {
     // abandoned run (user navigated away / started a newer run — render()
     // cleared the token) must not clobber the current brief or render to
     // its detached block.
-    isCurrentRun: (token) => token === currentAnalysisToken
+    isCurrentRun: (token) => token === currentAnalysisToken,
+    onSyncComplete: () => { boot(); }
 };
 
 function render() {
@@ -1000,6 +1015,7 @@ function render() {
     analysisInFlight = false;
     userEditQueuedDuringAnalysis = false;
     currentAnalysisToken = null;
+    activeRelaySync = null;
     if (state.view.name === 'entity-dossier') {
         libraryChromeVisible(false);
         renderEntityDossierView($('#xr-view'), {
@@ -1033,11 +1049,16 @@ function render() {
             entityIndex: state.entityIndex,
             callbacks: viewCallbacks
         });
-    } else if (state.view.name === 'cross-workspace') {
-        // 28.6 — the read-only view across workspaces; independent of
-        // the relay corpus, it reads workspace snapshots itself.
+    } else if (state.view.name === 'relay-sync') {
         libraryChromeVisible(false);
-        renderCrossWorkspaceView($('#xr-view'), { callbacks: viewCallbacks });
+        renderRelaySyncView($('#xr-view'), {
+            identities: state.identities,
+            viewers: state.viewers,
+            entityCount: state.entities.length,
+            relays: state.relays,
+            writeRelays: state.writeRelays,
+            callbacks: viewCallbacks
+        }).then((handle) => { if (state.view.name === 'relay-sync') activeRelaySync = handle; });
     } else if (state.view.name === 'case') {
         libraryChromeVisible(false);
         renderCaseView($('#xr-view'), {
@@ -1155,11 +1176,12 @@ async function boot({ full = false } = {}) {
         state.entities = entities;
         state.signer = signer;
         renderIdentityChips();
+        if (activeRelaySync) activeRelaySync.syncKeys(state.identities, state.viewers, state.entities.length);
 
-        const prefs = await Storage.preferences.get() || {};
-        state.relays = Array.isArray(prefs.default_relays) && prefs.default_relays.length > 0
-            ? prefs.default_relays
-            : FALLBACK_RELAYS;
+        const readUrls = await Storage.relays.getReadUrls();
+        const writeUrls = await Storage.relays.getWriteUrls();
+        state.relays = readUrls.length > 0 ? readUrls : (writeUrls.length > 0 ? writeUrls : FALLBACK_RELAYS);
+        state.writeRelays = writeUrls.length > 0 ? writeUrls : state.relays;
         renderFooter();
 
         // Cache first: anything we already hold renders immediately.
@@ -1280,52 +1302,33 @@ async function boot({ full = false } = {}) {
     }
 }
 
-// The active-case switcher in the header (kickoff §4: the active case
-// name always visible). The select's chosen option IS the chip; picking
-// another case runs the same confirmed atomic switch as Options ▸ Cases
-// and reloads. "Manage cases…" routes to Options.
-async function renderCaseSwitcher() {
-    const sel = $('#xr-case-switch');
-    if (!sel) return;
+// Legacy workspaces notice (2026-12-14): hidden unless pre-unification
+// non-default workspaces still sit on disk. Links straight to Settings
+// where the user can consolidate or back them up.
+async function renderLegacyWorkspacesBanner() {
+    const host = $('#xr-legacy-ws-banner');
+    if (!host) return;
     try {
-        const [list, ctx] = await Promise.all([Workspaces.list(), describeActiveContext()]);
-        sel.replaceChildren();
-        for (const ws of list) {
-            const label = ws.id === ctx.wsId
-                ? `🗂 ${ctx.caseName || ctx.wsLabel}${ctx.profileLabel ? ` · ${ctx.profileLabel}` : ''}`
-                : ws.label;
-            const opt = new Option(label, ws.id);
-            if (ws.id === ctx.wsId) opt.selected = true;
-            sel.appendChild(opt);
+        const { workspaces } = await detectLegacyWorkspaces();
+        if (!workspaces.length) {
+            host.hidden = true;
+            clear(host);
+            return;
         }
-        sel.appendChild(new Option('⚙ Manage cases…', '__manage'));
-        sel.dataset.active = ctx.wsId;
-        sel.hidden = false;
-        sel.onchange = async () => {
-            const picked = sel.value;
-            const active = sel.dataset.active;
-            if (picked === '__manage') {
-                sel.value = active;
-                try { chrome.runtime.openOptionsPage(); } catch (_) { /* non-extension context */ }
-                return;
-            }
-            if (picked === active) return;
-            const target = list.find((w) => w.id === picked);
-            if (!confirm(`Switch to "${(target && target.label) || picked}"?\n\nThis moves the storage namespace AND the signing identity together. Reload any other open X-Ray tabs afterwards.`)) {
-                sel.value = active;
-                return;
-            }
-            try {
-                await Workspaces.activate(picked);
-                location.reload();
-            } catch (e) {
-                sel.value = active;
-                setStatus('Switch failed: ' + (e && e.message), true);
-            }
-        };
-    } catch (err) {
-        Utils.error('Case switcher failed', err);
-        sel.hidden = true;
+        clear(host);
+        const names = workspaces.map((w) => w.label).join(', ');
+        host.appendChild(el('span', 'xr-portal__legacy-text',
+            `Legacy case workspaces found (${workspaces.length}: ${names}). `
+            + 'X-Ray now uses one unified archive — consolidate them in Settings ▸ Advanced so nothing is left behind.'));
+        const btn = el('button', 'xr-portal__btn xr-portal__btn--ghost', 'Open Settings…');
+        btn.type = 'button';
+        btn.addEventListener('click', () => {
+            try { chrome.runtime.openOptionsPage(); } catch (_) { /* non-extension context */ }
+        });
+        host.appendChild(btn);
+        host.hidden = false;
+    } catch (_) {
+        host.hidden = true;
     }
 }
 
@@ -1339,12 +1342,12 @@ function importPanels() {
 }
 
 /** Mount the importer a menu value names. onDone reboots the library. */
-function mountImporter(name, host, caseEntityId) {
+function mountImporter(name, host) {
     const onDone = () => { boot(); };
-    if (name === 'transcript') return mountTranscriptImport(host, { caseEntityId, onDone });
-    if (name === 'media') return mountMediaTranscribe(host, { caseEntityId, onDone });
-    if (name === 'book') return mountBookImport(host, { caseEntityId, onDone });
-    if (name === 'urls') return mountUrlImport(host, { caseEntityId, onDone });
+    if (name === 'transcript') return mountTranscriptImport(host, { caseEntityId: null, onDone });
+    if (name === 'media') return mountMediaTranscribe(host, { caseEntityId: null, onDone });
+    if (name === 'book') return mountBookImport(host, { caseEntityId: null, onDone });
+    if (name === 'urls') return mountUrlImport(host, { caseEntityId: null, onDone });
     return undefined;
 }
 
@@ -1356,8 +1359,8 @@ function mountImporter(name, host, caseEntityId) {
 // the default (off) and hide the option even when the user turned it
 // on. Every option mounts through the PR-3 switch, so picking the same
 // entry again closes its panel and a different entry swaps in one
-// click. Imports INHERIT the active case (PR-4).
-async function wireAddMenu(activeCaseId) {
+// click. Header imports enter the unified archive untagged.
+async function wireAddMenu() {
     await loadFlags();
     const sel = $('#xr-add-menu');
     if (!sel) return;
@@ -1368,41 +1371,29 @@ async function wireAddMenu(activeCaseId) {
         sel.appendChild(opt);
     }
     sel.value = '';
-    sel.addEventListener('change', async () => {
+    sel.addEventListener('change', () => {
         const picked = sel.value;
         sel.value = '';
         if (!picked) return;
-        const caseEntityId = await activeCaseId;
         // Named per entry (not a single dynamic call) so the seam guards
         // can see every importer still routes through the switch.
-        if (picked === 'transcript') importPanels().open('transcript', (host) => mountImporter('transcript', host, caseEntityId));
-        else if (picked === 'media') importPanels().open('media', (host) => mountImporter('media', host, caseEntityId));
-        else if (picked === 'book') importPanels().open('book', (host) => mountImporter('book', host, caseEntityId));
-        else if (picked === 'urls') importPanels().open('urls', (host) => mountImporter('urls', host, caseEntityId));
+        if (picked === 'transcript') importPanels().open('transcript', (host) => mountImporter('transcript', host));
+        else if (picked === 'media') importPanels().open('media', (host) => mountImporter('media', host));
+        else if (picked === 'book') importPanels().open('book', (host) => mountImporter('book', host));
+        else if (picked === 'urls') importPanels().open('urls', (host) => mountImporter('urls', host));
     });
 }
 
 function wireChrome() {
-    renderCaseSwitcher();
-    // PR-4 (docs/PORTAL_UX_REVIEW.md A2, maintainer ruling 2026-08-23):
-    // header imports INHERIT the active case. The header announces
-    // "🗂 <caseName>" — chrome asserting a context the actions must
-    // honor. Resolved ONCE per page: a case switch always reloads
-    // (renderCaseSwitcher → location.reload()), so this cannot go
-    // stale. Fails closed to null (unbound workspace = the old
-    // untagged behavior, byte-identical).
-    const activeCaseId = resolveActiveCaseRef()
-        .then((ref) => (ref ? ref.caseId : null))
-        .catch(() => null);
+    renderLegacyWorkspacesBanner();
+    $('#xr-relay-sync').addEventListener('click', () => { navigateTo({ name: 'relay-sync' }); });
     $('#xr-refresh').addEventListener('click', () => { boot(); });
 
     // The importers — one "Add ▾" menu (PR-8). Async because the menu
     // waits for flags; nothing else here depends on it.
-    wireAddMenu(activeCaseId);
+    wireAddMenu();
 
-    // The "⋯" overflow (PR-8): the two actions that are neither daily
-    // nor first-paint. 28.6's read-only cross-workspace graph joins the
-    // nav stack (PR-6); Full resync keeps its clear-then-refetch
+    // The "⋯" overflow (PR-8): Full resync keeps its clear-then-refetch
     // contract and its fail-loud path.
     const more = $('#xr-more-menu');
     for (const o of moreMenuOptions()) {
@@ -1414,9 +1405,11 @@ function wireChrome() {
     more.addEventListener('change', async () => {
         const picked = more.value;
         more.value = '';
-        if (picked === 'cross-ws') {
-            navigateTo({ name: 'cross-workspace' });
-        } else if (picked === 'resync') {
+        if (picked === 'relay-sync') {
+            navigateTo({ name: 'relay-sync' });
+            return;
+        }
+        if (picked === 'resync') {
             if (state.loading) return;
             try {
                 await clearAll();
@@ -1493,8 +1486,13 @@ document.addEventListener('DOMContentLoaded', () => {
     if (dossierMatch) {
         state.view = { name: 'entity-dossier', entityId: dossierMatch[1] };
         render();
+    } else if ((location.hash || '') === '#sync') {
+        state.view = { name: 'relay-sync' };
     }
     // The ready stamp follows the first boot on its resolved path; a throw
     // never stamps (src/shared/smoke-anchors.js — the browser smoke waits).
-    boot().then(() => markReady('portal'));
+    boot().then(() => {
+        if (state.view.name === 'relay-sync') render();
+        markReady('portal');
+    });
 });

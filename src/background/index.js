@@ -28,7 +28,10 @@ import { fetchSubstackPost, fetchSubstackComments } from '../shared/platforms/su
 import { handleScreenshotCapture } from '../shared/screenshot.js';
 import { runAuditModulePass, getLlmConfig, runLensPass, getLensConfig, getCorpusConfig, runExtractPass, runVisionPass, getVisionConfig } from '../shared/llm-client.js';
 import { respondLlmJob, fromExtensionPage } from './llm-jobs.js';
+import { respondBlossom } from './blossom-handlers.js';
+import { respondJev } from './jev-handlers.js';
 import { respondLlmModels } from './llm-models.js';
+import { handleOverlayMessage } from './overlay.js';
 import { putSessionArticle } from '../shared/session-articles.js';
 import { getSourceDocument } from '../shared/archive-cache.js';
 import { MAX_EXTRACT_BYTES, MAX_EXTRACT_PAGES } from '../shared/llm-extract-prompts.js';
@@ -57,6 +60,17 @@ import { transcribeDirectDeepgram, DEEPGRAM_ENGINE_ID } from '../shared/direct-t
         });
     } catch (_) { /* best-effort */ }
 })();
+
+// NIP-42 AUTH responder: when a relay challenges with `["AUTH", challenge]`,
+// sign a kind-22242 ephemeral auth event with the active non-tab signer
+// (Local or NSecBunker). NIP-07 requires a web tab, so it gracefully skips.
+NostrClient.setAuthSigner(async (relayUrl, challenge) => {
+    const method = await Signer.getMethod();
+    if (Signer.methodRequiresPageContext(method)) return null;
+    const pubkey = await Signer.getPublicKey();
+    const unsigned = EventBuilder.buildAuthEvent(relayUrl, challenge, pubkey);
+    return await Signer.signEvent(unsigned);
+});
 
 chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
@@ -805,6 +819,29 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message.type === 'xray:llm:job:status') return respondLlmJob('status', message, sendResponse, sender);
     if (message.type === 'xray:llm:job:find') return respondLlmJob('find', message, sendResponse, sender);
     if (message.type === 'xray:llm:job:ack') return respondLlmJob('ack', message, sendResponse, sender);
+
+    // Extension pages → worker: Blossom binary media archiving (Slice B.1).
+    if (message.type === 'xray:blossom:config') return respondBlossom('config', message, sendResponse, sender);
+    if (message.type === 'xray:blossom:probe') return respondBlossom('probe', message, sendResponse, sender);
+    if (message.type === 'xray:blossom:prepare') return respondBlossom('prepare', message, sendResponse, sender);
+    if (message.type === 'xray:blossom:status') return respondBlossom('status', message, sendResponse, sender);
+    if (message.type === 'xray:blossom:head') return respondBlossom('head', message, sendResponse, sender);
+    if (message.type === 'xray:blossom:upload') return respondBlossom('upload', message, sendResponse, sender);
+    if (message.type === 'xray:blossom:cancel') return respondBlossom('cancel', message, sendResponse, sender);
+    if (message.type === 'xray:blossom:uploadBlob') return respondBlossom('uploadBlob', message, sendResponse, sender);
+    if (message.type === 'xray:blossom:mirror') return respondBlossom('mirror', message, sendResponse, sender);
+    if (message.type === 'xray:blossom:syncServers') return respondBlossom('syncServers', message, sendResponse, sender);
+    // Extension pages → worker: TypeSafe Jev fast classification (Slices J.1–J.6).
+    if (message.type === 'xray:jev:config') return respondJev('config', message, sendResponse, sender);
+    if (message.type === 'xray:jev:ping') return respondJev('ping', message, sendResponse, sender);
+    if (message.type === 'xray:jev:triage') return respondJev('triage', message, sendResponse, sender);
+    if (message.type === 'xray:jev:resolve-entities') return respondJev('resolve-entities', message, sendResponse, sender);
+    if (message.type === 'xray:jev:classify-entity') return respondJev('classify-entity', message, sendResponse, sender);
+    if (message.type === 'xray:jev:citation-roles') return respondJev('citation-roles', message, sendResponse, sender);
+    if (message.type === 'xray:jev:hygiene-scan') return respondJev('hygiene-scan', message, sendResponse, sender);
+    if (message.type === 'xray:jev:detect-sponsors') return respondJev('detect-sponsors', message, sendResponse, sender);
+    if (message.type === 'xray:jev:cleanup-scan') return respondJev('cleanup-scan', message, sendResponse, sender);
+    if (message.type === 'xray:jev:vision-triage') return respondJev('vision-triage', message, sendResponse, sender);
     if (message.type === 'xray:llm:corpus-config') {
         getCorpusConfig().then(
             (cfg) => sendResponse({ ok: true, ...cfg }),
@@ -1328,6 +1365,22 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return true; // async
     }
 
+    // Inline & YouTube overlay + Circle Sync + Doorbell handlers.
+    if (message.type === 'xray:overlay:lookup'
+        || message.type === 'xray:overlay:card'
+        || message.type === 'xray:overlay:pull'
+        || message.type === 'xray:overlay:incorporate'
+        || message.type === 'xray:overlay:note:save'
+        || message.type === 'xray:overlay:note:delete'
+        || message.type === 'xray:overlay:openInSidePanel'
+        || message.type === 'xray:overlay:openReader'
+        || message.type === 'xray:overlay:syncCircle') {
+        handleOverlayMessage(message, sender)
+            .then(sendResponse)
+            .catch(() => sendResponse({ ok: false, error: 'overlay handler error' }));
+        return true; // async
+    }
+
     sendResponse({ ok: false, error: 'unknown message type' });
     return false;
 });
@@ -1337,10 +1390,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 // ------------------------------------------------------------------
 
 chrome.commands?.onCommand.addListener((command) => {
-    // The manifest command id stays `xray:toggle` so existing user key
-    // bindings survive; it now triggers a capture rather than a toggle.
-    if (command !== 'xray:toggle') return;
-    captureActiveTab();
+    if (command === 'xray:toggle') { captureActiveTab(); return; }
+    if (command === 'xray:overlay:addNote') {
+        chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+            if (tabs && tabs[0] && tabs[0].id != null) {
+                chrome.tabs.sendMessage(tabs[0].id, { type: 'xray:overlay:addNote' }).catch(() => {});
+            }
+        });
+    }
 });
 
 // ------------------------------------------------------------------

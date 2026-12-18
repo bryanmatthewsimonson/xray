@@ -437,6 +437,7 @@ The project's obligations to strangers consuming its events:
 | 30043 | retired | evidence — never reuse |
 | 30068, 30069 | active | CaseBrief, OwnedKeys |
 | 30070 | active | ExtractionAnalysis (MA.6 — user-signed, whole-unit disclosure) |
+| 30071 | active | EntityRecord (primary-signed addressable entity record; single-pubkey private-relay compatible) |
 | 30078, 32125, 32126 | active | entity-sync, entity↔article, platform accounts |
 
 The table covers the kinds this project defines, reserves, or has

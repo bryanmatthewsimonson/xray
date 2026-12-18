@@ -5,33 +5,52 @@
 // and holds the key — this page only renders what comes back.
 
 import {
-    LLM_MODELS, LLM_DISCOVERED_MODELS_STORAGE, newerThanRoster, resolveModel
+    LLM_MODELS, LLM_PROVIDER_LABELS, LLM_DISCOVERED_MODELS_STORAGE,
+    newerThanRoster, resolveModel
 } from '../shared/llm-prompts.js';
 
 const browserApi = (typeof browser !== 'undefined' && browser.runtime) ? browser : chrome;
 
+export const LATEST_GROUP_LABEL = 'Latest';
 export const NEWER_GROUP_LABEL = 'Newer — not yet verified with X-Ray';
 
-/** The picker as data: the roster in order, then the newer models. */
+export function olderGroupLabel(provider) {
+    return `Older — ${LLM_PROVIDER_LABELS[provider] || 'Anthropic'}`;
+}
+
+/**
+ * The picker as data: all latest models from every provider together at
+ * the top, followed by older models grouped by company, then any newly
+ * discovered account models.
+ */
 export function pickerEntries(discovered) {
+    const latest = LLM_MODELS
+        .filter((m) => m.latest)
+        .map((m) => ({ group: LATEST_GROUP_LABEL, id: m.id, label: m.label }));
+    const older = LLM_MODELS
+        .filter((m) => !m.latest)
+        .map((m) => ({ group: olderGroupLabel(m.provider), id: m.id, label: m.label }));
     return [
-        ...LLM_MODELS.map((m) => ({ group: null, id: m.id, label: m.label })),
+        ...latest,
+        ...older,
         ...discovered.map((m) => ({ group: NEWER_GROUP_LABEL, id: m.id, label: m.label }))
     ];
 }
 
 function render(sel, discovered, selected) {
     sel.textContent = '';
-    let group = null;
+    const groups = new Map();
     for (const e of pickerEntries(discovered)) {
         const opt = document.createElement('option');
         opt.value = e.id;
         opt.textContent = e.label;
         if (!e.group) { sel.appendChild(opt); continue; }
+        let group = groups.get(e.group);
         if (!group) {
             group = document.createElement('optgroup');
             group.label = e.group;
             sel.appendChild(group);
+            groups.set(e.group, group);
         }
         group.appendChild(opt);
     }
@@ -78,8 +97,10 @@ export async function refreshModelPicker() {
     }
     if (res && res.ok) {
         render(sel, newerThanRoster(res.models), sel.value);
-        setStatus('');
+        setStatus(Array.isArray(res.warnings) && res.warnings.length
+            ? `Some model lists couldn't be refreshed: ${res.warnings.join(' ')}`
+            : '');
     } else {
-        setStatus(`Couldn't check your Anthropic account for newer models: ${(res && res.error) || 'no response'}`);
+        setStatus(`Couldn't check your provider account for newer models: ${(res && res.error) || 'no response'}`);
     }
 }

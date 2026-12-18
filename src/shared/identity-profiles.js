@@ -27,21 +27,19 @@ import { Storage } from './storage.js';
 import { Crypto } from './crypto.js';
 import { withKeyStoreLock } from './local-key-manager.js';
 import { withEntityStoreLock } from './entity-model.js';
-import { StoreRefusedError } from './workspace-keys.js';
 
 const PROFILES_KEY = 'identity_profiles';
 const HEX64 = /^[0-9a-f]{64}$/;
 
-// What "Start fresh workspace" clears — every store that holds captured
-// or authored CONTENT. The list itself moved to workspace-keys.js
-// (Phase 28.1) so storage.js can namespace these keys per workspace
-// without an import cycle; re-exported here under the historical name
-// so every existing import and pin test keeps working.
+// What "Reset archive data" clears — every store that holds captured
+// or authored CONTENT. The list lives in workspace-keys.js so
+// backup.js can share it without an import cycle; re-exported here
+// under the historical name so every existing import and pin test
+// keeps working.
 import {
     WORKSPACE_CONTENT_KEYS,
     WORKSPACE_DATABASES as WS_DATABASES,
-    DERIVED_CACHE_DATABASES as WS_DERIVED_CACHES,
-    workspaceDbName
+    DERIVED_CACHE_DATABASES as WS_DERIVED_CACHES
 } from './workspace-keys.js';
 
 export const WORKSPACE_CLEAR_KEYS = WORKSPACE_CONTENT_KEYS;
@@ -56,8 +54,13 @@ export const WORKSPACE_KEEP_KEYS = Object.freeze([
     'xr_signing_state',         // last-detected NIP-07 state
     'xray:flags',               // feature-flag overrides
     'xray:llm:key',             // Anthropic key (never exported)
+    'xray:llm:openai_key',      // OpenAI key (never exported)
+    'xray:llm:gemini_key',      // Google Gemini key (never exported)
     'xray:llm:model',
     'xray:llm:suggest_kinds',   // llm-prompts.js LLM_SUGGEST_KINDS_STORAGE
+    'xray:jev:key',             // TypeSafe Jev key (never exported)
+    'xray:jev:model',           // jev-config.js JEV_MODEL_STORAGE
+    'xray:jev:auto_triage',     // jev-config.js JEV_AUTO_TRIAGE_STORAGE
     'xray:transcriber:port',    // transcriber-client.js — companion port
     'xray:transcriber:token',   // optional companion shared secret
     'xray:lmstudio:url',        // transcriber-client.js — loopback-pinned
@@ -211,26 +214,22 @@ export const IdentityProfiles = {
  * absent (its module forbids export).
  */
 export async function workspaceBackup() {
-    const workspace = await Storage.verifiedWorkspaceId('workspaceBackup');
-    const snapshot = { format: 'xray-workspace-backup', exported_at: new Date().toISOString(), workspace, data: {} };
+    const snapshot = { format: 'xray-workspace-backup', exported_at: new Date().toISOString(), data: {} };
     const keys = [...WORKSPACE_CLEAR_KEYS, 'preferences', 'local_primary_identity', 'identity_profiles'];
-    for (const key of keys) {   // each read right after a re-check: ONE workspace in the file, or no file
-        if (await Storage.verifiedWorkspaceId('workspaceBackup') !== workspace) throw new StoreRefusedError('workspaceBackup: the workspace changed mid-backup — no file, nothing written');
+    for (const key of keys) {
         snapshot.data[key] = await Storage.getStrict(key, null);
     }
     return snapshot;
 }
 
 /**
- * Clear the workspace content stores + IndexedDB caches. Keeps
+ * Clear the archive content stores + IndexedDB caches. Keeps
  * everything in WORKSPACE_KEEP_KEYS untouched. `idb` is injectable for
  * tests; defaults to the global indexedDB when present.
  *
  * @returns {{cleared: string[], databases: string[]}}
  */
-export async function resetWorkspace({ idb, workspace } = {}) {   // `workspace`: the one its safety file holds
-    const ws = await Storage.verifiedWorkspaceId('resetWorkspace');   // JOURNAL 2026-09-25
-    if (workspace !== undefined && workspace !== ws) throw new StoreRefusedError(`resetWorkspace: the safety backup holds workspace "${workspace}", not "${ws}" — nothing written`);
+export async function resetWorkspace({ idb } = {}) {
     const cleared = [];
     // The content keys include `local_keys`: clear them under the
     // keystore lock, so a key write in flight on another page cannot
@@ -238,7 +237,6 @@ export async function resetWorkspace({ idb, workspace } = {}) {   // `workspace`
     // 2026-09-24), `entities` likewise; nothing inside calls either's writer.
     await withKeyStoreLock(() => withEntityStoreLock(async () => {
         for (const key of WORKSPACE_CLEAR_KEYS) {
-            if (await Storage.verifiedWorkspaceId('resetWorkspace').then((now) => now !== ws, () => true)) throw new Error(`resetWorkspace: the workspace changed or became unreadable — ${cleared.length ? `stopped after ${cleared.length} stores` : 'nothing written'}`);
             if (await Storage.delete(key) === false) throw new Error(`resetWorkspace: clearing ${key} failed after ${cleared.length} of ${WORKSPACE_CLEAR_KEYS.length} stores`);
             cleared.push(key);
         }
@@ -246,135 +244,13 @@ export async function resetWorkspace({ idb, workspace } = {}) {   // `workspace`
     const databases = [];
     const factory = idb || (typeof indexedDB !== 'undefined' ? indexedDB : null);
     if (factory && typeof factory.deleteDatabase === 'function') {
-        // Content databases AND the derived caches, under the ACTIVE
-        // workspace's on-disk names (28.1 — a reset clears only the
-        // workspace it runs in). A delete request with another X-Ray
-        // tab holding the DB open completes only when that tab closes —
-        // best-effort here, and the options UI tells the user to close
-        // other X-Ray tabs.
-        for (const base of [...WORKSPACE_DATABASES, ...DERIVED_CACHE_DATABASES]) {
-            const name = workspaceDbName(base, ws);
+        // Content databases AND the derived caches. A delete request
+        // with another X-Ray tab holding the DB open completes only
+        // when that tab closes — best-effort here, and the options UI
+        // tells the user to close other X-Ray tabs.
+        for (const name of [...WORKSPACE_DATABASES, ...DERIVED_CACHE_DATABASES]) {
             try { factory.deleteDatabase(name); databases.push(name); } catch (_) { /* best-effort */ }
         }
     }
     return { cleared, databases };
 }
-
-// ------------------------------------------------------------------
-// Case-bound workspaces (Phase 28.1 — CASE_BOUND_WORKSPACES_KICKOFF §2,
-// §7 decisions 2026-07-19). The registry and pointer live OUTSIDE the
-// namespace by construction ('workspaces' / 'active_workspace' are not
-// workspace-content keys). Activation moves the namespace pointer AND
-// the bound signing identity together — the atomic switch whose absence
-// caused both §1 incidents. The UI (28.1b) owns confirms and reloads.
-// ------------------------------------------------------------------
-
-export const WORKSPACES_KEY = 'workspaces';
-
-function nowSec() { return Math.floor(Date.now() / 1000); }
-
-/**
- * The health of a workspace's identity binding against a profiles
- * snapshot: 'unbound' (no binding), 'bound' (profile present), or
- * 'missing' — bound to a profile the registry no longer holds, the
- * dangling state a profile delete or a backup restore leaves behind
- * (2026-07-20 incident: a restore REPLACES `identity_profiles`, so
- * every workspace bound to a profile absent from the backup dangles).
- * Pure; the Options repair UI and its tests share this predicate so
- * the display can never drift from the check activate() performs.
- */
-export function identityBindingState(ws, profiles) {
-    const pk = ws && ws.identity_pubkey;
-    if (!pk) return 'unbound';
-    return (profiles && profiles[pk]) ? 'bound' : 'missing';
-}
-
-export const Workspaces = {
-    async getAll() {
-        return await Storage.get(WORKSPACES_KEY, null) || {};
-    },
-
-    /** Ensure the registry exists — the default workspace is minted on
-     *  first touch, so every existing install has one (bindings null
-     *  until the user sets them; §7 Q3's retro-bind is a UI confirm). */
-    async ensure() {
-        const all = await Workspaces.getAll();
-        if (!all.default) {
-            all.default = {
-                id: 'default', label: 'Default workspace',
-                case_entity_id: null, identity_pubkey: null, created: nowSec()
-            };
-            await Storage.set(WORKSPACES_KEY, all);
-        }
-        return all;
-    },
-
-    async list() {
-        const all = await Workspaces.ensure();
-        return Object.values(all).sort((a, b) => (a.created || 0) - (b.created || 0));
-    },
-
-    /** The ACTIVE workspace's registry record (default when the
-     *  pointer names a deleted/unknown id). */
-    async active() {
-        const all = await Workspaces.ensure();
-        const id = await Storage.activeWorkspaceId();
-        return all[id] || all.default;
-    },
-
-    /** Create a workspace with a RANDOM id (§7 Q1: never collides with
-     *  entity-id derivation; outlives a renamed/retyped case anchor). */
-    async create({ label, caseEntityId = null, identityPubkey = null } = {}) {
-        const clean = normalizeLabel(label);
-        const all = await Workspaces.ensure();
-        const id = 'ws_' + Crypto.bytesToHex(globalThis.crypto.getRandomValues(new Uint8Array(8)));
-        all[id] = {
-            id, label: clean,
-            case_entity_id: caseEntityId, identity_pubkey: identityPubkey, created: nowSec()
-        };
-        await Storage.set(WORKSPACES_KEY, all);
-        return all[id];
-    },
-
-    /** Patch label/bindings. Id is immutable. */
-    async update(id, patch = {}) {
-        const all = await Workspaces.ensure();
-        const ws = all[id];
-        if (!ws) throw new Error(`Workspace not found: ${id}`);
-        if (patch.label != null) ws.label = normalizeLabel(patch.label);
-        if ('caseEntityId' in patch) ws.case_entity_id = patch.caseEntityId || null;
-        if ('identityPubkey' in patch) ws.identity_pubkey = patch.identityPubkey || null;
-        await Storage.set(WORKSPACES_KEY, all);
-        return ws;
-    },
-
-    /** Activate: switch the bound signing identity (when bound) and the
-     *  storage namespace together. A bound-but-missing profile refuses —
-     *  activating without its identity would publish the workspace's
-     *  content under the wrong key. Callers reload X-Ray pages after. */
-    async activate(id) {
-        const all = await Workspaces.ensure();
-        const ws = all[id];
-        if (!ws) throw new Error(`Workspace not found: ${id}`);
-        if (ws.identity_pubkey) {
-            await IdentityProfiles.activate(ws.identity_pubkey);
-        }
-        await Storage.setActiveWorkspaceId(id);
-        return ws;
-    },
-
-    /** Delete a workspace's registry row + all its data. Refuses the
-     *  default and the active workspace (Storage enforces both too).
-     *  The UI owns §7 Q2's typed confirm + backup-first. */
-    async remove(id, { idb } = {}) {
-        const all = await Workspaces.ensure();
-        if (!all[id]) throw new Error(`Workspace not found: ${id}`);
-        // Its `ws:<id>:local_keys` goes too — under the keystore lock,
-        // like the reset above, so a key write still in flight for that
-        // workspace lands before the delete, never after it.
-        const result = await withKeyStoreLock(() => withEntityStoreLock(() => Storage.removeWorkspaceData(id, { idb })));
-        delete all[id];
-        await Storage.set(WORKSPACES_KEY, all);
-        return result;
-    }
-};

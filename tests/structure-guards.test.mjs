@@ -239,7 +239,7 @@ test('rule 2: bundle reach — nostr-client.js only in allowlisted bundles, neve
 // (`/\/p\//` reads as a line comment, `/"/g` as a string); every extra
 // hit was verified by eye as a real `document.`/`window.` reference.
 const DOM_RX = /(?<![\w$.])(document|window)\s*[.[]|(?<![\w$.])globalThis\s*\.\s*(document|window)\b|(?<![\w$.])(document|window)\s*(?:\?\.|instanceof|===|!==|==|!=)|typeof\s+(document|window)\b/g;
-const SURFACES = ['content', 'background', 'options', 'sidepanel', 'reader', 'portal', 'network'];
+const SURFACES = ['content', 'background', 'options', 'sidepanel', 'reader', 'portal', 'network', 'overlay'];
 const DOM_ALLOW = {
     'src/shared/content-detector.js':            { maxCount: 31, allowedBundles: ['content'] },          // URL+DOM detection (:9-10, :60-62, :100-151)
     'src/shared/content-extractor.js':           { maxCount: 52, allowedBundles: SURFACES },             // LATENT: DOM readers (:145-:1431) bundled into the worker via event-builder.js:13 — split them out
@@ -259,7 +259,7 @@ const DOM_ALLOW = {
     'src/shared/metadata/anchor-capture.js':     { maxCount: 2,  allowedBundles: ['sidepanel', 'reader'] }, // typeof-guarded (:199)
     'src/shared/quote-grounding.js':             { maxCount: 1,  allowedBundles: ['background', 'options', 'sidepanel', 'reader', 'portal'] }, // FALSE POSITIVE: local `const window` at :234 — rename it and drop this entry
     'src/shared/screenshot.js':                  { maxCount: 1,  allowedBundles: ['content', 'background'] }, // :63 devicePixelRatio, documented dual-context split
-    'src/shared/smoke-anchors.js':               { maxCount: 1,  allowedBundles: ['options', 'sidepanel', 'reader', 'portal', 'network'] }, // :29 try/catch no-op
+    'src/shared/smoke-anchors.js':               { maxCount: 1,  allowedBundles: ['options', 'sidepanel', 'reader', 'portal', 'network', 'overlay'] }, // :29 try/catch no-op
     'src/shared/utils.js':                       { maxCount: 2,  allowedBundles: SURFACES }              // :45 the `typeof document` worker guard + :53 escapeHtml's guarded createElement
 };
 
@@ -301,8 +301,19 @@ const HANDLERS_BACKGROUND = [
     'xray:scholar:fetch', 'xray:scholar:crossref', 'xray:media:lookup', 'xray:screenshot:capture',
     'xray:archive:reconstruct', 'xray:relay:query', 'xray:relay:publish', 'xray:notify',
     'xray:llm:job:start', 'xray:llm:job:status', 'xray:llm:job:find', 'xray:llm:job:ack',   // #374 LLM jobs (eight passes since 2026-09-25)
+    'xray:blossom:config', 'xray:blossom:probe', 'xray:blossom:prepare', 'xray:blossom:status',
+    'xray:blossom:head', 'xray:blossom:upload', 'xray:blossom:cancel', 'xray:blossom:uploadBlob',
+    'xray:blossom:mirror', 'xray:blossom:syncServers',   // Slices B.1–B.4 Blossom media & asset archiving
+    'xray:jev:config', 'xray:jev:ping', 'xray:jev:triage',   // Slices J.1–J.2 TypeSafe Jev fast classification
+    'xray:jev:resolve-entities', 'xray:jev:classify-entity', // Slice J.3 semantic entity resolution & manual tagging
+    'xray:jev:citation-roles', 'xray:jev:hygiene-scan',      // Slice J.4 outbound citation roles & registry hygiene
+    'xray:jev:detect-sponsors',                              // Slice J.5 SponsorBlock + Jev sponsor detection
+    'xray:jev:cleanup-scan', 'xray:jev:vision-triage',       // Slice J.6 ad/boilerplate cleanup & Vision pre-triage
+    'xray:overlay:lookup', 'xray:overlay:card', 'xray:overlay:pull',
+    'xray:overlay:incorporate', 'xray:overlay:note:save', 'xray:overlay:note:delete',
+    'xray:overlay:openInSidePanel', 'xray:overlay:openReader', 'xray:overlay:syncCircle'
 ];
-const HANDLERS_CONTENT = ['xray:capture', 'xray:capture:transcribe', 'xray:getPubkey', 'xray:sign'];
+const HANDLERS_CONTENT = ['xray:capture', 'xray:capture:transcribe', 'xray:overlay:addNote', 'xray:getPubkey', 'xray:sign'];
 const FORWARD_PREFIX = 'xray:forward:';   // background/index.js:479 wildcard; ROAD_TO_1_0 K4 open, single sender options/index.js:1863
 const ORPHAN_HANDLERS = ['xray:scholar:crossref'];   // background/index.js:1207 — no send site (crossref.js:10 says "see the wiring notes")
 // Trailing [.:-] trimmed, like the census. Non-message classes: storage keys/prefixes, menu ids, the KDF domain, the command id.
@@ -312,7 +323,8 @@ const NON_MESSAGE_LITERALS = [
     'xray:diagnostics',                  // shared/diagnostics.js:25; backup.js:121,125
     'xray:flags',                        // shared/metadata/feature-flags.js:11,21 + readers
     'xray:lensread',                     // session prefix — shared/lens-engine.js:339
-    'xray:llm:key', 'xray:llm:model', 'xray:llm:suggest_kinds',   // shared/llm-prompts.js:116,117,258
+    'xray:llm:key', 'xray:llm:openai_key', 'xray:llm:gemini_key',
+    'xray:llm:model', 'xray:llm:suggest_kinds',   // shared/llm-prompts.js
     'xray:llm:discovered_models',        // shared/llm-prompts.js:149 (the account's newer models, JOURNAL 2026-09-29)
     'xray:lmstudio:url', 'xray:lmstudio:model',                    // shared/transcriber-client.js:43,44
     'xray:options:backup-report',        // options/index.js:1163
@@ -324,7 +336,9 @@ const NON_MESSAGE_LITERALS = [
     'xray:open-network', 'xray:open-pdf', 'xray:open-settings', 'xray:capture-tips', 'xray:separator-1', // :168
     'xray:platform-account:v1',          // KDF domain — shared/identity/platform-account.js:52
     'xray:toggle',                       // COMMAND ID — manifest.json; compared at background/index.js:1405
-    'xray:llm-job'                       // local prefix — shared/llm-jobs.js:51 (#374 LLM job records)
+    'xray:llm-job',                      // local prefix — shared/llm-jobs.js:51 (#374 LLM job records)
+    'xray:blossom:servers', 'xray:blossom:quality', 'xray:blossom:job',   // shared/blossom.js (Slice B.1 Blossom archiving)
+    'xray:jev:key', 'xray:jev:model', 'xray:jev:auto_triage', 'xray:jev:triage-cache'   // shared/jev-config.js (Slices J.1–J.2)
 ];
 const HANDLERS = new Set([...HANDLERS_BACKGROUND, ...HANDLERS_CONTENT]);
 const LITERAL_RX = /xray:[A-Za-z0-9:_.-]+/g;

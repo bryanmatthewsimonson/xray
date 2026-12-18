@@ -149,3 +149,31 @@ test('reconstructPlatformAccount: picks up linkedEntityPubkey (inverse)', async 
   const backNone = EventBuilder.reconstructPlatformAccount(EventBuilder.buildPlatformAccountEvent(rec, USER));
   assert.equal(backNone.linkedEntityPubkey, null);
 });
+
+test('reconstructPlatformAccount: supports legacy nostr-article-capture 32126 without account-id', () => {
+  const acctPk = 'd'.repeat(64);
+  const legacyEvt = {
+    kind: 32126,
+    pubkey: USER,
+    created_at: 1743000000,
+    tags: [
+      ['d', 'pacct_abcdef0123456789'],
+      ['p', acctPk, '', 'account'],
+      ['account-username', '@elonmusk'],
+      ['account-platform', 'twitter'],
+      ['r', 'https://x.com/elonmusk'],
+      ['linked-entity', 'entity_xyz'],
+      ['client', 'nostr-article-capture']
+    ],
+    content: ''
+  };
+  const back = EventBuilder.reconstructPlatformAccount(legacyEvt);
+  assert.ok(back, 'legacy NAC 32126 reconstructed without account-id');
+  assert.equal(back.key, 'pacct_abcdef0123456789');
+  assert.equal(back.accountPubkey, acctPk);
+  assert.equal(back.platform, 'twitter');
+  assert.equal(back.stableId, 'elonmusk');
+  assert.equal(back.handle, '@elonmusk');
+  assert.equal(back.profileUrl, 'https://x.com/elonmusk');
+  assert.equal(back.linkedEntityId, 'entity_xyz');
+});

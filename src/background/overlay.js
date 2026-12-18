@@ -1,0 +1,892 @@
+// Inline & YouTube Overlay — background service-worker handler module.
+//
+// Owns ALL `xray:overlay:*` messages, the Toolbar Badge ("Doorbell"),
+// Tier 0 Circle Sync, Tier 1 two-hop per-page relay pull, Tier 2 opt-in
+// live discovery, Membrane incorporation actions, and strict sender checks.
+//
+// Security boundaries (THREAT_MODEL B14 / G11):
+//   - `xray:overlay:lookup` answers content scripts with ONLY `toLookupItems`
+//     and `toLookupSummary` (strict locating allow-list — zero private text,
+//     verdicts, rationales, or author pubkeys ever cross to the page).
+//   - `xray:overlay:card`, `pull`, `incorporate`, `note:save`, `note:delete`,
+//     and `openReader` answer ONLY:
+//       (a) our own `src/overlay/overlay-card.html` iframe whose `sender.tab.url`
+//           matches `message.url` canonically; OR
+//       (b) our tabless `src/sidepanel/index.html` (CSP fallback / sidepanel).
+//   - Every operational handler re-checks `loadFlags()` on every call
+//     (MV3 wake safety).
+
+import { Utils } from '../shared/utils.js';
+import { Storage } from '../shared/storage.js';
+import { NostrClient } from '../shared/nostr-client.js';
+import { loadFlags, isEnabled } from '../shared/metadata/feature-flags.js';
+import { normalize as normalizeUrl } from '../shared/metadata/url-normalizer.js';
+import { getArticle } from '../shared/archive-cache.js';
+import { loadAliasMap, resolveWithMap } from '../shared/url-aliases.js';
+import { ClaimModel } from '../shared/claim-model.js';
+import { AssessmentModel } from '../shared/assessment-model.js';
+import { EvidenceLinker } from '../shared/evidence-linker.js';
+import { ForensicModel } from '../shared/forensic-model.js';
+import { TruthAdjudicationModel, VerdictModel } from '../shared/truth-adjudication-model.js';
+import { IntegrityModel } from '../shared/integrity-model.js';
+import {
+    runsByArticleHash,
+    getArticleExtraction,
+    listCaseBriefs
+} from '../shared/audit/audit-cache.js';
+import { FollowModel } from '../shared/follow-model.js';
+import {
+    loadIncorporated,
+    loadDismissals,
+    acceptProposal,
+    declineProposal
+} from '../shared/incorporation.js';
+import { PageNotes, NOTE_ID_RE, MAX_NOTE_TEXT } from '../shared/page-notes.js';
+import { putSessionArticle } from '../shared/session-articles.js';
+import { canonicalUrlCandidates } from '../shared/context/anchor-resolve.js';
+import { resolveItemMediaTime } from '../shared/context/media-time.js';
+import { buildPageContext } from '../shared/context/projection.js';
+import { toLookupItems, toLookupSummary, sanitizeAnchor } from '../shared/context/lookup-strip.js';
+import {
+    queryCircleForUrl,
+    syncCircleIndex,
+    getCircleMeta,
+    upsertCircleEvents
+} from '../shared/context/circle-index.js';
+import { pullPageFromRelays, isSafeForLiveDiscovery } from '../shared/context/relay-pull.js';
+import { parseFollowPackInput } from '../shared/context/follow-packs.js';
+import { fromExtensionPage } from './llm-jobs.js';
+
+const CARD_PATHNAME = '/src/overlay/overlay-card.html';
+const SIDEPANEL_PATHNAME = '/src/sidepanel/index.html';
+const OVERLAY_FOCUS_KEY = 'overlay_sidepanel_focus';
+const SITE_OFF_KEY = 'overlay_site_off';
+const DISCOVERY_BLOCKLIST_KEY = 'overlay_discovery_blocklist';
+
+const MAX_ITEM_IDS = 500;
+const MAX_ITEM_ID_CHARS = 240;
+const MAX_QUOTE = 4000;
+const SESSION_CACHE_TTL_MS = 5 * 60 * 1000;
+const AUTO_SYNC_MIN_INTERVAL_S = 15 * 60;
+
+const BAD = Object.freeze({ ok: false, error: 'bad request' });
+const FORBIDDEN = Object.freeze({ ok: false, error: 'forbidden' });
+const DISABLED = Object.freeze({ ok: false, error: 'disabled' });
+
+const DEFAULT_RELAYS = Object.freeze([
+    'wss://relay.damus.io',
+    'wss://nos.lol',
+    'wss://relay.nostr.band'
+]);
+
+// Session-scoped in-memory cache of Tier 1 / Tier 2 relay pulls + expanded strangers.
+const pullCache = new Map();        // canonicalUrl -> { networkEvents, everyoneEvents, profiles, networkChecked, everyoneChecked, relaysAnswered, relaysFailed, pulledAt, expiresAt }
+const expandedAuthorsByUrl = new Map(); // canonicalUrl -> Set<pubkey>
+let _syncInFlight = null;
+
+function hostOf(rawUrl) {
+    try { return new URL(rawUrl).hostname.toLowerCase(); } catch (_) { return ''; }
+}
+
+function validUrl(u) {
+    if (typeof u !== 'string' || !u || u.length > 4096) return false;
+    try {
+        const parsed = new URL(u);
+        return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+    } catch (_) {
+        return false;
+    }
+}
+
+function samePageUrl(a, b) {
+    const ca = canonicalUrlCandidates(a);
+    const cb = new Set(canonicalUrlCandidates(b));
+    return ca.some((u) => cb.has(u));
+}
+
+function senderAllowed(sender, message, io) {
+    if (!sender || typeof sender !== 'object') return false;
+    const expectedId = io.runtimeId();
+    if (!expectedId || sender.id !== expectedId) return false;
+    if (typeof sender.url !== 'string' || !sender.url) return false;
+    let parsed;
+    try { parsed = new URL(sender.url); } catch (_) { return false; }
+    if (parsed.protocol !== 'chrome-extension:' && parsed.protocol !== 'moz-extension:') return false;
+
+    // Tabless side panel (CSP fallback & sidepanel context drawer)
+    if (!sender.tab) {
+        return parsed.pathname === SIDEPANEL_PATHNAME;
+    }
+    // Page-embedded cross-origin card iframe: strictly bound to its tab's URL
+    if (parsed.pathname !== CARD_PATHNAME) return false;
+    const tabUrl = sender.tab && sender.tab.url;
+    if (!validUrl(tabUrl)) return false;
+    return samePageUrl(tabUrl, message.url);
+}
+
+async function queryRelaysAdapter(filter, relays, timeoutMs = 8000) {
+    const out = await NostrClient.queryRelays(relays, filter, timeoutMs);
+    const byRelay = (out && out.byRelay) || {};
+    let relaysAnswered = 0;
+    let relaysFailed = 0;
+    for (const stat of Object.values(byRelay)) {
+        if (stat && (stat.eose || stat.received > 0)) relaysAnswered += 1;
+        else relaysFailed += 1;
+    }
+    return {
+        events: (out && Array.isArray(out.events)) ? out.events : [],
+        relaysAnswered,
+        relaysFailed
+    };
+}
+
+async function readConfiguredRelays() {
+    const prefs = await Storage.get('preferences', {});
+    if (prefs && Array.isArray(prefs.relays) && prefs.relays.length > 0) {
+        const activeRead = prefs.relays
+            .filter((r) => r && typeof r.url === 'string' && r.url && r.enabled !== false && r.read !== false)
+            .map((r) => r.url);
+        if (activeRead.length > 0) return activeRead;
+    }
+    if (prefs && Array.isArray(prefs.default_relays) && prefs.default_relays.length > 0) {
+        return prefs.default_relays;
+    }
+    return [...DEFAULT_RELAYS];
+}
+
+async function readSelfPubkeys() {
+    const out = [];
+    try {
+        const primary = await Storage.primaryIdentity.get();
+        if (primary && primary.pubkey) out.push(primary.pubkey.toLowerCase());
+    } catch (_) { /* ignore */ }
+    try {
+        const stateRaw = await Storage.get('xr_signing_state', null);
+        if (stateRaw && stateRaw.pubkey && !out.includes(stateRaw.pubkey.toLowerCase())) {
+            out.push(stateRaw.pubkey.toLowerCase());
+        }
+    } catch (_) { /* ignore */ }
+    return out;
+}
+
+function updateToolbarBadge(tabId, summary) {
+    if (typeof tabId !== 'number' || tabId < 0) return;
+    if (typeof chrome === 'undefined' || !chrome.action || typeof chrome.action.setBadgeText !== 'function') return;
+    try {
+        const total = (summary.claims || 0)
+            + (summary.findings || 0)
+            + (summary.briefs || 0)
+            + (summary.audits || 0)
+            + (summary.notes || 0);
+        const text = total > 0 ? (total > 99 ? '99+' : String(total)) : '';
+        chrome.action.setBadgeText({ tabId, text }).catch(() => {});
+        if (total > 0) {
+            const color = (summary.contradictions || 0) > 0 ? '#b91c1c' : '#3b3b8f';
+            chrome.action.setBadgeBackgroundColor({ tabId, color }).catch(() => {});
+        }
+    } catch (_) { /* best-effort doorbell badge */ }
+}
+
+async function listToMap(listPromise) {
+    const rows = await listPromise;
+    if (!Array.isArray(rows)) return (rows && typeof rows === 'object') ? rows : {};
+    const out = {};
+    for (const r of rows) {
+        if (r && r.id) out[r.id] = r;
+    }
+    return out;
+}
+
+async function safeCall(fn, fallback) {
+    try {
+        return await fn();
+    } catch (_) {
+        return fallback;
+    }
+}
+
+const defaultIo = {
+    runtimeId: () => (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id) || '',
+    loadFlags,
+    isEnabled,
+    readSiteOff: async () => {
+        const list = await Storage.get(SITE_OFF_KEY, []);
+        return Array.isArray(list) ? list : [];
+    },
+    readDiscoveryBlocklist: async () => {
+        const list = await Storage.get(DISCOVERY_BLOCKLIST_KEY, []);
+        return Array.isArray(list) ? list : [];
+    },
+    getArticle,
+    loadAliasMap,
+    claims: {
+        getBySourceUrl: (u) => ClaimModel.getBySourceUrl(u),
+        getAll: () => ClaimModel.getAll()
+    },
+    assessments: { getAll: () => AssessmentModel.getAll() },
+    links: { getAll: () => EvidenceLinker.getAll() },
+    findings: { getAll: () => ForensicModel.getAll() },
+    propositions: { getAll: () => listToMap(TruthAdjudicationModel.list()) },
+    verdicts: { getAll: () => listToMap(VerdictModel.list()) },
+    integrity: { getAll: () => listToMap(IntegrityModel.list()) },
+    auditRuns: { byHash: (h) => runsByArticleHash(h) },
+    extraction: { get: (h) => getArticleExtraction(h) },
+    caseBriefs: { list: () => listCaseBriefs() },
+    entities: { getAll: () => Storage.get('entities', {}) },
+    notes: PageNotes,
+    follows: {
+        getGlobal: () => FollowModel.getSet({ scope: 'global' }),
+        addGlobal: (entry) => FollowModel.addFollow({ scope: 'global' }, entry)
+    },
+    incorporation: {
+        loadIncorporated,
+        loadDismissals,
+        acceptProposal,
+        declineProposal
+    },
+    circle: {
+        queryForUrl: queryCircleForUrl,
+        sync: syncCircleIndex,
+        meta: getCircleMeta,
+        upsert: upsertCircleEvents
+    },
+    relays: {
+        configured: readConfiguredRelays,
+        query: queryRelaysAdapter
+    },
+    selfPubkeys: readSelfPubkeys,
+    setBadge: updateToolbarBadge,
+    openSidePanel: async (tab) => {
+        try {
+            if (typeof browser !== 'undefined' && browser.sidebarAction && browser.sidebarAction.open) {
+                await browser.sidebarAction.open();
+                return true;
+            }
+            if (typeof chrome !== 'undefined' && chrome.sidePanel && chrome.sidePanel.open && tab && tab.windowId != null) {
+                await chrome.sidePanel.open({ windowId: tab.windowId });
+                return true;
+            }
+        } catch (_) { /* browser may refuse without direct gesture */ }
+        return false;
+    },
+    writeSidePanelFocus: async (payload) => {
+        try {
+            const area = typeof chrome !== 'undefined' && chrome.storage && chrome.storage.session;
+            if (area) await area.set({ [OVERLAY_FOCUS_KEY]: payload });
+        } catch (_) { /* ignore */ }
+    },
+    openReaderArticle: async (article) => {
+        const id = (globalThis.crypto && globalThis.crypto.randomUUID && globalThis.crypto.randomUUID())
+            || (Date.now().toString(36) + Math.random().toString(36).slice(2));
+        const area = (typeof chrome !== 'undefined' && chrome.storage && (chrome.storage.session || chrome.storage.local)) || null;
+        if (area) {
+            await putSessionArticle(area, 'xray:article:' + id, {
+                article,
+                sourceTabId: null,
+                createdAt: Date.now(),
+                readOnly: !!(article && article.fromNostrArchive)
+            });
+        }
+        if (typeof chrome !== 'undefined' && chrome.tabs && chrome.tabs.create) {
+            await chrome.tabs.create({ url: chrome.runtime.getURL(`src/reader/index.html?id=${encodeURIComponent(id)}`) });
+        }
+        return id;
+    }
+};
+
+// ------------------------------------------------------------------
+// Resolve archived article & assemble full Page Context
+// ------------------------------------------------------------------
+
+async function resolveArchived(url, io) {
+    const candidates = canonicalUrlCandidates(url);
+    const aliasMap = await safeCall(() => io.loadAliasMap(), {});
+    const expanded = [];
+    for (const c of candidates) {
+        if (!expanded.includes(c)) expanded.push(c);
+        const resolved = resolveWithMap(aliasMap, c);
+        if (resolved && !expanded.includes(resolved)) expanded.push(resolved);
+    }
+
+    let rawHit = null;
+    for (const u of expanded) {
+        try {
+            const hit = await io.getArticle(u);
+            if (hit) { rawHit = hit; break; }
+        } catch (_) { /* try next candidate */ }
+    }
+
+    // `ArchiveCache.getArticle` returns a wrapper `{ url, article, articleHash, priorVersions }`;
+    // unwrap it cleanly while also tolerating an already-unwrapped article object in tests.
+    const isWrapper = !!(rawHit && rawHit.article && typeof rawHit.article === 'object');
+    const article = isWrapper ? rawHit.article : rawHit;
+    const articleHash = (rawHit && (rawHit.articleHash || rawHit.article_hash || rawHit.canonicalHash || rawHit.hash))
+        || (article && (article._articleHash || article.articleHash || article.article_hash || article.canonicalHash || article.hash))
+        || null;
+    const priorHashes = [];
+    if (isWrapper && Array.isArray(rawHit.priorVersions)) {
+        for (const pv of rawHit.priorVersions) {
+            if (pv && typeof pv.articleHash === 'string' && pv.articleHash && !priorHashes.includes(pv.articleHash)) {
+                priorHashes.push(pv.articleHash);
+            }
+        }
+    }
+
+    const hitUrl = (rawHit && rawHit.url) || (article && article.url) || null;
+    const canonical = (hitUrl ? normalizeUrl(hitUrl) : null)
+        || expanded[0]
+        || normalizeUrl(url);
+    if (canonical && !expanded.includes(canonical)) expanded.unshift(canonical);
+    return { url: canonical, candidates: expanded, article, articleHash, priorHashes, aliasMap };
+}
+
+function getFreshPullCache(canonicalUrl) {
+    const entry = pullCache.get(canonicalUrl);
+    if (!entry) return null;
+    if (Date.now() > entry.expiresAt) {
+        pullCache.delete(canonicalUrl);
+        return null;
+    }
+    return entry;
+}
+
+async function maybeTriggerBackgroundCircleSync(io) {
+    if (_syncInFlight) return;
+    try {
+        const meta = await io.circle.meta();
+        const now = Math.floor(Date.now() / 1000);
+        if (meta && meta.lastSyncedAt && (now - meta.lastSyncedAt) < AUTO_SYNC_MIN_INTERVAL_S) return;
+        const followEntries = await io.follows.getGlobal();
+        if (!followEntries.length) return;
+        const configuredRelays = await io.relays.configured();
+        _syncInFlight = io.circle.sync({
+            followEntries,
+            configuredRelays,
+            queryRelays: io.relays.query,
+            since: meta && meta.lastSyncedAt ? meta.lastSyncedAt : 0
+        }).catch((err) => {
+            Utils.error('overlay: background Circle Sync failed', err);
+        }).finally(() => {
+            _syncInFlight = null;
+        });
+    } catch (_) { /* best-effort */ }
+}
+
+async function assemble(url, io, { allowTier2AutoPull = false } = {}) {
+    const { url: canonical, candidates, article, articleHash, priorHashes, aliasMap } = await resolveArchived(url, io);
+    const allKnownHashes = [
+        ...(articleHash ? [articleHash] : []),
+        ...(priorHashes || [])
+    ];
+    const selfPubkeys = await safeCall(() => io.selfPubkeys(), []);
+
+    // Local Mine-ring data (fast, always available)
+    const [
+        notes,
+        allClaimsObj,
+        allAssessmentsObj,
+        allLinksObj,
+        allFindingsObj,
+        allPropsObj,
+        allVerdictsObj,
+        allIntegrityObj,
+        entitiesObj,
+        localRunsGroups,
+        localExtraction,
+        localCaseBriefs
+    ] = await Promise.all([
+        safeCall(() => io.notes.forUrls(candidates), []),
+        safeCall(() => io.claims.getAll(), {}),
+        safeCall(() => io.assessments.getAll(), {}),
+        safeCall(() => io.links.getAll(), {}),
+        safeCall(() => io.findings.getAll(), {}),
+        safeCall(() => io.propositions.getAll(), {}),
+        safeCall(() => io.verdicts.getAll(), {}),
+        safeCall(() => io.integrity.getAll(), {}),
+        safeCall(() => io.entities.getAll(), {}),
+        allKnownHashes.length
+            ? Promise.all(allKnownHashes.map((h) => safeCall(() => io.auditRuns.byHash(h), [])))
+            : Promise.resolve([]),
+        (async () => {
+            for (const h of allKnownHashes) {
+                const ext = await safeCall(() => io.extraction.get(h), null);
+                if (ext) return ext;
+            }
+            return null;
+        })(),
+        allKnownHashes.length ? safeCall(() => io.caseBriefs.list(), []) : Promise.resolve([])
+    ]);
+    const localRuns = localRunsGroups.flat().filter(Boolean);
+
+    const candSet = new Set(candidates);
+    const pageClaims = [];
+    for (const c of Object.values(allClaimsObj || {})) {
+        if (!c || !c.source_url) continue;
+        const cands = canonicalUrlCandidates(c.source_url);
+        const matchesDirect = cands.some((u) => candSet.has(u));
+        const matchesAlias = !matchesDirect && cands.some((u) => candSet.has(resolveWithMap(aliasMap, u)));
+        if (matchesDirect || matchesAlias) pageClaims.push(c);
+    }
+
+    // Group local verdicts by proposition id
+    const byProposition = {};
+    for (const v of Object.values(allVerdictsObj || {})) {
+        if (!v || !v.proposition_id) continue;
+        (byProposition[v.proposition_id] ||= []).push(v);
+    }
+
+    // Foreign NOSTR rings (only when `networkOverlay` is enabled)
+    let foreign = {
+        circleEvents: [],
+        networkEvents: [],
+        everyoneEvents: [],
+        incorporated: {},
+        dismissals: {},
+        profiles: {},
+        followSet: [],
+        expandedUnfollowed: [...(expandedAuthorsByUrl.get(canonical) || [])],
+        relayStats: { networkChecked: false, everyoneChecked: false, relaysAnswered: 0, relaysFailed: 0 }
+    };
+
+    if (io.isEnabled('networkOverlay')) {
+        const [followSet, incorporated, dismissals, circleMeta] = await Promise.all([
+            safeCall(() => io.follows.getGlobal(), []),
+            safeCall(() => io.incorporation.loadIncorporated(), {}),
+            safeCall(() => io.incorporation.loadDismissals(), {}),
+            safeCall(() => io.circle.meta(), {})
+        ]);
+
+        // Tier 0: Zero-leak local Circle Index lookup (<5 ms)
+        const circleHit = await safeCall(
+            () => io.circle.queryForUrl(candidates, allKnownHashes),
+            { events: [], profiles: {} }
+        );
+
+        // Non-blocking periodic background Circle Sync
+        maybeTriggerBackgroundCircleSync(io);
+
+        // Tier 1 / Tier 2 session pull cache
+        let cached = getFreshPullCache(canonical);
+        if (!cached && allowTier2AutoPull && io.isEnabled('liveUrlDiscovery')) {
+            const blocklist = await safeCall(() => io.readDiscoveryBlocklist(), []);
+            if (isSafeForLiveDiscovery(url, blocklist)) {
+                const configuredRelays = await io.relays.configured();
+                const pulled = await safeCall(() => pullPageFromRelays({
+                    url,
+                    urlCandidates: candidates,
+                    ring: 'everyone',
+                    followEntries: followSet,
+                    configuredRelays,
+                    queryRelays: io.relays.query,
+                    knownHashes: allKnownHashes
+                }), null);
+                if (pulled) {
+                    cached = {
+                        networkEvents: [],
+                        everyoneEvents: pulled.events,
+                        profiles: pulled.profiles,
+                        networkChecked: true,
+                        everyoneChecked: true,
+                        relaysAnswered: pulled.relaysAnswered,
+                        relaysFailed: pulled.relaysFailed,
+                        pulledAt: pulled.pulledAt,
+                        expiresAt: Date.now() + SESSION_CACHE_TTL_MS
+                    };
+                    pullCache.set(canonical, cached);
+                }
+            }
+        }
+
+        foreign = {
+            circleEvents: circleHit.events || [],
+            networkEvents: (cached && cached.networkEvents) || [],
+            everyoneEvents: (cached && cached.everyoneEvents) || [],
+            incorporated,
+            dismissals,
+            profiles: Object.assign({}, circleHit.profiles || {}, (cached && cached.profiles) || {}),
+            followSet,
+            expandedUnfollowed: [...(expandedAuthorsByUrl.get(canonical) || [])],
+            relayStats: {
+                networkChecked: !!(cached && cached.networkChecked),
+                everyoneChecked: !!(cached && cached.everyoneChecked),
+                relaysAnswered: (cached && cached.relaysAnswered) || (circleMeta && circleMeta.relaysAnswered) || 0,
+                relaysFailed: (cached && cached.relaysFailed) || (circleMeta && circleMeta.relaysFailed) || 0,
+                lastSyncedAt: (circleMeta && circleMeta.lastSyncedAt) || 0,
+                lastPulledAt: (cached && cached.pulledAt) || 0
+            }
+        };
+    }
+
+    const projection = buildPageContext(canonical, {
+        aliasUrls: candidates,
+        local: {
+            article,
+            articleHash,
+            extraHashes: priorHashes,
+            claims: pageClaims,
+            allClaimsById: allClaimsObj || {},
+            assessments: Object.values(allAssessmentsObj || {}),
+            links: Object.values(allLinksObj || {}),
+            propositions: allPropsObj || {},
+            verdicts: { byProposition },
+            integrityFindings: Object.values(allIntegrityObj || {}),
+            findings: Object.values(allFindingsObj || {}),
+            auditRuns: localRuns || [],
+            extraction: localExtraction || null,
+            caseBriefs: localCaseBriefs || [],
+            entities: entitiesObj || {},
+            notes
+        },
+        foreign,
+        selfPubkeys,
+        resolveTime: resolveItemMediaTime
+    });
+
+    return { canonical, candidates, article, projection };
+}
+
+// ------------------------------------------------------------------
+// Individual message handlers
+// ------------------------------------------------------------------
+
+async function handleLookup(message, sender, io) {
+    if (!validUrl(message.url)) return BAD;
+    await io.loadFlags();
+    if (!io.isEnabled('inlineOverlay')) {
+        if (sender && sender.tab) io.setBadge(sender.tab.id, {});
+        return { ok: true, items: [], summary: null, disabled: true };
+    }
+    const siteOff = await io.readSiteOff();
+    const isHiddenOnSite = Array.isArray(siteOff) && siteOff.includes(hostOf(message.url));
+    const { projection } = await assemble(message.url, io, { allowTier2AutoPull: !isHiddenOnSite });
+    const summary = toLookupSummary(projection);
+
+    // Toolbar badge ("The Doorbell") stays informative even if in-page highlights are muted on this host!
+    if (sender && sender.tab) io.setBadge(sender.tab.id, summary);
+    if (isHiddenOnSite) {
+        return { ok: true, items: [], summary, siteOff: true };
+    }
+    return {
+        ok: true,
+        items: toLookupItems(projection.items),
+        summary
+    };
+}
+
+async function handleCard(message, io) {
+    const ids = message.itemIds;
+    if (ids !== undefined && ids !== null) {
+        if (!Array.isArray(ids) || ids.length > MAX_ITEM_IDS || !ids.every((i) => typeof i === 'string' && i.length <= MAX_ITEM_ID_CHARS)) {
+            return BAD;
+        }
+    }
+    const { projection } = await assemble(message.url, io);
+    const want = Array.isArray(ids) && ids.length > 0 ? new Set(ids) : null;
+    const filtered = want
+        ? projection.items.filter((it) => want.has(it.id))
+        : projection.items;
+    return {
+        ok: true,
+        url: projection.url,
+        items: filtered,
+        allItems: projection.items,
+        pageContext: projection.pageContext,
+        stealthEdit: projection.stealthEdit,
+        unfollowedCollapsed: projection.unfollowedCollapsed,
+        absence: projection.absence,
+        counts: projection.counts,
+        networkEnabled: io.isEnabled('networkOverlay')
+    };
+}
+
+async function handlePull(message, sender, io) {
+    if (!io.isEnabled('networkOverlay')) return DISABLED;
+    const ring = message.ring === 'everyone' ? 'everyone' : 'network';
+    const { url: canonical, candidates, articleHash, priorHashes } = await resolveArchived(message.url, io);
+    const knownHashes = [
+        ...(articleHash ? [articleHash] : []),
+        ...(priorHashes || [])
+    ];
+    const followEntries = await safeCall(() => io.follows.getGlobal(), []);
+    const configuredRelays = await io.relays.configured();
+
+    const pulled = await pullPageFromRelays({
+        url: message.url,
+        urlCandidates: candidates,
+        ring,
+        followEntries,
+        configuredRelays,
+        queryRelays: io.relays.query,
+        knownHashes
+    });
+
+    // Also persist any followed-author events we just discovered into the Circle Index.
+    const followSet = new Set(followEntries.map((f) => String(f.pubkey || '').toLowerCase()));
+    const followedOnly = (pulled.events || []).filter((e) => e && followSet.has(String(e.pubkey || '').toLowerCase()));
+    if (followedOnly.length) {
+        await io.circle.upsert(followedOnly).catch(() => {});
+    }
+
+    const prev = getFreshPullCache(canonical) || {
+        networkEvents: [],
+        everyoneEvents: [],
+        profiles: {},
+        networkChecked: false,
+        everyoneChecked: false
+    };
+    const next = {
+        networkEvents: ring === 'network' ? pulled.events : prev.networkEvents,
+        everyoneEvents: ring === 'everyone' ? pulled.events : prev.everyoneEvents,
+        profiles: Object.assign({}, prev.profiles, pulled.profiles),
+        networkChecked: prev.networkChecked || ring === 'network' || ring === 'everyone',
+        everyoneChecked: prev.everyoneChecked || ring === 'everyone',
+        relaysAnswered: pulled.relaysAnswered,
+        relaysFailed: pulled.relaysFailed,
+        pulledAt: pulled.pulledAt,
+        expiresAt: Date.now() + SESSION_CACHE_TTL_MS
+    };
+    pullCache.set(canonical, next);
+
+    const { projection } = await assemble(message.url, io);
+    if (sender && sender.tab) io.setBadge(sender.tab.id, toLookupSummary(projection));
+
+    return {
+        ok: true,
+        url: projection.url,
+        items: projection.items,
+        allItems: projection.items,
+        pageContext: projection.pageContext,
+        stealthEdit: projection.stealthEdit,
+        unfollowedCollapsed: projection.unfollowedCollapsed,
+        absence: projection.absence,
+        counts: projection.counts,
+        networkEnabled: true
+    };
+}
+
+async function handleIncorporate(message, io) {
+    const action = String(message.action || '');
+    const { url: canonical } = await resolveArchived(message.url, io);
+
+    if (action === 'expand-author') {
+        const pk = String(message.pubkey || '').toLowerCase();
+        if (!/^[0-9a-f]{64}$/.test(pk)) return BAD;
+        if (!expandedAuthorsByUrl.has(canonical)) expandedAuthorsByUrl.set(canonical, new Set());
+        expandedAuthorsByUrl.get(canonical).add(pk);
+        return { ok: true, action: 'expand-author', pubkey: pk };
+    }
+    if (action === 'follow') {
+        const pk = String(message.pubkey || '').toLowerCase();
+        if (!/^[0-9a-f]{64}$/.test(pk)) return BAD;
+        const label = typeof message.label === 'string' ? message.label.slice(0, 60) : undefined;
+        await io.follows.addGlobal({ pubkey: pk, label });
+        return { ok: true, action: 'follow', pubkey: pk };
+    }
+    if (action === 'dismiss') {
+        const ref = String(message.ref || '').trim();
+        if (!ref || ref.length > 240) return BAD;
+        await io.incorporation.declineProposal({ ref, class: message.proposalClass || null });
+        return { ok: true, action: 'dismiss', ref };
+    }
+    if (action === 'accept') {
+        const ref = String(message.ref || '').trim();
+        const cls = String(message.proposalClass || '').trim();
+        if (!ref || !cls) return BAD;
+        // Re-locate the verified item server-side so the iframe cannot forge arbitrary payloads.
+        const { projection } = await assemble(message.url, io);
+        const match = projection.items.find((it) => it && (it.coord === ref || it.eventId === ref));
+        if (!match) return { ok: false, error: 'proposal not found for this page' };
+        const proposal = {
+            class: cls,
+            ref,
+            coord: match.coord || null,
+            eventId: match.eventId || null,
+            author: (match.author && match.author.pubkey) || '',
+            parsed: {
+                text: (match.detail && match.detail.text) || '',
+                url: projection.url,
+                source: (match.detail && match.detail.source) || null,
+                quote: match.quote || null,
+                articleHash: match.articleHash || null
+            }
+        };
+        const res = await io.incorporation.acceptProposal(proposal);
+        return res && res.status === 'incorporated'
+            ? { ok: true, action: 'accept', result: res }
+            : { ok: false, error: (res && res.error && res.error.message) || 'accept failed' };
+    }
+    return BAD;
+}
+
+function validNote(note) {
+    if (!note || typeof note !== 'object' || Array.isArray(note)) return null;
+    if (note.id !== undefined && note.id !== null
+        && !(typeof note.id === 'string' && NOTE_ID_RE.test(note.id))) return null;
+    if (typeof note.text !== 'string' || !note.text.trim() || note.text.length > MAX_NOTE_TEXT) return null;
+    if (note.seconds !== undefined && note.seconds !== null
+        && !(typeof note.seconds === 'number' && Number.isFinite(note.seconds) && note.seconds >= 0)) return null;
+    if (note.endSeconds !== undefined && note.endSeconds !== null
+        && !(typeof note.endSeconds === 'number' && Number.isFinite(note.endSeconds) && note.endSeconds >= 0)) return null;
+    if (note.quote !== undefined && note.quote !== null
+        && !(typeof note.quote === 'string' && note.quote.length <= MAX_QUOTE)) return null;
+    const anchor = note.anchor === undefined || note.anchor === null ? null : sanitizeAnchor(note.anchor);
+    return {
+        id: note.id || undefined,
+        anchor,
+        quote: note.quote ?? null,
+        seconds: note.seconds ?? null,
+        endSeconds: note.endSeconds ?? null,
+        text: note.text
+    };
+}
+
+async function handleNoteSave(message, io) {
+    const clean = validNote(message.note);
+    if (!clean) return BAD;
+    const { url, candidates } = await resolveArchived(message.url, io);
+    let saveUrl = url;
+    if (clean.id) {
+        const existing = await io.notes.forUrls(candidates);
+        const prior = existing.find((n) => n.id === clean.id);
+        if (!prior) return BAD;
+        if (typeof prior.url === 'string' && prior.url) saveUrl = prior.url;
+    }
+    const note = await io.notes.save({ ...clean, url: saveUrl });
+    return { ok: true, note };
+}
+
+async function handleNoteDelete(message, io) {
+    if (typeof message.id !== 'string' || !NOTE_ID_RE.test(message.id)) return BAD;
+    const { candidates } = await resolveArchived(message.url, io);
+    const mine = await io.notes.forUrls(candidates);
+    if (!mine.some((n) => n.id === message.id)) return BAD;
+    await io.notes.remove(message.id);
+    return { ok: true };
+}
+
+async function handleOpenInSidePanel(message, sender, io) {
+    const tab = sender && sender.tab;
+    if (!tab || !validUrl(tab.url) || !samePageUrl(tab.url, message.url)) return FORBIDDEN;
+    const ids = Array.isArray(message.itemIds) ? message.itemIds : [];
+    if (ids.length > MAX_ITEM_IDS || !ids.every((i) => typeof i === 'string' && i.length <= MAX_ITEM_ID_CHARS)) {
+        return BAD;
+    }
+    const opening = io.openSidePanel(tab);
+    await io.writeSidePanelFocus({ url: message.url, itemIds: ids.slice() });
+    const opened = await opening;
+    return { ok: true, opened: !!opened };
+}
+
+async function handleOpenReader(message, io) {
+    const { article, projection } = await assemble(message.url, io);
+    if (article) {
+        const id = await io.openReaderArticle(article);
+        return { ok: true, id, source: 'local' };
+    }
+    if (projection.stealthEdit && projection.stealthEdit.archivedBody) {
+        const snap = projection.stealthEdit;
+        const reconstructed = {
+            url: projection.url,
+            title: snap.title || projection.url,
+            markdown: snap.archivedBody,
+            content: snap.archivedBody,
+            article_hash: snap.snapshotHash || null,
+            mediaArchive: Array.isArray(snap.blossomImeta) ? snap.blossomImeta : [],
+            fromNostrArchive: true
+        };
+        const id = await io.openReaderArticle(reconstructed);
+        return { ok: true, id, source: 'nostr' };
+    }
+    return { ok: false, error: 'No archived copy available — capture this page from the X-Ray toolbar button.' };
+}
+
+async function handleSyncCircle(message, io) {
+    await io.loadFlags();
+    if (message.action === 'status') {
+        const meta = await io.circle.meta();
+        const follows = await io.follows.getGlobal().catch(() => []);
+        return { ok: true, meta, followCount: follows.length };
+    }
+    if (message.action === 'import-pack') {
+        const parsed = parseFollowPackInput(message.raw || '');
+        if (!parsed.entries.length) {
+            return { ok: false, error: 'No valid npub or hex pubkeys found', invalid: parsed.invalid };
+        }
+        let added = 0;
+        for (const entry of parsed.entries) {
+            await io.follows.addGlobal(entry);
+            added += 1;
+        }
+        const followEntries = await io.follows.getGlobal();
+        const configuredRelays = await io.relays.configured();
+        const syncRes = await io.circle.sync({
+            followEntries,
+            configuredRelays,
+            queryRelays: io.relays.query
+        });
+        return { ok: true, added, invalid: parsed.invalid, title: parsed.title || null, sync: syncRes };
+    }
+    const followEntries = await io.follows.getGlobal().catch(() => []);
+    const configuredRelays = await io.relays.configured();
+    const res = await io.circle.sync({
+        followEntries,
+        configuredRelays,
+        queryRelays: io.relays.query,
+        since: message.full ? 0 : ((await io.circle.meta()).lastSyncedAt || 0)
+    });
+    return { ok: !!res.ok, ...res };
+}
+
+/**
+ * Main dispatcher for all `xray:overlay:*` messages in the background SW.
+ */
+export async function handleOverlayMessage(message, sender, io = defaultIo) {
+    try {
+        if (!message || typeof message !== 'object') return BAD;
+        switch (message.type) {
+            case 'xray:overlay:lookup':
+                return await handleLookup(message, sender, io);
+            case 'xray:overlay:openInSidePanel':
+                if (!validUrl(message.url)) return BAD;
+                await io.loadFlags();
+                if (!io.isEnabled('inlineOverlay')) return DISABLED;
+                return await handleOpenInSidePanel(message, sender, io);
+            case 'xray:overlay:syncCircle':
+                if (!fromExtensionPage(sender)) return FORBIDDEN;
+                return await handleSyncCircle(message, io);
+            case 'xray:overlay:card':
+            case 'xray:overlay:pull':
+            case 'xray:overlay:incorporate':
+            case 'xray:overlay:note:save':
+            case 'xray:overlay:note:delete':
+            case 'xray:overlay:openReader': {
+                if (!validUrl(message.url)) return BAD;
+                if (!senderAllowed(sender, message, io)) return FORBIDDEN;
+                await io.loadFlags();
+                if (!io.isEnabled('inlineOverlay')) return DISABLED;
+                if (sender.tab) {
+                    const off = await io.readSiteOff();
+                    if (Array.isArray(off) && off.includes(hostOf(message.url))) return DISABLED;
+                }
+                if (message.type === 'xray:overlay:card') return await handleCard(message, io);
+                if (message.type === 'xray:overlay:pull') return await handlePull(message, sender, io);
+                if (message.type === 'xray:overlay:incorporate') return await handleIncorporate(message, io);
+                if (message.type === 'xray:overlay:note:save') return await handleNoteSave(message, io);
+                if (message.type === 'xray:overlay:note:delete') return await handleNoteDelete(message, io);
+                return await handleOpenReader(message, io);
+            }
+            default:
+                return BAD;
+        }
+    } catch (err) {
+        Utils.error('overlay handler failed', err);
+        return BAD;
+    }
+}
+
+/** Test hook: clear in-memory pull/expand caches between unit tests. */
+export function _resetOverlayCachesForTests() {
+    pullCache.clear();
+    expandedAuthorsByUrl.clear();
+    _syncInFlight = null;
+}

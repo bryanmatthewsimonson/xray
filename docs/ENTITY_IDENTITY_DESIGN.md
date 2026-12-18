@@ -21,6 +21,21 @@ recipe and the binding wire format.
 > null` marks them; they are not recoverable and never were); (c) a
 > user on NIP-07 keeps the external-signer property for their own
 > publishes and creates a local primary purely as the entity root.
+>
+> **Amendment — primary-signed EntityRecord (Kind 30071, 2026-12-14).**
+> Private NOSTR relays commonly enforce single-pubkey write admission
+> (`pubkey_whitelist` or NIP-42 `event.pubkey === authed_pubkey`), which
+> rejects 1,000+ synthetic per-entity `kind 0` pubkeys. X-Ray therefore
+> makes **primary-signed addressable `kind 30071` EntityRecord** events
+> (`d = entity_<16hex>`, carrying `['p', <entity_pubkey>, '', 'entity']`)
+> the canonical wire representation for entities, while keeping per-entity
+> `kind 0` publishing opt-in (`preferences.publish_entity_kind0`, default
+> `false`) for open public relays. Deterministic entity-key derivation
+> (Layer 1) stays intact so `p`-tag joins across claims, articles, and
+> findings continue to work seamlessly and owned custody recovers from
+> `kind 30071` + the primary key alone. Entity-sync (`30078`) and NIP-65
+> relay lists (`10002`) also sign with the primary identity directly
+> (legacy `xray:user` remains read-only fallback on pull).
 
 ## 1. Problem
 

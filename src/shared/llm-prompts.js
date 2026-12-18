@@ -60,17 +60,48 @@ export const SUGGESTABLE_ENTITY_TYPES = Object.freeze(
 // Fable 5.1, Opus 5.5 and Sonnet 5.5 reject that with a 400; they, and
 // any id missing from this list, get `auto` plus a system line naming
 // the tool instead (withToolChoice below; JOURNAL 2026-09-29).
+export const LLM_PROVIDER_LABELS = Object.freeze({
+    anthropic: 'Anthropic',
+    openai: 'OpenAI',
+    gemini: 'Google Gemini'
+});
+
 export const LLM_MODELS = Object.freeze([
-    { id: 'claude-fable-5-1',  max_output: 128000, force_tool: false, label: 'Claude Fable 5.1 (most capable — highest cost)' },
-    { id: 'claude-fable-5',    max_output: 128000, force_tool: true,  label: 'Claude Fable 5' },
-    { id: 'claude-opus-5-5',   max_output: 128000, force_tool: false, label: 'Claude Opus 5.5' },
-    { id: 'claude-opus-5',     max_output: 128000, force_tool: true,  label: 'Claude Opus 5' },
-    { id: 'claude-opus-4-8',   max_output: 128000, force_tool: true,  label: 'Claude Opus 4.8' },
-    { id: 'claude-opus-4-7',   max_output: 128000, force_tool: true,  label: 'Claude Opus 4.7' },
-    { id: 'claude-sonnet-5-5', max_output: 128000, force_tool: false, label: 'Claude Sonnet 5.5' },
-    { id: 'claude-sonnet-5',   max_output: 128000, force_tool: true,  label: 'Claude Sonnet 5 (near-Opus quality, Sonnet cost)' },
-    { id: 'claude-sonnet-4-6', max_output: 128000, force_tool: true,  label: 'Claude Sonnet 4.6 (balanced)' },
-    { id: 'claude-haiku-4-5',  max_output:  64000, force_tool: true,  label: 'Claude Haiku 4.5 (fastest / cheapest)' }
+    // Anthropic (Claude)
+    { id: 'claude-fable-5-2',  provider: 'anthropic', latest: true,  max_output: 128000, force_tool: false, label: 'Claude Fable 5.2 (most capable — highest cost)' },
+    { id: 'claude-fable-5-1',  provider: 'anthropic', latest: false, max_output: 128000, force_tool: false, label: 'Claude Fable 5.1' },
+    { id: 'claude-fable-5',    provider: 'anthropic', latest: false, max_output: 128000, force_tool: true,  label: 'Claude Fable 5' },
+    { id: 'claude-opus-5-5',   provider: 'anthropic', latest: true,  max_output: 128000, force_tool: false, label: 'Claude Opus 5.5' },
+    { id: 'claude-opus-5',     provider: 'anthropic', latest: false, max_output: 128000, force_tool: true,  label: 'Claude Opus 5' },
+    { id: 'claude-opus-4-8',   provider: 'anthropic', latest: false, max_output: 128000, force_tool: true,  label: 'Claude Opus 4.8' },
+    { id: 'claude-opus-4-7',   provider: 'anthropic', latest: false, max_output: 128000, force_tool: true,  label: 'Claude Opus 4.7' },
+    { id: 'claude-sonnet-5-5', provider: 'anthropic', latest: true,  max_output: 128000, force_tool: false, label: 'Claude Sonnet 5.5' },
+    { id: 'claude-sonnet-5',   provider: 'anthropic', latest: false, max_output: 128000, force_tool: true,  label: 'Claude Sonnet 5 (near-Opus quality, Sonnet cost)' },
+    { id: 'claude-sonnet-4-6', provider: 'anthropic', latest: false, max_output: 128000, force_tool: true,  label: 'Claude Sonnet 4.6 (balanced)' },
+    { id: 'claude-haiku-5-5',  provider: 'anthropic', latest: true,  max_output: 128000, force_tool: false, label: 'Claude Haiku 5.5 (fastest / cheapest)' },
+    { id: 'claude-haiku-4-5',  provider: 'anthropic', latest: false, max_output:  64000, force_tool: true,  label: 'Claude Haiku 4.5' },
+    // OpenAI
+    { id: 'gpt-6.3-astra',     provider: 'openai',    latest: true,  max_output: 128000, force_tool: true,  label: 'GPT-6.3 Astra (OpenAI flagship)' },
+    { id: 'gpt-6.2-sol',       provider: 'openai',    latest: true,  max_output: 128000, force_tool: true,  label: 'GPT-6.2 Sol (balanced)' },
+    { id: 'gpt-6.1-sol',       provider: 'openai',    latest: false, max_output: 128000, force_tool: true,  label: 'GPT-6.1 Sol' },
+    { id: 'gpt-6.1-terra',     provider: 'openai',    latest: true,  max_output: 128000, force_tool: true,  label: 'GPT-6.1 Terra (visual reasoning)' },
+    { id: 'gpt-6-luna',        provider: 'openai',    latest: true,  max_output: 128000, force_tool: true,  label: 'GPT-6 Luna (fast / cost-efficient)' },
+    { id: 'gpt-5.4',           provider: 'openai',    latest: false, max_output: 128000, force_tool: true,  label: 'GPT-5.4' },
+    { id: 'gpt-5.4-mini',      provider: 'openai',    latest: false, max_output: 128000, force_tool: true,  label: 'GPT-5.4 mini' },
+    { id: 'gpt-5.4-nano',      provider: 'openai',    latest: false, max_output: 128000, force_tool: true,  label: 'GPT-5.4 nano' },
+    { id: 'gpt-5.2',           provider: 'openai',    latest: false, max_output: 128000, force_tool: true,  label: 'GPT-5.2' },
+    { id: 'gpt-5',             provider: 'openai',    latest: false, max_output: 128000, force_tool: true,  label: 'GPT-5' },
+    { id: 'gpt-5-mini',        provider: 'openai',    latest: false, max_output: 128000, force_tool: true,  label: 'GPT-5 mini' },
+    { id: 'gpt-5-nano',        provider: 'openai',    latest: false, max_output: 128000, force_tool: true,  label: 'GPT-5 nano' },
+    { id: 'o3',                provider: 'openai',    latest: false, max_output: 100000, force_tool: true,  label: 'OpenAI o3 (deep reasoning)' },
+    { id: 'o4-mini',           provider: 'openai',    latest: false, max_output: 100000, force_tool: true,  label: 'OpenAI o4-mini (fast reasoning)' },
+    // Google Gemini
+    { id: 'gemini-4-carbon',       provider: 'gemini', latest: true,  max_output: 65536, force_tool: true,  label: 'Gemini 4 Carbon (most capable)' },
+    { id: 'gemini-4-neon',         provider: 'gemini', latest: true,  max_output: 65536, force_tool: true,  label: 'Gemini 4 Neon (flagship reasoning)' },
+    { id: 'gemini-4-hydrogen',     provider: 'gemini', latest: true,  max_output: 65536, force_tool: true,  label: 'Gemini 4 Hydrogen (fast / cost-efficient)' },
+    { id: 'gemini-2.5-pro',        provider: 'gemini', latest: false, max_output: 65536, force_tool: true,  label: 'Gemini 2.5 Pro' },
+    { id: 'gemini-2.5-flash',      provider: 'gemini', latest: false, max_output: 65536, force_tool: true,  label: 'Gemini 2.5 Flash' },
+    { id: 'gemini-2.5-flash-lite', provider: 'gemini', latest: false, max_output: 65536, force_tool: true,  label: 'Gemini 2.5 Flash-Lite' }
 ]);
 
 // The lowest ceiling in the roster — the largest `max_tokens` that is
@@ -113,8 +144,29 @@ export const DEFAULT_LLM_MODEL = 'claude-sonnet-5';
 // key, never `preferences`, never exported, never logged); the model is
 // a plain preference. Defined here (pure module) so the Options page and
 // the SW client share them without the page importing the fetch client.
-export const LLM_KEY_STORAGE   = 'xray:llm:key';
-export const LLM_MODEL_STORAGE = 'xray:llm:model';
+export const LLM_KEY_STORAGE        = 'xray:llm:key';
+export const LLM_OPENAI_KEY_STORAGE = 'xray:llm:openai_key';
+export const LLM_GEMINI_KEY_STORAGE = 'xray:llm:gemini_key';
+export const LLM_MODEL_STORAGE      = 'xray:llm:model';
+
+/** Resolve which API provider owns a model id ('anthropic' | 'openai' | 'gemini'). */
+export function modelProvider(id, discovered = []) {
+    const m = LLM_MODELS.find((x) => x.id === id)
+        || (Array.isArray(discovered) ? discovered.find((x) => x.id === id) : null);
+    if (m && m.provider) return m.provider;
+    if (typeof id === 'string') {
+        if (/^(?:gpt-|o[134](?:-|$)|chatgpt-)/.test(id)) return 'openai';
+        if (/^gemini-/.test(id)) return 'gemini';
+    }
+    return 'anthropic';
+}
+
+/** Storage key holding the API secret for a given provider. */
+export function keyStorageForProvider(provider) {
+    if (provider === 'openai') return LLM_OPENAI_KEY_STORAGE;
+    if (provider === 'gemini') return LLM_GEMINI_KEY_STORAGE;
+    return LLM_KEY_STORAGE;
+}
 
 export function isKnownModel(id) {
     return LLM_MODELS.some((m) => m.id === id);
@@ -150,16 +202,20 @@ export const LLM_DISCOVERED_MODELS_STORAGE = 'xray:llm:discovered_models';
 
 const MAX_DISCOVERED_MODELS = 10;
 const MAX_MODEL_LABEL = 80;
-// The id goes back to Anthropic as `model` and the label into the
+// The id goes back to the provider as `model` and the label into the
 // Options page, so both are checked, never trusted.
 const MODEL_ID_RX = /^claude-[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const OPENAI_MODEL_ID_RX = /^(?:gpt-[4-9](?:[.-][a-z0-9]+)*|o[3-9](?:-[a-z0-9]+)*)$/;
+const OPENAI_SKIP_RX = /(?:realtime|audio|transcribe|tts|search|image|embedding|moderation|instruct|codex)/;
+const GEMINI_MODEL_ID_RX = /^gemini-(?:2\.5|[3-9])(?:[.-][a-z0-9]+)*$/;
+const GEMINI_SKIP_RX = /(?:tts|image|embedding|robotics|computer-use|live|aqa|vision)/;
 
 /**
  * A Models API listing (its `data` array) → the models newer than the
  * roster, newest first, at most ten, in the roster's shape:
- * `{ id, label, created_at, max_output? }`. It also accepts its own
- * output and returns it unchanged, so the stored list re-reads through
- * it as itself.
+ * `{ id, label, created_at, max_output?, provider? }`. It also accepts
+ * its own output (including OpenAI / Gemini entries) and returns it
+ * unchanged, so the stored list re-reads through it as itself.
  */
 export function newerThanRoster(listed) {
     if (!Array.isArray(listed)) return [];
@@ -167,20 +223,108 @@ export function newerThanRoster(listed) {
     const byId = new Map();
     for (const m of listed) {
         const id = m && typeof m.id === 'string' ? m.id : '';
-        if (!MODEL_ID_RX.test(id) || isKnownModel(id) || byId.has(id)) continue;
-        const created = Date.parse(m.created_at);
-        if (!(created > asOf)) continue;
-        const name = typeof m.label === 'string' ? m.label : m.display_name;
-        const max = m.max_output !== undefined ? m.max_output : m.max_tokens;
+        if (!id || isKnownModel(id) || byId.has(id)) continue;
+        const prov = (m && (m.provider === 'openai' || m.provider === 'gemini')) ? m.provider : 'anthropic';
+        if (prov === 'anthropic') {
+            if (!MODEL_ID_RX.test(id)) continue;
+            const created = Date.parse(m.created_at);
+            if (!(created > asOf)) continue;
+            const name = typeof m.label === 'string' ? m.label : m.display_name;
+            const max = m.max_output !== undefined ? m.max_output : m.max_tokens;
+            byId.set(id, {
+                id,
+                label: typeof name === 'string' && name.trim() ? name.trim().slice(0, MAX_MODEL_LABEL) : id,
+                created_at: new Date(created).toISOString(),
+                ...(Number.isInteger(max) && max > 0 ? { max_output: max } : {})
+            });
+        } else if (prov === 'openai') {
+            if (!OPENAI_MODEL_ID_RX.test(id) || OPENAI_SKIP_RX.test(id)) continue;
+            const created = Date.parse(m.created_at);
+            if (!(created > asOf)) continue;
+            const name = typeof m.label === 'string' && m.label.trim() ? m.label.trim().slice(0, MAX_MODEL_LABEL) : id;
+            const max = m.max_output;
+            byId.set(id, {
+                id,
+                provider: 'openai',
+                label: name,
+                created_at: new Date(created).toISOString(),
+                ...(Number.isInteger(max) && max > 0 ? { max_output: max } : {})
+            });
+        } else if (prov === 'gemini') {
+            if (!GEMINI_MODEL_ID_RX.test(id) || GEMINI_SKIP_RX.test(id)) continue;
+            const name = typeof m.label === 'string' && m.label.trim() ? m.label.trim().slice(0, MAX_MODEL_LABEL) : id;
+            const max = m.max_output;
+            byId.set(id, {
+                id,
+                provider: 'gemini',
+                label: name,
+                ...(Number.isInteger(max) && max > 0 ? { max_output: max } : {})
+            });
+        }
+    }
+    const anthropic = [...byId.values()].filter((m) => !m.provider)
+        .sort((a, b) => b.created_at.localeCompare(a.created_at))
+        .slice(0, MAX_DISCOVERED_MODELS);
+    const openai = [...byId.values()].filter((m) => m.provider === 'openai')
+        .sort((a, b) => b.created_at.localeCompare(a.created_at))
+        .slice(0, MAX_DISCOVERED_MODELS);
+    const gemini = [...byId.values()].filter((m) => m.provider === 'gemini')
+        .sort((a, b) => b.id.localeCompare(a.id))
+        .slice(0, MAX_DISCOVERED_MODELS);
+    return [...anthropic, ...openai, ...gemini];
+}
+
+/**
+ * Filter an OpenAI GET /v1/models `data` array to chat/reasoning models
+ * newer than ROSTER_AS_OF and not already in the built-in roster.
+ */
+export function newerOpenAiModels(listed) {
+    if (!Array.isArray(listed)) return [];
+    const asOf = Date.parse(ROSTER_AS_OF);
+    const byId = new Map();
+    for (const m of listed) {
+        const id = m && typeof m.id === 'string' ? m.id : '';
+        if (!OPENAI_MODEL_ID_RX.test(id) || OPENAI_SKIP_RX.test(id) || isKnownModel(id) || byId.has(id)) continue;
+        const createdMs = typeof m.created === 'number' ? m.created * 1000 : Date.parse(m.created_at);
+        if (!(createdMs > asOf)) continue;
         byId.set(id, {
             id,
-            label: typeof name === 'string' && name.trim() ? name.trim().slice(0, MAX_MODEL_LABEL) : id,
-            created_at: new Date(created).toISOString(),
-            ...(Number.isInteger(max) && max > 0 ? { max_output: max } : {})
+            provider: 'openai',
+            label: id.slice(0, MAX_MODEL_LABEL),
+            created_at: new Date(createdMs).toISOString()
         });
     }
     return [...byId.values()]
         .sort((a, b) => b.created_at.localeCompare(a.created_at))
+        .slice(0, MAX_DISCOVERED_MODELS);
+}
+
+/**
+ * Filter a Gemini GET /v1beta/models `models` array to generateContent
+ * models (Gemini 2.5+) not already in the built-in roster.
+ */
+export function newerGeminiModels(listed) {
+    if (!Array.isArray(listed)) return [];
+    const byId = new Map();
+    for (const m of listed) {
+        const rawName = m && typeof m.name === 'string' ? m.name : '';
+        const id = rawName.startsWith('models/') ? rawName.slice(7) : rawName;
+        if (!GEMINI_MODEL_ID_RX.test(id) || GEMINI_SKIP_RX.test(id) || isKnownModel(id) || byId.has(id)) continue;
+        const methods = Array.isArray(m.supportedGenerationMethods) ? m.supportedGenerationMethods : [];
+        if (!methods.includes('generateContent')) continue;
+        const name = typeof m.displayName === 'string' && m.displayName.trim()
+            ? m.displayName.trim().slice(0, MAX_MODEL_LABEL)
+            : id;
+        const max = m.outputTokenLimit;
+        byId.set(id, {
+            id,
+            provider: 'gemini',
+            label: name,
+            ...(Number.isInteger(max) && max > 0 ? { max_output: max } : {})
+        });
+    }
+    return [...byId.values()]
+        .sort((a, b) => b.id.localeCompare(a.id))
         .slice(0, MAX_DISCOVERED_MODELS);
 }
 
@@ -221,11 +365,15 @@ export function toolNudgeText(toolName) {
         + `Call ${toolName} now with your complete answer.`;
 }
 
-// The Anthropic Messages API surface this module targets. The client
-// (src/shared/llm-client.js) is the only thing that reads these.
+// API surface constants. The client (src/shared/llm-client.js) and
+// provider adapters (src/shared/llm-providers.js) are the only modules
+// that read these.
 export const ANTHROPIC_API_URL = 'https://api.anthropic.com/v1/messages';
 export const ANTHROPIC_MODELS_URL = 'https://api.anthropic.com/v1/models';
 export const ANTHROPIC_VERSION = '2023-06-01';
+export const OPENAI_API_URL = 'https://api.openai.com/v1/responses';
+export const OPENAI_MODELS_URL = 'https://api.openai.com/v1/models';
+export const GEMINI_API_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
 
 // The set of artifact kinds a pass can request. 'all' covers them all.
 //

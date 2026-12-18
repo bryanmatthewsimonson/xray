@@ -43,6 +43,8 @@ import { ForensicModel, ForensicBaseline } from '../shared/forensic-model.js';
 import { openFindingModal, openBaselineModal } from '../shared/forensic-modal.js';
 import { renderFindingsBar } from './findings-section.js';
 import { renderExtractionBar } from './extraction-bar.js';
+import { createReaderBlossomController } from './blossom-flow.js';
+import { createReaderJevTriageController } from './jev-triage.js';
 import {
     recordArticleExtraction, suggestExtractFromProposals, assertionClaimCoverage
 } from '../shared/map-artifacts.js';
@@ -97,7 +99,6 @@ import { runDraftPass } from '../shared/transcriber-client.js';
 import { localBlockedByHealth } from '../shared/companion-status.js';
 import { Storage } from '../shared/storage.js';
 import { Crypto } from '../shared/crypto.js';
-import { resolveActiveCaseRef, describeActiveContext, memberUrlSets } from '../shared/case-membership.js';
 import { gatherCorpusSources, corpusSourcesChars } from '../shared/audit/corpus-sources.js';
 import {
     ensureArticleExtract, articleSourceForExtract, claimProposalsFromExtract,
@@ -111,7 +112,7 @@ import {
     MentionLedger, MENTION_NOTE_CAP_PER_ARTICLE
 } from '../shared/mention-notes.js';
 import {
-    buildOwnedKeysManifest, mintDelegationTag, entityDelegationConditions
+    buildOwnedKeysManifest, buildEntityRecordEvent, mintDelegationTag, entityDelegationConditions
 } from '../shared/identity-builders.js';
 import { renderLensSetup, renderJurisdictionCard, renderJurisdictionFailure, renderPanelSummary } from './lens-section.js';
 
@@ -451,26 +452,14 @@ async function adoptArticle(article, stored) {
                         }
                     }
                 }
-            } catch (err) {
-                console.warn('[X-Ray Reader] hash check failed:', err);
-            }
-            // 28.3 — a capture lands in the ACTIVE workspace's bound
-            // case automatically. The ref goes into the IN-MEMORY
-            // article BEFORE the save, so every later save/publish of
-            // this article carries it and no archive-side write can be
-            // clobbered by a reader-side save. Same ref shape as the
-            // case-membership writer; idempotent on re-opens.
-            try {
-                const binding = await resolveActiveCaseRef();
-                if (binding) {
-                    if (!Array.isArray(state.article.entities)) state.article.entities = [];
-                    if (!state.article.entities.some((e) => e && e.entity_id === binding.ref.entity_id)) {
-                        state.article.entities.push(binding.ref);
-                        refreshEntitiesBar().catch(() => {});
-                    }
+                const priorMedia = prior && prior.article && prior.article.mediaArchive;
+                if ((!Array.isArray(state.article.mediaArchive) || state.article.mediaArchive.length === 0)
+                        && Array.isArray(priorMedia) && priorMedia.length > 0) {
+                    state.article.mediaArchive = priorMedia;
+                    if (_blossomCtrl) { _blossomCtrl.renderPlayer(); _blossomCtrl.refreshButtonLabel(); }
                 }
             } catch (err) {
-                console.warn('[X-Ray Reader] case auto-tag skipped:', err);
+                console.warn('[X-Ray Reader] hash check failed:', err);
             }
             // Attach the computed hash so the archive row records the
             // same identity the reader displays — archive-cache would
@@ -1045,13 +1034,13 @@ function timeRangeOfQuote(quote) {
  *                        paywall unlock).
  *   'never'            — skip the check entirely.
  */
-async function checkArchiveAvailability() {
+async function checkArchiveAvailability({ forceRelay = false } = {}) {
     const url = state.article && state.article.url;
     if (!url) return;
 
     const prefs = await loadPreferences();
     const mode = prefs.archive_banner_sensitivity || 'always';
-    if (mode === 'never') return;
+    if (!forceRelay && mode === 'never') return;
 
     const currentBody = state.article.content || '';
     const currentLen = currentBody.length;
@@ -1101,7 +1090,7 @@ async function checkArchiveAvailability() {
     // 2. Always probe relay reconstruction in 'always' mode; in
     //    'richer' mode keep the prior <1500-char paywall-shaped guard
     //    to avoid pinging relays for full-length captures.
-    const probeRelay = mode === 'always' || currentLen < 1500;
+    const probeRelay = forceRelay || mode === 'always' || currentLen < 1500;
     if (probeRelay) {
         try {
             const resp = await browserApi.runtime.sendMessage({
@@ -2109,6 +2098,7 @@ async function adoptDiarizedTranscript(result) {
         }).catch((err) => console.warn('[X-Ray Reader] archive save failed:', err));
     }
     renderReader();
+    if (_blossomCtrl) _blossomCtrl.refreshButtonLabel();
     setupTranscriptClaimDraftsControl().catch(() => {});
     // The adoption just gave this capture speakers — surface the
     // identification control without waiting for a reload. The media
@@ -2964,6 +2954,7 @@ function renderReader() {
         ${renderInstagramHeader(a)}
         ${renderFacebookHeader(a)}
         ${a.featuredImage && !isYouTubeArticle(a) && !isTikTokArticle(a) && !isInstagramArticle(a) && !isFacebookArticle(a) ? `<img class="xr-article__featured" src="${escapeHtml(a.featuredImage)}" alt="" loading="lazy" />` : ''}
+        <div id="xr-blossom-player-host" hidden></div>
         <div class="xr-article__body" contenteditable="true" spellcheck="true" data-field="content"></div>
       </article>
     `;
@@ -2971,6 +2962,8 @@ function renderReader() {
     // Readability which already sanitizes to a safe HTML fragment.
     const body = $('.xr-article__body');
     body.innerHTML = state.htmlDraft;
+    if (_blossomCtrl) _blossomCtrl.renderPlayer();
+    if (_jevTriageCtrl) _jevTriageCtrl.applySponsorFolding(body);
 
     // Rehydrate entity marks for any refs the article was loaded with.
     // Best-effort: marks that can't be matched back to their source text
@@ -3000,6 +2993,7 @@ function renderReader() {
     if (state._taggerUninstall) state._taggerUninstall();
     state._taggerUninstall = installEntityTagger({
         container: body,
+        onClassifySelection: (info) => (_jevTriageCtrl ? _jevTriageCtrl.classifySelection(info) : null),
         onTag: (ref) => {
             // De-dup: same entity_id + context → ignore. Avoids accidental
             // double-tagging when the user re-selects the same text.
@@ -3533,7 +3527,7 @@ function setupMediaControl() {
         // button ONLY when true, so an off flag means the affordance
         // never exists rather than existing-but-erroring on click.
         await refreshTranscribeCfg();
-        const result = await openMediaModal(state.article, { canTranscribe: _transcribeCfg.enabled });
+        const result = await openMediaModal(state.article, { canTranscribe: _transcribeCfg.enabled, jevTriage: _jevTriageCtrl ? _jevTriageCtrl.getTriage() : null, suggestCitationRoles: (_jevTriageCtrl && _jevTriageCtrl.isReady()) ? (links) => _jevTriageCtrl.suggestCitationRoles(links) : null });
         if (result) {
             await applyMediaResult(result);
             // Metadata first, THEN the job: adoption re-hashes, and a
@@ -3581,7 +3575,7 @@ function refreshMediaNudge() {
             // Same fresh flag read as the plain Media button — the nudge
             // opens the same modal and must gate the same button.
             await refreshTranscribeCfg();
-            const result = await openMediaModal(state.article, { autoFind: true, canTranscribe: _transcribeCfg.enabled });
+            const result = await openMediaModal(state.article, { autoFind: true, canTranscribe: _transcribeCfg.enabled, jevTriage: _jevTriageCtrl ? _jevTriageCtrl.getTriage() : null, suggestCitationRoles: (_jevTriageCtrl && _jevTriageCtrl.isReady()) ? (links) => _jevTriageCtrl.suggestCitationRoles(links) : null });
             if (result) {
                 await applyMediaResult(result);
                 // Metadata first, THEN the job — same ordering as the
@@ -3682,6 +3676,7 @@ async function applyMediaResult(result) {
         // Metadata-only: the hash is untouched — persist the row and stop.
         scheduleTagSave();
         refreshMediaNudge();
+        if (_jevTriageCtrl) _jevTriageCtrl.refresh();
         toast('Media metadata saved', 'success', 2000);
         return;
     }
@@ -3904,6 +3899,7 @@ async function runVisionFlow() {
             images: withThumbs,
             model: cfg.model || '',
             keepalive: startSwKeepalive,
+            preFilterOne: (_jevTriageCtrl && _jevTriageCtrl.isReady()) ? (img) => _jevTriageCtrl.preFilterVisionImage(img) : null,
             runOne: (img) => browserApi.runtime.sendMessage({
                 type: 'xray:vision:describe',
                 ref: img.ref, alt: img.alt, captionText: img.captionText,
@@ -4081,9 +4077,6 @@ async function runSuggestPass({ force = false } = {}) {
     let extractModel = '';
     let canonicalText = '';
     try {
-        // 28.3 — the active workspace's case frames the fold provenance.
-        const binding = await resolveActiveCaseRef().catch(() => null);
-
         // UA.2 — ONE call: the article extract (cache-first fetch-or-run
         // of the corpus map, corpus-v9) carries claims AND entities with
         // native about-links, so the whole Suggest surface is one
@@ -4105,9 +4098,7 @@ async function runSuggestPass({ force = false } = {}) {
             articleHash: src.articleHash,
             url: state.article.url || '',
             title: src.title,
-            frame: binding
-                ? { caseName: binding.caseName || '', scopeQuestion: binding.scopeQuestion || '' }
-                : {},
+            frame: {},
             sendMessage: (msg) => browserApi.runtime.sendMessage(msg),
             // A long-form capture (transcript, book) can hold this one
             // call for minutes — keep the SW alive for its duration.
@@ -4225,6 +4216,7 @@ async function reviewSuggestions(proposals, model, opts = {}) {
         proposals,
         model,
         articleText,
+        resolveEntitiesWithJev: (_jevTriageCtrl && _jevTriageCtrl.isReady()) ? (items) => _jevTriageCtrl.resolveEntities(items) : null,
         sourceUrl:  state.article.url || '',
         articleHash: claimArticleHash() || '',
         // PDF page anchors for accepted claims (null for non-PDFs).
@@ -4621,7 +4613,7 @@ async function runAuditFromReader(mode = 'single') {
     }
 
     // R2 — corpus-held cited sources for the source-quality call:
-    // resolved from the active case (url/alias/DOI identity, never
+    // resolved across the whole archive (url/alias/DOI identity, never
     // similarity), disclosed in the confirm BEFORE any spend. News
     // family only — the opinion roster has no source_quality module.
     let corpusSources = [];
@@ -4630,9 +4622,7 @@ async function runAuditFromReader(mode = 'single') {
             article: state.article,
             selfHash: state.articleHash || '',
             io: {
-                resolveActiveCaseRef,
-                memberUrlSets,
-                getArticle: ArchiveCache.getArticle,
+                listArticles: ArchiveCache.listArticles,
                 getArticleExtraction,
                 loadAliasMap,
                 resolveWithMap,
@@ -5599,9 +5589,12 @@ function renderPreview() {
             ${previewField('URL',         a.url)}
           </div>
         </header>
+        <div id="xr-blossom-player-host" hidden></div>
         <div class="xr-article__body">${roundtripHtml}</div>
       </article>
     `;
+    if (_blossomCtrl) _blossomCtrl.renderPlayer();
+    if (_jevTriageCtrl) _jevTriageCtrl.applySponsorFolding();
 }
 
 function previewField(label, value) {
@@ -5990,7 +5983,14 @@ function publishArticleUrl() {
     return (state.article && state.article.url) || null;
 }
 
+let _blossomCtrl = null;
+let _jevTriageCtrl = null;
+
 async function publish() {
+    if (_blossomCtrl) {
+        const proceed = await _blossomCtrl.maybeArchiveBeforePublish();
+        if (!proceed) return;
+    }
     const btn = $('#xr-publish');
     const originalLabel = btn.textContent;
     btn.disabled = true;
@@ -6332,58 +6332,58 @@ async function publish() {
             }
         }
 
-        // Entity kind-0 events — one per never-before-published tagged
-        // entity. Signed *locally* with the entity's own keypair (not
-        // the user's NIP-07 signer), so each entity publishes as its
-        // own NOSTR identity. Aliases include a `refers_to` tag
-        // pointing at the canonical entity's npub.
+        // Shared 1C helper: publishes canonical primary-signed kind-30071 EntityRecord
+        // and optionally legacy per-entity kind-0 when `publish_entity_kind0` is enabled.
         const entityBatchBase = 1 + commentList.length;  // article + comments already done
         const relays = await getConfiguredRelays();
+        const entityPrefs = await Storage.preferences.get().catch(() => ({}));
+        const emitLegacyKind0 = !!(entityPrefs && entityPrefs.publish_entity_kind0);
+        const entityPrimary = await Storage.primaryIdentity.get().catch(() => null);
+        const sendEntityRecord = async ({ entity, canonicalNpub, about, ledger, targetRelays }) => {
+            let signed = null;
+            let resp = null;
+            const extIds = entity.external_ids || [];
+            if (entityPrimary && entityPrimary.privateKey) {
+                const u = buildEntityRecordEvent({ entity, userPubkey: entityPrimary.pubkey, canonicalNpub, about, externalIds: extIds });
+                signed = await Crypto.signEvent(u, entityPrimary.privateKey);
+                try {
+                    const g = await gatePublish({ signedEvent: signed, relays: targetRelays, publish: relayPublishTransport(), ledger, articleUrl: publishArticleUrl(), legacyJournalOnSuccess: false });
+                    resp = { ok: true, results: g.results, journaled: g.journaled };
+                } catch (err) { resp = { ok: false, error: (err && err.message) || null }; }
+            }
+            if (!entityPrimary || !entityPrimary.privateKey || emitLegacyKind0) {
+                const u0 = EventBuilder.buildProfileEvent(entity, canonicalNpub, about, extIds);
+                await attachCreatorBinding(u0, entity.keypair && entity.keypair.pubkey);
+                const s0 = await LocalKeyManager.signEvent(u0, entity.keyName);
+                let r0;
+                try {
+                    const g0 = await gatePublish({ signedEvent: s0, relays: targetRelays, publish: relayPublishTransport(), ledger, articleUrl: publishArticleUrl(), legacyJournalOnSuccess: false });
+                    r0 = { ok: true, results: g0.results, journaled: g0.journaled };
+                } catch (err) { r0 = { ok: false, error: (err && err.message) || null }; }
+                if (!signed) { signed = s0; resp = r0; }
+                else if (r0 && r0.ok && r0.results) { recordRelayResults(r0.results); await publishOk({ ...r0, signedEvent: s0 }); }
+            }
+            return { signed, resp };
+        };
         const entityResults = { ok: 0, fail: 0, errors: [] };
         if (entitiesToPublish.length > 0) {
             for (let i = 0; i < entitiesToPublish.length; i++) {
                 const entity = entitiesToPublish[i];
                 btn.textContent = `Publishing (${entityBatchBase + i + 1}/${totalEvents})…`;
-
                 try {
-                    // Look up canonical entity if this is an alias — its
-                    // npub goes into the `refers_to` tag on our kind-0.
                     let canonicalNpub = null;
                     if (entity.canonical_id) {
                         const canonical = await EntityModel.get(entity.canonical_id);
                         if (canonical && canonical.keypair) canonicalNpub = canonical.keypair.npub;
                     }
-
-                    const unsignedProfile = EventBuilder.buildProfileEvent(entity, canonicalNpub, null, entity.external_ids || []);
-                    await attachCreatorBinding(unsignedProfile, entity.keypair && entity.keypair.pubkey);
-                    const signed = await LocalKeyManager.signEvent(unsignedProfile, entity.keyName);
-
-                    // Locally-signed → the gate runs HERE (29.1), with
-                    // the SW's relay pool injected as the transport.
-                    let resp;
-                    try {
-                        const gated = await gatePublish({
-                            signedEvent: signed,
-                            relays,
-                            publish: relayPublishTransport(),
-                            ledger: { model: 'entity', localId: entity.id, extra: null },
-                            articleUrl: publishArticleUrl(),
-                            legacyJournalOnSuccess: false   // flag-off journaling stays in publishOk
-                        });
-                        resp = { ok: true, results: gated.results, journaled: gated.journaled };
-                    } catch (err) {
-                        resp = { ok: false, error: (err && err.message) || null };
-                    }
-
+                    const { signed, resp } = await sendEntityRecord({
+                        entity, canonicalNpub, about: null, targetRelays: relays,
+                        ledger: { model: 'entity', localId: entity.id, extra: null }
+                    });
                     if (resp && resp.ok && resp.results) {
                         recordRelayResults(resp.results);
-                        // The relay transport carries no signedEvent —
-                        // attach the locally-signed one so publishOk's
-                        // legacy journal write gets its verbatim copy.
                         if (await publishOk({ ...resp, signedEvent: signed })) {
                             entityResults.ok++;
-                            // Only mark as published if at least one relay
-                            // CONFIRMED it — otherwise it'll retry next publish.
                             try { await EntityModel.markPublished(entity.id, signed.id); }
                             catch (err) { console.warn('[X-Ray Reader] entity publish mark failed:', entity.id, err); }
                         } else {
@@ -6399,12 +6399,8 @@ async function publish() {
                     entityResults.errors.push(`${entity.name}: ${err.message || String(err)}`);
                     console.warn('[X-Ray Reader] entity publish failed:', entity.name, err);
                 }
-
                 setProgress(entityBatchBase + i + 1, totalEvents);
-
-                if (i < entitiesToPublish.length - 1) {
-                    await sleep(BATCH_PUBLISH_DELAY_MS);
-                }
+                if (i < entitiesToPublish.length - 1) await sleep(BATCH_PUBLISH_DELAY_MS);
             }
         }
 
@@ -7365,34 +7361,14 @@ async function publish() {
             let cStep = 0;
             for (const sel of corpusSel) {
                 const { entity } = sel;
-                const canonicalNpub = null;   // roots only — never an alias here
                 try {
                     btn.textContent = `Publishing (${corpusBase + (++cStep)}/${totalEvents})…`;
-                    const unsigned = EventBuilder.buildProfileEvent(entity, canonicalNpub, sel.about, entity.external_ids || []);
-                    await attachCreatorBinding(unsigned, entity.keypair && entity.keypair.pubkey);
-                    const signed = await LocalKeyManager.signEvent(unsigned, entity.keyName);
-                    // Locally-signed → the gate runs HERE (29.1).
-                    let resp;
-                    try {
-                        const gated = await gatePublish({
-                            signedEvent: signed,
-                            relays: await getConfiguredRelays(),
-                            publish: relayPublishTransport(),
-                            ledger: {
-                                model: 'entity-profile', localId: entity.id,
-                                extra: { profileHash: sel.aboutHash }
-                            },
-                            articleUrl: publishArticleUrl(),
-                            legacyJournalOnSuccess: false   // flag-off journaling stays in publishOk
-                        });
-                        resp = { ok: true, results: gated.results, journaled: gated.journaled };
-                    } catch (err) {
-                        resp = { ok: false, error: (err && err.message) || null };
-                    }
+                    const { signed, resp } = await sendEntityRecord({
+                        entity, canonicalNpub: null, about: sel.about,
+                        targetRelays: await getConfiguredRelays(),
+                        ledger: { model: 'entity-profile', localId: entity.id, extra: { profileHash: sel.aboutHash } }
+                    });
                     if (resp && resp.ok && resp.results) recordRelayResults(resp.results);
-                    // signedEvent attached so publishOk's legacy journal
-                    // write gets its verbatim copy (the entity-batch
-                    // precedent).
                     if (resp && resp.ok && await publishOk({ ...resp, signedEvent: signed })) {
                         corpusResults.ok++;
                         try {
@@ -8045,19 +8021,6 @@ async function init() {
         console.warn('[X-Ray Reader] LocalKeyManager init failed:', err);
     }
 
-    // The active-case chip (kickoff §4: always visible) — the case this
-    // capture and its tags belong to. Read-only; Settings owns switching.
-    describeActiveContext().then((ctx) => {
-        const chip = document.getElementById('xr-case-chip');
-        if (!chip) return;
-        chip.textContent = `🗂 ${ctx.caseName || ctx.wsLabel}`;
-        if (ctx.profileLabel) chip.title = `Case "${ctx.caseName || ctx.wsLabel}" · profile "${ctx.profileLabel}" — manage cases in Settings.`;
-        chip.hidden = false;
-        chip.addEventListener('click', () => {
-            try { chrome.runtime.openOptionsPage(); } catch (_) { /* non-extension context */ }
-        });
-    }).catch(() => { /* chip stays hidden */ });
-
     try {
         const loaded = await loadArticle();
         // The URL-entry landing (no article to render, no chrome to wire).
@@ -8188,6 +8151,38 @@ async function init() {
     // claim-drafts button once a diarized transcript exists.
     setupTranscribeControl().catch((err) => console.warn('[X-Ray Reader] transcribe setup failed:', err));
     setupTranscriptClaimDraftsControl().catch((err) => console.warn('[X-Ray Reader] claim-drafts setup failed:', err));
+    _blossomCtrl = createReaderBlossomController({
+        chromeApi: browserApi,
+        getState: () => state,
+        saveArchivedArticle: (art) => ArchiveCache.saveArticle({ article: art, source: 'capture' }),
+        adoptTranscript: adoptDiarizedTranscript,
+        isTranscribeRunning: () => _transcribeRunning,
+        setTranscribeBanner: (msg, tone) => renderTranscribeBanner(msg, tone),
+        clearTranscribeBanner: removeTranscribeBanner,
+        onTranscribeAdopted: () => refreshTranscribeCfg().catch(() => {}),
+        toast,
+        buttonEl: $('#xr-blossom-archive')
+    });
+    _blossomCtrl.setup().catch(() => {});
+    _jevTriageCtrl = createReaderJevTriageController({
+        chromeApi: browserApi, getState: () => state,
+        getBodyText: () => EventBuilder.assembleArticleBody(hashableArticle(state.article)),
+        getBodyEl: () => $('.xr-article__body'),
+        onTagsChanged: () => { scheduleTagSave(); },
+        onCheckRelays: () => checkArchiveAvailability({ forceRelay: true }),
+        onOpenMedia: () => { const m = $('#xr-media-btn'); if (m) m.click(); },
+        onApplyCleanedMarkdown: (cleanedMd, removedCount, applyFn) => applyFn(cleanedMd, removedCount, {
+            state, markdownToHtml: (m) => ContentExtractor.markdownToHtml(m),
+            assembleBody: (a) => EventBuilder.assembleArticleBody(hashableArticle(a)),
+            hashBody: canonicalArticleHash, sliceAuditable: auditableSlice,
+            onHashUpdated: () => { updateHashLine(); refreshAuditStatus().catch(() => {}); },
+            saveArchive: (art) => ArchiveCache.saveArticle({ article: art, source: 'capture' }),
+            rerender: () => { if (state.viewMode === 'markdown') renderMarkdown(); else if (state.viewMode === 'preview') renderPreview(); else renderReader(); },
+            toast
+        }),
+        toast, buttonEl: $('#xr-jev-classify'), hostEl: $('#xr-jev-triage-host')
+    });
+    _jevTriageCtrl.setup().catch(() => {});
 
     // In-extension epistemic auditor (the LLM execution path). Same
     // gating as Suggest; absent unless llmAssist is on. Publishing the

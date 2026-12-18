@@ -86,7 +86,7 @@ export function mountSourceManager(host, { caseEntityId, onChanged }) {
             membersWrap.appendChild(el('div', 'xr-srcmgr__counts',
                 `${counts.tagOnly} tagged only · ${counts.claimBacked} claim-backed — membership is the union of both`));
         } else {
-            membersWrap.appendChild(el('div', 'xr-srcmgr__counts', 'No sources yet — add some below, or capture with this case active.'));
+            membersWrap.appendChild(el('div', 'xr-srcmgr__counts', 'No sources yet — add some below, or tag articles with this case in the reader.'));
         }
         for (const row of rows) {
             const r = el('div', 'xr-srcmgr__row');

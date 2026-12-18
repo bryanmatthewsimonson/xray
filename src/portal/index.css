@@ -674,12 +674,15 @@ body.xr-portal {
   background: var(--xr-surface);
 }
 
-/* Cross-workspace graph (28.6) — shared names span the case columns */
-.xr-xws { margin-top: 10px; }
-.xr-xws__svg { width: 100%; max-height: 70vh; }
-.xr-xwsedge--shared { stroke: var(--xr-warning); stroke-width: 2; stroke-dasharray: 5 3; stroke-opacity: 0.85; }
-.xr-xwsnode--shared circle { fill: var(--xr-warning); fill-opacity: 0.25; stroke: var(--xr-warning); }
-.xr-xws__shared { margin-top: 14px; }
+/* Legacy workspace consolidation notice — shown only while pre-unification
+   non-default workspaces remain on disk */
+.xr-portal__legacy {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin: 8px 20px 0; padding: 8px 12px;
+  border: 1px solid var(--xr-warning); border-radius: 8px;
+  background: var(--xr-surface); font-size: 13px;
+}
+.xr-portal__legacy-text { flex: 1; min-width: 240px; }
 
 /* Case corpus synthesis (20.4) */
 .xr-synth { margin: 16px 0; }
@@ -1384,3 +1387,288 @@ button.xr-badge--case { cursor: pointer; background: transparent; }
 /* Case view — People & organizations (local-first, 2026-08-23): the
    counting legend above the chips. */
 .xr-case__members .xr-view__dossier-line { margin: 8px 0 6px; font-size: 12px; }
+
+/* ---------------- Relay Sync view ---------------- */
+
+.xr-recon__sync-btn {
+  padding: 2px 8px;
+  font-size: 12px;
+  margin-left: 6px;
+}
+
+.xr-rsync {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 860px;
+}
+
+.xr-rsync__intro {
+  margin: 0;
+  color: var(--xr-text-dim);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.xr-rsync__card {
+  border: 1px solid var(--xr-border);
+  border-radius: 10px;
+  background: var(--xr-surface);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.xr-rsync__heading {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.xr-rsync__label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--xr-text-dim);
+  margin-top: 4px;
+}
+
+.xr-rsync__textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px;
+  border: 1px solid var(--xr-border);
+  border-radius: 6px;
+  background: var(--xr-bg);
+  color: var(--xr-text);
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 12px;
+  resize: vertical;
+}
+
+.xr-rsync__presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.xr-rsync__label-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.xr-rsync__keylist,
+.xr-rsync__opts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.xr-rsync__check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.xr-rsync__check input {
+  margin-top: 3px;
+  flex: 0 0 auto;
+}
+
+.xr-rsync__check-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.xr-rsync__check-label {
+  color: var(--xr-text);
+}
+
+.xr-rsync__hint {
+  color: var(--xr-text-dim);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.xr-rsync__pace {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.xr-rsync__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.xr-rsync__btn-primary {
+  border-color: var(--xr-primary);
+  background: var(--xr-primary);
+  color: #ffffff;
+}
+
+.xr-rsync__btn-primary:hover {
+  background: var(--xr-primary-hover);
+  border-color: var(--xr-primary-hover);
+}
+
+.xr-rsync__progress {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.xr-rsync__track {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--xr-surface-2);
+  border: 1px solid var(--xr-border);
+  overflow: hidden;
+}
+
+.xr-rsync__fill {
+  height: 100%;
+  width: 0;
+  background: var(--xr-primary);
+  transition: width 120ms ease-out;
+}
+
+.xr-rsync__progress-text {
+  font-size: 12px;
+  color: var(--xr-text-dim);
+  font-family: ui-monospace, Menlo, monospace;
+}
+
+.xr-rsync__status {
+  font-size: 13px;
+  color: var(--xr-text);
+  line-height: 1.45;
+}
+
+.xr-rsync__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.xr-rsync__stat {
+  border: 1px solid var(--xr-border);
+  border-radius: 8px;
+  background: var(--xr-bg);
+  padding: 8px 10px;
+}
+
+.xr-rsync__stat-label {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--xr-text-dim);
+}
+
+.xr-rsync__stat-val {
+  font-size: 16px;
+  font-weight: 600;
+  margin-top: 2px;
+}
+
+.xr-rsync__stat-sub {
+  font-size: 11px;
+  color: var(--xr-text-dim);
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}
+
+.xr-rsync__live-errors {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--xr-warning);
+  border-radius: 6px;
+  background: var(--xr-bg);
+  font-size: 12px;
+}
+
+.xr-rsync__live-errors-title {
+  color: var(--xr-warning);
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.xr-rsync__live-errors ul {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--xr-text);
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.xr-rsync__errors {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--xr-warning);
+}
+
+.xr-rsync__errors ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  color: var(--xr-text-dim);
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.xr-rsync__articles {
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--xr-text);
+}
+
+.xr-rsync__articles > summary {
+  cursor: pointer;
+  color: var(--xr-text-dim);
+  font-weight: 500;
+}
+
+.xr-rsync__article-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  max-height: 280px;
+  overflow-y: auto;
+  border: 1px solid var(--xr-border);
+  border-radius: 6px;
+  background: var(--xr-bg);
+}
+
+.xr-rsync__article-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--xr-border);
+}
+
+.xr-rsync__article-row:last-child { border-bottom: none; }
+
+.xr-rsync__article-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.xr-rsync__article-title {
+  font-size: 13px;
+  color: var(--xr-text);
+  overflow-wrap: anywhere;
+}
