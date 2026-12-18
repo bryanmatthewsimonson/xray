@@ -17,7 +17,7 @@ class AssemblyAINormalization(unittest.TestCase):
         data = {
             "status": "completed",
             "language_code": "en_us",
-            "speech_model_used": "universal-3-5-pro",
+            "speech_model_used": "assemblyai-stt-3-7",
             "utterances": [
                 {
                     "speaker": "A",
@@ -55,7 +55,7 @@ class AssemblyAINormalization(unittest.TestCase):
         mi = result["model_info"]
         self.assertEqual(mi["provider"], "assemblyai")
         # The model their API reports it USED, not the request list.
-        self.assertEqual(mi["asr_model"], "universal-3-5-pro")
+        self.assertEqual(mi["asr_model"], "assemblyai-stt-3-7")
         self.assertEqual(mi["device"], "cloud")
         self.assertTrue(mi["aligned"])
 
@@ -68,9 +68,15 @@ class AssemblyAINormalization(unittest.TestCase):
                       {"text": "here.", "start": 350, "end": 800}],
         }
         with mock.patch.object(
-                assemblyai.config, "ASSEMBLYAI_MODEL", "universal-3-5-pro,universal-2"):
+                assemblyai.config, "ASSEMBLYAI_MODEL", "assemblyai-stt-3-7,universal-2"):
             result = assemblyai._build_result(INFO, data, 10.0)
-        self.assertEqual(result["model_info"]["asr_model"], "universal-3-5-pro")
+        self.assertEqual(result["model_info"]["asr_model"], "assemblyai-stt-3-7")
+
+    def test_default_model_preference_uses_current_flagship(self):
+        # Mirrors src/shared/direct-transcribe.js ASSEMBLYAI_MODELS.
+        models = assemblyai._requested_models()
+        self.assertEqual(models, ["assemblyai-stt-3-7", "universal-2"])
+        self.assertNotIn("universal-3-5-pro", models)
 
     def test_create_payload_uses_plural_speech_models(self):
         # AssemblyAI hard-rejects the singular `speech_model` (HTTP 400,
@@ -88,10 +94,10 @@ class AssemblyAINormalization(unittest.TestCase):
                 mock.patch.object(assemblyai.time, "sleep"), \
                 mock.patch.object(assemblyai.config, "ASSEMBLYAI_API_KEY", "k"), \
                 mock.patch.object(
-                    assemblyai.config, "ASSEMBLYAI_MODEL", "universal-3-5-pro, universal-2"):
+                    assemblyai.config, "ASSEMBLYAI_MODEL", "assemblyai-stt-3-7, universal-2"):
             assemblyai._create_and_poll("https://upload/x", 600.0, lambda e: None)
         body = calls[0][2]["json_body"]
-        self.assertEqual(body["speech_models"], ["universal-3-5-pro", "universal-2"])
+        self.assertEqual(body["speech_models"], ["assemblyai-stt-3-7", "universal-2"])
         self.assertNotIn("speech_model", body)
         self.assertIs(body["speaker_labels"], True)
 

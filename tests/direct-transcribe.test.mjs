@@ -86,7 +86,7 @@ function withKey(value = KEY) {
 const COMPLETED = {
     status: 'completed',
     language_code: 'en_us',
-    speech_model_used: 'universal-3-5-pro',
+    speech_model_used: 'assemblyai-stt-3-7',
     text: 'Hello there. General Kenobi.',
     utterances: [
         {
@@ -125,14 +125,14 @@ test('a direct run publishes the SAME extraction-method and heading as a compani
     const direct = buildDirectResult(COMPLETED).model_info;
     const companion = {
         provider: 'assemblyai',
-        asr_model: 'universal-3-5-pro',
+        asr_model: 'assemblyai-stt-3-7',
         diarization_model: 'assemblyai-native',
         device: 'cloud',
         aligned: true,
         yt_dlp_version: '2026.08.01'
     };
     assert.equal(extractionMethodFor(direct), extractionMethodFor(companion));
-    assert.equal(extractionMethodFor(direct), 'assemblyai-universal-3-5-pro');
+    assert.equal(extractionMethodFor(direct), 'assemblyai-assemblyai-stt-3-7');
     assert.equal(diarizedHeading('en', direct.provider), diarizedHeading('en', companion.provider));
     assert.equal(diarizedHeading('en', direct.provider), 'Transcript — English (AssemblyAI, diarized)');
 });
@@ -385,6 +385,8 @@ test('the create request matches the companion contract minus the upload', async
         ['audio_url', 'language_detection', 'speaker_labels', 'speech_models']);
     assert.equal(body.audio_url, OK_URL);
     assert.ok(Array.isArray(body.speech_models), 'speech_models must be a LIST');
+    assert.deepEqual(body.speech_models, ['assemblyai-stt-3-7', 'universal-2']);
+    assert.ok(!ASSEMBLYAI_MODELS.includes('universal-3-5-pro'), 'deprecated universal-3-5-pro is not requested');
     assert.equal(body.speaker_labels, true);
     assert.equal(body.language_detection, true);
     // The singular form is a hard HTTP 400 since ~2026-08 (JOURNAL).

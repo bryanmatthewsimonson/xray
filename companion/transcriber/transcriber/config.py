@@ -66,8 +66,9 @@ DEEPGRAM_API_KEY: str = os.environ.get("DEEPGRAM_API_KEY", "")
 # Comma-separated preference list for AssemblyAI's `speech_models`
 # (their API tries them in order).  The singular `speech_model` param
 # was hard-deprecated by AssemblyAI (HTTP 400) — field-found 2026-08-02.
+# `universal-3-5-pro` was deprecated on 2026-11-17 in favor of `assemblyai-stt-3-7`.
 ASSEMBLYAI_MODEL: str = os.environ.get(
-    "TRANSCRIBER_ASSEMBLYAI_MODEL", "universal-3-5-pro,universal-2"
+    "TRANSCRIBER_ASSEMBLYAI_MODEL", "assemblyai-stt-3-7,universal-2"
 )
 DEEPGRAM_MODEL: str = os.environ.get("TRANSCRIBER_DEEPGRAM_MODEL", "nova-3")
 
