@@ -284,7 +284,7 @@ const { buildDirectResult, DIRECT_ENGINE_ID, DIRECT_PROVIDER } =
 const AAI_PAYLOAD = {
     status: 'completed',
     language_code: 'en_us',
-    speech_model_used: 'universal-3-5-pro',
+    speech_model_used: 'assemblyai-stt-3-7',
     utterances: [{
         speaker: 'A', start: 0, end: 1500, text: 'Hello there.',
         words: [{ text: 'Hello', start: 0, end: 700 }, { text: 'there.', start: 700, end: 1500 }]
@@ -293,7 +293,7 @@ const AAI_PAYLOAD = {
 
 const COMPANION_MODEL_INFO = {
     provider: 'assemblyai',
-    asr_model: 'universal-3-5-pro',
+    asr_model: 'assemblyai-stt-3-7',
     diarization_model: 'assemblyai-native',
     device: 'cloud',
     aligned: true,
@@ -303,7 +303,7 @@ const COMPANION_MODEL_INFO = {
 test('a direct run and a companion run publish the same extraction-method', () => {
     const direct = buildDirectResult(AAI_PAYLOAD).model_info;
     assert.equal(extractionMethodFor(direct), extractionMethodFor(COMPANION_MODEL_INFO));
-    assert.equal(extractionMethodFor(direct), 'assemblyai-universal-3-5-pro');
+    assert.equal(extractionMethodFor(direct), 'assemblyai-assemblyai-stt-3-7');
     // The selection id must never leak into the published token.
     assert.ok(!extractionMethodFor(direct).includes('direct'),
         'the transport is not wire-visible — see DIRECT_PROVIDER in shared/direct-transcribe.js');

@@ -2427,9 +2427,9 @@ const ENGINE_META = {
     },
     assemblyai: {
         label: 'AssemblyAI',
-        badge: 'cloud — ≈$0.28/hr',
+        badge: 'cloud — ≈$0.23/hr',
         detail: 'Uploads the episode audio to AssemblyAI. Fast, no GPU use.',
-        rate: 0.28
+        rate: 0.23
     },
     deepgram: {
         label: 'Deepgram',
@@ -2448,7 +2448,7 @@ const ENGINE_META = {
         badge: 'cloud — nothing to install',
         detail: 'X-Ray sends AssemblyAI the media\u2019s web address and your API key; '
             + 'AssemblyAI downloads the audio itself. No companion service, no Python, no GPU.',
-        rate: 0.28,
+        rate: 0.23,
         direct: true,
         // The bare vendor name, for sentences. `label` carries the
         // "(direct)" transport suffix, which reads wrong mid-prose and —

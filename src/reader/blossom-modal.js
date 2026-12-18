@@ -144,7 +144,7 @@ const TX_ENGINES = [
     },
     {
         id: 'assemblyai',
-        label: 'AssemblyAI (cloud — ~$0.28/hr)',
+        label: 'AssemblyAI (cloud — ~$0.23/hr)',
         disclosure: 'Extracts audio from the downloaded video and uploads audio to AssemblyAI (fast, no GPU required).'
     },
     {

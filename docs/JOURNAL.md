@@ -36,6 +36,7 @@ the entry's heading anchor in its monthly file.
 
 ## 2026-12
 
+- **2026-12-18** — [Switch AssemblyAI default model from deprecated `universal-3-5-pro` to `assemblyai-stt-3-7`](journal/2026-12.md#2026-12-18--switch-assemblyai-default-model-from-deprecated-universal-3-5-pro-to-assemblyai-stt-3-7) · bug, transcription, companion, cloud
 - **2026-12-18** — [Renew the six expired R0 guard suites under R-027](journal/2026-12.md#2026-12-18--renew-the-six-expired-r0-guard-suites-under-r-027) · governance, tests, toolchain
 - **2026-12-17** — [In-Page & YouTube NOSTR Context Overlay, Zero-Leak Circle Sync, and Cross-Document Contradiction Surfacing](journal/2026-12.md#2026-12-17--in-page--youtube-nostr-context-overlay-zero-leak-circle-sync-and-cross-document-contradiction-surfacing) · implementation, overlay, youtube, nostr, privacy, highlights, context, security
 - **2026-12-16** — [TypeSafe Jev Slices J.3–J.6: semantic entity resolution, citation roles, SponsorBlock/Jev sponsors, ad cleanup, and Vision pre-triage](journal/2026-12.md#2026-12-16--typesafe-jev-slices-j3j6-semantic-entity-resolution-citation-roles-sponsorblockjev-sponsors-ad-cleanup-and-vision-pre-triage) · implementation, jev, entities, citations, sponsors, cleanup, vision, reader, sidepanel

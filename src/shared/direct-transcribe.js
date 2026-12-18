@@ -82,15 +82,16 @@ export const DIRECT_ENGINE_ID = 'assemblyai-direct';
  * consumer has seen.
  *
  * The tag documents HOW THE TEXT WAS PRODUCED, not who downloaded the
- * bytes. AssemblyAI's Universal model produced it either way, so the
+ * bytes. AssemblyAI's model produced it either way, so the
  * honest value is the same either way. Pinned by
  * tests/direct-transcribe.test.mjs against the companion's own output.
  */
 export const DIRECT_PROVIDER = 'assemblyai';
 
 /** Preference list, in order — their API falls down it. Mirrors the
- *  companion's TRANSCRIBER_ASSEMBLYAI_MODEL default. */
-export const ASSEMBLYAI_MODELS = Object.freeze(['universal-3-5-pro', 'universal-2']);
+ *  companion's TRANSCRIBER_ASSEMBLYAI_MODEL default. `universal-3-5-pro`
+ *  was deprecated by AssemblyAI on 2026-11-17 in favor of `assemblyai-stt-3-7`. */
+export const ASSEMBLYAI_MODELS = Object.freeze(['assemblyai-stt-3-7', 'universal-2']);
 
 /** Provider transcript ids are opaque; admit only what can be safely
  *  interpolated into a path. */

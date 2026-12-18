@@ -302,7 +302,7 @@ Cloud jobs emit the same shape; `model_info` differs:
 ```json
 {
   "provider": "assemblyai",
-  "asr_model": "universal-3-5-pro",
+  "asr_model": "assemblyai-stt-3-7",
   "diarization_model": "assemblyai-native",
   "device": "cloud",
   "aligned": true,
@@ -349,7 +349,7 @@ a **new** terminal):
 | `TRANSCRIBER_PROVIDER` | `local` | Transcription engine: `local`, `assemblyai`, or `deepgram` (see Cloud providers) |
 | `ASSEMBLYAI_API_KEY` | *(unset)* | AssemblyAI API key; required when the provider is `assemblyai` |
 | `DEEPGRAM_API_KEY` | *(unset)* | Deepgram API key; required when the provider is `deepgram` |
-| `TRANSCRIBER_ASSEMBLYAI_MODEL` | `universal-3-5-pro,universal-2` | AssemblyAI `speech_models` preference list (comma-separated; their API tries entries in order) |
+| `TRANSCRIBER_ASSEMBLYAI_MODEL` | `assemblyai-stt-3-7,universal-2` | AssemblyAI `speech_models` preference list (comma-separated; their API tries entries in order) |
 | `TRANSCRIBER_DEEPGRAM_MODEL` | `nova-3` | Deepgram `model` |
 | `TRANSCRIBER_CLOUD_CONCURRENCY` | `3` | Concurrent cloud jobs (local jobs always run one at a time) |
 
@@ -370,7 +370,8 @@ away for speed and zero GPU load:
   cloud provider, only to the hosts `TRANSCRIBER_COOKIES_HOSTS` names.
 - **What it costs**: both providers meter per audio-hour, in the
   **~$0.15–0.40 / hour** range at 2026 list prices (AssemblyAI
-  `universal` and Deepgram `nova-3` both sit near the low end; check
+  `assemblyai-stt-3-7` + diarization is ~$0.23/hr, `universal-2` ~$0.17/hr,
+  and Deepgram `nova-3` ~$0.26/hr; check
   current pricing). A 2-hour episode is therefore tens of cents.
 - **What you get**: a 2-hour episode in a couple of minutes with no
   VRAM use (LM Studio can keep the GPU), including speaker labels —
@@ -380,7 +381,7 @@ away for speed and zero GPU load:
   via AssemblyAI/Deepgram", the transcript section heading names the
   provider (e.g. `Transcript — English (AssemblyAI, diarized)`), and a
   published capture carries `extraction-method:
-  assemblyai-universal-3-5-pro` (or `deepgram-nova-3`) instead of the
+  assemblyai-assemblyai-stt-3-7` (or `deepgram-nova-3`) instead of the
   `whisperx-…` form — provenance stays honest.
 
 **Setup — the easy way (in the extension, 2026-08-02+):** open X-Ray's
