@@ -19,6 +19,7 @@ import { Utils } from '../utils.js';
 import { matchingSponsorSegment } from '../jev-sponsors.js';
 import { suggestSourceType } from '../truth-taxonomy.js';
 import { normalizeBeat } from '../audit/beats.js';
+import { buildDeterministicContextHeader } from './context-enrich.js';
 
 export const CHUNK_TARGET_CHARS = 900;
 export const CHUNK_MAX_CHARS = 1400;
@@ -162,7 +163,13 @@ export function cleanChunkForEmbedding(text, {
     if (Array.isArray(entityNames) && entityNames.length) {
         parts.push(`Entities: ${entityNames.slice(0, 8).join(', ')}`);
     }
-    if (contextHeader) parts.push(`Context: ${String(contextHeader).trim()}`);
+    const effContext = String(contextHeader || '').trim()
+        || buildDeterministicContextHeader({
+            title, heading, speaker, sourceType, beats,
+            publishedAt: publishedYear ? Date.UTC(Number(publishedYear), 0, 1) : 0,
+            entityNames
+        });
+    if (effContext) parts.push(`Context: ${effContext}`);
     const body = String(text || '')
         .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
         .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
@@ -1441,4 +1448,126 @@ export function chunkQuestionRecord(question, { entitiesById = {}, articleByUrl 
         },
         chunks: [chunk]
     };
+}
+
+/**
+ * Index derived Phase-4 structured quantitative data points (`kind: 'datapoint'`)
+ * and contested term definitions (`kind: 'definition'`) stored per source URL
+ * in `xray-rag-index`'s `enrichments` store. Returns an array of `{ doc, chunks }`.
+ */
+export function chunkEnrichmentRecord(rec, { articleByUrl = {} } = {}) {
+    if (!rec || !rec.url) return [];
+    const url = Utils.normalizeUrl(rec.url);
+    if (!url) return [];
+    const artRec = articleByUrl[url] || null;
+    const title = String(rec.title || (artRec && artRec.article && artRec.article.title) || url).trim();
+    const hash = String(rec.articleHash || (artRec && artRec.articleHash) || '');
+    const out = [];
+
+    const dps = Array.isArray(rec.dataPoints) ? rec.dataPoints : [];
+    if (dps.length > 0) {
+        const docId = `datapoint:${fastFingerprint(url)}`;
+        const chunks = dps.slice(0, 60).map((dp, idx) => {
+            const valStr = [dp.value, dp.unit].filter(Boolean).join(' ');
+            const lines = [`Data point: ${dp.metric} = ${valStr}`];
+            const scopeBits = [
+                dp.time_period ? `Period: ${dp.time_period}` : '',
+                dp.denominator_scope ? `Scope: ${dp.denominator_scope}` : '',
+                dp.source_dataset ? `Dataset: ${dp.source_dataset}` : '',
+                dp.speaker ? `Speaker: ${dp.speaker}` : ''
+            ].filter(Boolean);
+            if (scopeBits.length) lines.push(scopeBits.join(' · '));
+            if (dp.verbatim_quote) lines.push(`Quote: "${dp.verbatim_quote}"`);
+            return buildChunkPayload({
+                chunkId: `${docId}#${idx}`,
+                docId,
+                kind: 'datapoint',
+                url,
+                articleHash: hash,
+                title,
+                author: dp.speaker || '',
+                publishedAt: Number(rec.updatedAt || 0) || 0,
+                text: lines.join('\n'),
+                heading: `Data point · ${dp.time_period || 'figure'}`,
+                charStart: dp.anchor && Number.isFinite(dp.anchor.start) ? dp.anchor.start : null,
+                charEnd: dp.anchor && Number.isFinite(dp.anchor.end) ? dp.anchor.end : null,
+                startSec: Number.isFinite(dp.startSec) ? dp.startSec : null,
+                endSec: Number.isFinite(dp.endSec) ? dp.endSec : null,
+                speaker: dp.speaker || ''
+            });
+        });
+        out.push({
+            doc: {
+                docId,
+                kind: 'datapoint',
+                url,
+                articleHash: hash,
+                title: `${title} (Data points)`,
+                author: '',
+                publication: '',
+                platform: '',
+                publishedAt: Number(rec.updatedAt || 0) || 0,
+                sourceType: '',
+                beats: [],
+                entityIds: [],
+                hasMedia: false,
+                blossomUrl: '',
+                chunkCount: chunks.length,
+                fingerprint: fastFingerprint(`${docId}|${chunks.map((c) => c.fingerprint).join('|')}`),
+                updatedAt: Date.now()
+            },
+            chunks
+        });
+    }
+
+    const defs = Array.isArray(rec.definitions) ? rec.definitions : [];
+    if (defs.length > 0) {
+        const docId = `definition:${fastFingerprint(url)}`;
+        const chunks = defs.slice(0, 40).map((df, idx) => {
+            const lines = [`Definition of "${df.term}": ${df.definition_summary}`];
+            if (df.speaker) lines.push(`Defined by: ${df.speaker}`);
+            if (df.verbatim_quote) lines.push(`Quote: "${df.verbatim_quote}"`);
+            return buildChunkPayload({
+                chunkId: `${docId}#${idx}`,
+                docId,
+                kind: 'definition',
+                url,
+                articleHash: hash,
+                title,
+                author: df.speaker || '',
+                publishedAt: Number(rec.updatedAt || 0) || 0,
+                text: lines.join('\n'),
+                heading: `Definition · ${df.term}`,
+                charStart: df.anchor && Number.isFinite(df.anchor.start) ? df.anchor.start : null,
+                charEnd: df.anchor && Number.isFinite(df.anchor.end) ? df.anchor.end : null,
+                startSec: Number.isFinite(df.startSec) ? df.startSec : null,
+                endSec: Number.isFinite(df.endSec) ? df.endSec : null,
+                speaker: df.speaker || ''
+            });
+        });
+        out.push({
+            doc: {
+                docId,
+                kind: 'definition',
+                url,
+                articleHash: hash,
+                title: `${title} (Definitions)`,
+                author: '',
+                publication: '',
+                platform: '',
+                publishedAt: Number(rec.updatedAt || 0) || 0,
+                sourceType: '',
+                beats: [],
+                entityIds: [],
+                hasMedia: false,
+                blossomUrl: '',
+                chunkCount: chunks.length,
+                fingerprint: fastFingerprint(`${docId}|${chunks.map((c) => c.fingerprint).join('|')}`),
+                updatedAt: Date.now()
+            },
+            chunks
+        });
+    }
+
+    return out;
 }

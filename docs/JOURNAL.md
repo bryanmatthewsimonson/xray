@@ -36,6 +36,7 @@ the entry's heading anchor in its monthly file.
 
 ## 2026-12
 
+- **2026-12-19** — [Local RAG Phase 4: Contextual Chunk Enrichment + Structured Data Points & Contested Definitions](journal/2026-12.md#2026-12-19--local-rag-phase-4-contextual-chunk-enrichment--structured-data-points--contested-definitions) · implementation, rag, llm, lmstudio, facts, definitions, portal
 - **2026-12-19** — [Local RAG Phase 3: Captured & Normalized Questions (`kind 30072`) + Automatic FAQ Clustering](journal/2026-12.md#2026-12-19--local-rag-phase-3-captured--normalized-questions-kind-30072--automatic-faq-clustering) · implementation, wire-format, questions, faq, jev, llm, rag, sync, portal, reader
 - **2026-12-19** — [Local RAG Phase 2: Standalone Attributed Quotes (`kind 30073`) + Jev/LLM Pipeline](journal/2026-12.md#2026-12-19--local-rag-phase-2-standalone-attributed-quotes-kind-30073--jevllm-pipeline) · implementation, wire-format, quotes, jev, llm, rag, sync, portal, reader
 - **2026-12-19** — [Local RAG Phase 1: Full Rich Archive Indexing, Metadata Filters, & 1-Hop Graph Expansion](journal/2026-12.md#2026-12-19--local-rag-phase-1-full-rich-archive-indexing-metadata-filters--1-hop-graph-expansion) · implementation, rag, search, graph, portal

@@ -37,6 +37,8 @@ import { addArticlesToCase } from '../shared/case-membership.js';
 import { openArchivedInReader } from './open-archived.js';
 import { renderRagQuotesTab } from './rag-quotes-tab.js';
 import { renderRagQuestionsTab } from './rag-questions-tab.js';
+import { renderRagFactsTab } from './rag-facts-tab.js';
+import { CONTEXT_ENRICH_MAX_CHUNKS } from '../shared/rag/context-enrich.js';
 import {
     runLlmJob, ackLlmJob, llmJobScopeKey, llmJobRequestHash,
     jobElapsedSeconds, jobFailureNote
@@ -64,7 +66,8 @@ import {
     listAllRagChunks,
     loadVectorsForModel,
     putRagVectors,
-    getRagIndexStats
+    getRagIndexStats,
+    updateChunkContextHeaders
 } from '../shared/rag/index-store.js';
 
 function sendMessage(msg) {
@@ -91,6 +94,8 @@ const KIND_LABELS = Object.freeze({
     claim: 'Claim',
     quote: 'Quote',
     question: 'Question',
+    datapoint: 'Data Point',
+    definition: 'Definition',
     verdict: 'Verdict',
     integrity: 'Integrity',
     forensic: 'Forensic',
@@ -257,9 +262,12 @@ export async function renderRagView(host, {
     tabQuotesBtn.type = 'button';
     const tabQuestionsBtn = el('button', 'xr-rag__tab', '❓ Questions / FAQ (30072)');
     tabQuestionsBtn.type = 'button';
+    const tabFactsBtn = el('button', 'xr-rag__tab', '📊 Facts & Defs');
+    tabFactsBtn.type = 'button';
     tabsNav.appendChild(tabRetrieveBtn);
     tabsNav.appendChild(tabQuotesBtn);
     tabsNav.appendChild(tabQuestionsBtn);
+    tabsNav.appendChild(tabFactsBtn);
     topBar.appendChild(tabsNav);
 
     if (targetCaseName) {
@@ -272,9 +280,12 @@ export async function renderRagView(host, {
     quotesPane.hidden = true;
     const questionsPane = el('div', 'xr-rag__pane');
     questionsPane.hidden = true;
+    const factsPane = el('div', 'xr-rag__pane');
+    factsPane.hidden = true;
     root.appendChild(retrievePane);
     root.appendChild(quotesPane);
     root.appendChild(questionsPane);
+    root.appendChild(factsPane);
 
     // ---- Index & engine status strip ----
     const indexBar = el('div', 'xr-rag__index-bar');
@@ -288,9 +299,14 @@ export async function renderRagView(host, {
     const stopEmbedBtn = el('button', 'xr-portal__btn xr-portal__btn--ghost', 'Stop');
     stopEmbedBtn.type = 'button';
     stopEmbedBtn.hidden = true;
+    const enrichCtxBtn = el('button', 'xr-portal__btn xr-portal__btn--ghost', '🧠 Context headers (LM Studio)');
+    enrichCtxBtn.type = 'button';
+    enrichCtxBtn.hidden = true;
+    enrichCtxBtn.title = 'Generate local 1-sentence coreference context headers via loopback LM Studio to resolve pronouns & dates in chunks';
     indexActions.appendChild(syncBtn);
     indexActions.appendChild(embedBtn);
     indexActions.appendChild(stopEmbedBtn);
+    indexActions.appendChild(enrichCtxBtn);
     indexBar.appendChild(statsText);
     indexBar.appendChild(indexActions);
     retrievePane.appendChild(indexBar);
@@ -366,6 +382,8 @@ export async function renderRagView(host, {
         ['claim', 'Claims'],
         ['quote', 'Quotes (30073)'],
         ['question', 'Questions / FAQ (30072)'],
+        ['datapoint', 'Data Points'],
+        ['definition', 'Definitions'],
         ['verdict', 'Verdicts (30063)'],
         ['integrity', 'Integrity (30064)'],
         ['forensic', 'Forensic (30062)'],
@@ -556,6 +574,8 @@ export async function renderRagView(host, {
         ];
         if ((bk.quote || 0) > 0) pieces.push(`${bk.quote} quotes`);
         if ((bk.question || 0) > 0) pieces.push(`${bk.question} questions`);
+        if ((bk.datapoint || 0) > 0) pieces.push(`${bk.datapoint} data-pt sets`);
+        if ((bk.definition || 0) > 0) pieces.push(`${bk.definition} def sets`);
         const judgments = (bk.verdict || 0) + (bk.integrity || 0) + (bk.forensic || 0);
         if (judgments > 0) pieces.push(`${judgments} judgments`);
         if ((bk.entity || 0) > 0) pieces.push(`${bk.entity} entities`);
@@ -1304,14 +1324,67 @@ export async function renderRagView(host, {
         ? `Rerank top retrieved hits via TypeSafe Jev (${vstate.config.jevModel})`
         : 'Enable TypeSafe Jev and add your API key in Settings → Advanced to unlock semantic reranking';
 
+    async function enrichChunksWithLmStudio() {
+        const lmProv = ((vstate.config && vstate.config.embeddingProviders) || []).find((p) => p.id === 'lmstudio');
+        if (!lmProv || !lmProv.available) {
+            setStatus('Configure a loopback LM Studio URL in Settings → Advanced first.', true);
+            return;
+        }
+        const targets = vstate.chunks.filter((c) => (c.kind === 'article' || c.kind === 'transcript') && !c.contextHeader);
+        if (targets.length === 0) {
+            setStatus('All article/transcript chunks already have contextual headers.');
+            return;
+        }
+        enrichCtxBtn.disabled = true;
+        progressLine.hidden = false;
+        let enrichedTotal = 0;
+        try {
+            const byDoc = new Map();
+            for (const c of targets) {
+                if (!byDoc.has(c.docId)) byDoc.set(c.docId, []);
+                byDoc.get(c.docId).push(c);
+            }
+            for (const [, docChunks] of byDoc) {
+                if (!isShown(root)) break;
+                const docSummary = docChunks[0].text.slice(0, 700);
+                for (let i = 0; i < docChunks.length; i += CONTEXT_ENRICH_MAX_CHUNKS) {
+                    const batch = docChunks.slice(i, i + CONTEXT_ENRICH_MAX_CHUNKS);
+                    progressLine.textContent = `Contextualizing ${enrichedTotal}/${targets.length} chunks via LM Studio…`;
+                    const resp = await sendMessage({
+                        type: 'xray:rag:detect',
+                        mode: 'context-enrich',
+                        docTitle: docChunks[0].title || '',
+                        docSummary,
+                        chunks: batch.map((c) => ({ chunkId: c.chunkId, heading: c.heading, speaker: c.speaker, text: c.text }))
+                    });
+                    if (!resp || !resp.ok) {
+                        setStatus((resp && resp.error) || 'LM Studio contextual enrichment failed.', true);
+                        return;
+                    }
+                    const n = await updateChunkContextHeaders(resp.headers || {});
+                    enrichedTotal += n;
+                }
+            }
+            vstate.chunks = await listAllRagChunks();
+            progressLine.textContent = `Contextualized ${enrichedTotal} chunk(s) via local LM Studio. Re-embed if using vectors.`;
+            await refreshStats();
+        } finally {
+            enrichCtxBtn.disabled = false;
+        }
+    }
+
+    enrichCtxBtn.addEventListener('click', () => { enrichChunksWithLmStudio(); });
+
     async function switchTab(tab) {
         vstate.activeTab = tab;
         retrievePane.hidden = tab !== 'retrieve';
         quotesPane.hidden = tab !== 'quotes';
         questionsPane.hidden = tab !== 'questions';
+        factsPane.hidden = tab !== 'facts';
         tabRetrieveBtn.classList.toggle('xr-rag__tab--active', tab === 'retrieve');
         tabQuotesBtn.classList.toggle('xr-rag__tab--active', tab === 'quotes');
         tabQuestionsBtn.classList.toggle('xr-rag__tab--active', tab === 'questions');
+        tabFactsBtn.classList.toggle('xr-rag__tab--active', tab === 'facts');
         const jumpSearch = (q) => {
             queryInput.value = q;
             switchTab('retrieve');
@@ -1333,12 +1406,23 @@ export async function renderRagView(host, {
                 onQuestionsChanged: () => loadSourcesAndSync(),
                 onSearchInRag: jumpSearch
             });
+        } else if (tab === 'facts') {
+            await renderRagFactsTab(factsPane, {
+                articles: vstate.articles,
+                config: vstate.config,
+                onEnrichmentsChanged: () => loadSourcesAndSync(),
+                onSearchInRag: jumpSearch
+            });
         }
     }
 
     tabRetrieveBtn.addEventListener('click', () => { switchTab('retrieve'); });
     tabQuotesBtn.addEventListener('click', () => { switchTab('quotes'); });
     tabQuestionsBtn.addEventListener('click', () => { switchTab('questions'); });
+    tabFactsBtn.addEventListener('click', () => { switchTab('facts'); });
+
+    const lmReady = providers.some((p) => p.id === 'lmstudio' && p.available);
+    enrichCtxBtn.hidden = !lmReady;
 
     await loadSourcesAndSync();
     if (initialQuery) {

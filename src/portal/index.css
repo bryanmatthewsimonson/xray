@@ -1984,6 +1984,8 @@ button.xr-badge--case { cursor: pointer; background: transparent; }
 .xr-rag__kind--claim { border-color: var(--xr-primary); color: var(--xr-text); }
 .xr-rag__kind--quote { border-color: var(--xr-accent); color: var(--xr-accent); }
 .xr-rag__kind--question { border-color: var(--xr-primary); color: var(--xr-primary); }
+.xr-rag__kind--datapoint { border-color: var(--xr-success); color: var(--xr-success); }
+.xr-rag__kind--definition { border-color: var(--xr-warning); color: var(--xr-warning); }
 .xr-rag__kind--transcript { border-color: var(--xr-accent); color: var(--xr-text); }
 .xr-rag__kind--verdict { border-color: var(--xr-success); color: var(--xr-success); }
 .xr-rag__kind--integrity { border-color: var(--xr-warning); color: var(--xr-warning); }

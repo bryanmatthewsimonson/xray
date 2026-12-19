@@ -24,15 +24,20 @@ import {
     chunkVerdictRecord,
     chunkIntegrityRecord,
     chunkForensicRecord,
-    chunkCaseBriefRecord
+    chunkCaseBriefRecord,
+    chunkEnrichmentRecord,
+    tokenize,
+    countTokens,
+    fastFingerprint
 } from './chunker.js';
 import { Utils } from '../utils.js';
 
 export const RAG_DB_NAME = 'xray-rag-index';
-export const RAG_DB_VERSION = 1;
+export const RAG_DB_VERSION = 2;
 export const RAG_DOCS_STORE = 'docs';
 export const RAG_CHUNKS_STORE = 'chunks';
 export const RAG_VECTORS_STORE = 'vectors';
+export const RAG_ENRICHMENTS_STORE = 'enrichments';
 
 function idb() {
     const target = globalThis.indexedDB || (typeof self !== 'undefined' && self.indexedDB);
@@ -84,6 +89,11 @@ export function openRagDb() {
                     vecs.createIndex('byDocId', 'docId', { unique: false });
                     vecs.createIndex('byModel', 'embedModel', { unique: false });
                     vecs.createIndex('byChunkId', 'chunkId', { unique: false });
+                }
+            }
+            if (oldVersion < 2) {
+                if (!db.objectStoreNames.contains(RAG_ENRICHMENTS_STORE)) {
+                    db.createObjectStore(RAG_ENRICHMENTS_STORE, { keyPath: 'url' });
                 }
             }
         };
@@ -330,13 +340,20 @@ export async function syncRagIndex({
         const res = chunkCaseBriefRecord(cb, { entitiesById });
         if (res) built.push(res);
     }
+    const storedEnrichments = await listRagEnrichments().catch(() => []);
+    for (const enr of storedEnrichments) {
+        for (const item of chunkEnrichmentRecord(enr, { articleByUrl })) {
+            built.push(item);
+        }
+    }
 
     const seenIds = new Set();
     let updatedDocs = 0;
     let skippedDocs = 0;
     let totalChunks = 0;
     const byKind = {
-        article: 0, transcript: 0, claim: 0, quote: 0, question: 0, extraction: 0, note: 0,
+        article: 0, transcript: 0, claim: 0, quote: 0, question: 0,
+        datapoint: 0, definition: 0, extraction: 0, note: 0,
         entity: 0, verdict: 0, integrity: 0, forensic: 0, brief: 0, comment: 0
     };
 
@@ -405,11 +422,81 @@ export async function getRagIndexStats(embedModel = '') {
     };
 }
 
+export async function saveRagEnrichment({ url, articleHash = '', title = '', dataPoints = [], definitions = [], model = '' } = {}) {
+    const norm = Utils.normalizeUrl(url || '');
+    if (!norm) throw new Error('saveRagEnrichment: normalized url required');
+    const db = await openRagDb();
+    const record = {
+        url: norm,
+        articleHash: String(articleHash || ''),
+        title: String(title || norm).trim(),
+        dataPoints: Array.isArray(dataPoints) ? dataPoints : [],
+        definitions: Array.isArray(definitions) ? definitions : [],
+        model: String(model || ''),
+        updatedAt: Date.now()
+    };
+    const t = db.transaction([RAG_ENRICHMENTS_STORE], 'readwrite');
+    t.objectStore(RAG_ENRICHMENTS_STORE).put(record);
+    await txDone(t);
+    return record;
+}
+
+export async function listRagEnrichments() {
+    const db = await openRagDb();
+    const t = db.transaction([RAG_ENRICHMENTS_STORE], 'readonly');
+    return await req(t.objectStore(RAG_ENRICHMENTS_STORE).getAll()) || [];
+}
+
+export async function deleteRagEnrichment(url) {
+    const norm = Utils.normalizeUrl(url || '');
+    if (!norm) return;
+    const db = await openRagDb();
+    const t = db.transaction([RAG_ENRICHMENTS_STORE], 'readwrite');
+    t.objectStore(RAG_ENRICHMENTS_STORE).delete(norm);
+    await txDone(t);
+}
+
+/**
+ * Attach LM Studio 1-sentence coreference context headers onto stored
+ * chunks, refreshing their tokenCounts and fingerprint so re-embedding
+ * and BM25 immediately incorporate the resolved entities/dates.
+ */
+export async function updateChunkContextHeaders(headersByChunkId = {}) {
+    const entries = Object.entries(headersByChunkId || {}).filter(([, h]) => typeof h === 'string' && h.trim());
+    if (entries.length === 0) return 0;
+    const db = await openRagDb();
+    const t = db.transaction([RAG_CHUNKS_STORE], 'readwrite');
+    const store = t.objectStore(RAG_CHUNKS_STORE);
+    let updated = 0;
+    for (const [chunkId, header] of entries) {
+        const chunk = await req(store.get(chunkId));
+        if (!chunk) continue;
+        const cleanHeader = header.replace(/\s+/g, ' ').trim().slice(0, 280);
+        const indexable = [
+            chunk.title, chunk.heading, chunk.speaker, chunk.sourceType,
+            ...(chunk.beats || []), ...(chunk.entityNames || []),
+            cleanHeader, chunk.text
+        ].filter(Boolean).join('\n');
+        const { tokenCounts, tokenLen } = countTokens(tokenize(indexable));
+        chunk.contextHeader = cleanHeader;
+        chunk.tokenCounts = tokenCounts;
+        chunk.tokenLen = tokenLen;
+        chunk.fingerprint = fastFingerprint(
+            `${chunk.kind}|${chunk.title}|${chunk.heading}|${chunk.speaker}|${chunk.sourceType || ''}|${(chunk.beats || []).join(',')}|${cleanHeader}|${chunk.text}`
+        );
+        store.put(chunk);
+        updated += 1;
+    }
+    await txDone(t);
+    return updated;
+}
+
 export async function clearRagIndex() {
     const db = await openRagDb();
-    const t = db.transaction([RAG_DOCS_STORE, RAG_CHUNKS_STORE, RAG_VECTORS_STORE], 'readwrite');
+    const t = db.transaction([RAG_DOCS_STORE, RAG_CHUNKS_STORE, RAG_VECTORS_STORE, RAG_ENRICHMENTS_STORE], 'readwrite');
     t.objectStore(RAG_DOCS_STORE).clear();
     t.objectStore(RAG_CHUNKS_STORE).clear();
     t.objectStore(RAG_VECTORS_STORE).clear();
+    t.objectStore(RAG_ENRICHMENTS_STORE).clear();
     await txDone(t);
 }

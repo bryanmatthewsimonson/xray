@@ -56,7 +56,7 @@ export const LLM_JOB_KEY_PREFIX = 'xray:llm-job:';
 export const LLM_JOB_PASSES = Object.freeze([
     'corpus-map', 'corpus-reduce', 'entity-page',
     'hypothesis-edges', 'corpus-links', 'forensic-corpus', 'entity-audit', 'audit-run',
-    'rag-answer', 'quote-extract', 'question-extract'
+    'rag-answer', 'quote-extract', 'question-extract', 'facts-definitions'
 ]);
 
 /** Passes whose scope key must END in `llmJobRequestHash(request)`. The
@@ -66,7 +66,7 @@ export const LLM_JOB_PASSES = Object.freeze([
  *  scope by fingerprints the worker cannot rebuild: page-derived.) */
 export const LLM_JOB_REQUEST_SCOPED = Object.freeze([
     'hypothesis-edges', 'corpus-links', 'forensic-corpus', 'entity-audit', 'audit-run',
-    'rag-answer', 'quote-extract', 'question-extract'
+    'rag-answer', 'quote-extract', 'question-extract', 'facts-definitions'
 ]);
 
 /** Un-acked records older than this are swept (once per worker boot). A
