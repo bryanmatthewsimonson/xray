@@ -1,0 +1,340 @@
+// Derived IndexedDB store for X-Ray Local RAG (`xray-rag-index`).
+//
+// Listed in `DERIVED_CACHE_DATABASES` (workspace-keys.js): cleared on
+// archive reset and NEVER included in `xray-backup/1` backups — the
+// entire index is deterministically rebuildable from `xray-archive`,
+// `xray-audits`, and `chrome.storage.local` content stores.
+//
+// Stores:
+//   - `docs`    (keyPath: `docId`)     source document fingerprints + metadata
+//   - `chunks`  (keyPath: `chunkId`)   tokenized chunks + timestamps + offsets
+//               indexes: `byDocId`, `byArticleHash`, `byKind`
+//   - `vectors` (keyPath: `vecKey`)    dense unit vectors keyed `${embedModel}:${chunkId}`
+//               indexes: `byDocId`, `byModel`, `byChunkId`
+
+import {
+    chunkArticleRecord,
+    chunkClaimRecord,
+    chunkExtractionRecord,
+    chunkPageNoteRecord
+} from './chunker.js';
+import { Utils } from '../utils.js';
+
+export const RAG_DB_NAME = 'xray-rag-index';
+export const RAG_DB_VERSION = 1;
+export const RAG_DOCS_STORE = 'docs';
+export const RAG_CHUNKS_STORE = 'chunks';
+export const RAG_VECTORS_STORE = 'vectors';
+
+function idb() {
+    const target = globalThis.indexedDB || (typeof self !== 'undefined' && self.indexedDB);
+    if (!target) throw new Error('rag-index-store: no indexedDB in this context');
+    return target;
+}
+
+function req(request) {
+    return new Promise((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+    });
+}
+
+function txDone(transaction) {
+    return new Promise((resolve, reject) => {
+        transaction.oncomplete = () => resolve();
+        transaction.onabort = () => reject(transaction.error);
+        transaction.onerror = () => reject(transaction.error);
+    });
+}
+
+let _dbPromise = null;
+let _db = null;
+
+export function openRagDb() {
+    if (_dbPromise) return _dbPromise;
+    _dbPromise = new Promise((resolve, reject) => {
+        let open;
+        try { open = idb().open(RAG_DB_NAME, RAG_DB_VERSION); }
+        catch (err) { _dbPromise = null; reject(err); return; }
+
+        open.onupgradeneeded = (ev) => {
+            const db = open.result;
+            const oldVersion = ev.oldVersion || 0;
+            if (oldVersion < 1) {
+                if (!db.objectStoreNames.contains(RAG_DOCS_STORE)) {
+                    const docs = db.createObjectStore(RAG_DOCS_STORE, { keyPath: 'docId' });
+                    docs.createIndex('byKind', 'kind', { unique: false });
+                }
+                if (!db.objectStoreNames.contains(RAG_CHUNKS_STORE)) {
+                    const chunks = db.createObjectStore(RAG_CHUNKS_STORE, { keyPath: 'chunkId' });
+                    chunks.createIndex('byDocId', 'docId', { unique: false });
+                    chunks.createIndex('byArticleHash', 'articleHash', { unique: false });
+                    chunks.createIndex('byKind', 'kind', { unique: false });
+                }
+                if (!db.objectStoreNames.contains(RAG_VECTORS_STORE)) {
+                    const vecs = db.createObjectStore(RAG_VECTORS_STORE, { keyPath: 'vecKey' });
+                    vecs.createIndex('byDocId', 'docId', { unique: false });
+                    vecs.createIndex('byModel', 'embedModel', { unique: false });
+                    vecs.createIndex('byChunkId', 'chunkId', { unique: false });
+                }
+            }
+        };
+
+        open.onsuccess = () => {
+            _db = open.result;
+            _db.onversionchange = () => {
+                try { _db.close(); } catch (_) { /* ignore */ }
+                _db = null;
+                _dbPromise = null;
+            };
+            resolve(_db);
+        };
+        open.onerror = () => {
+            _dbPromise = null;
+            reject(open.error);
+        };
+    });
+    return _dbPromise;
+}
+
+export function _resetRagDbForTests() {
+    if (_db) {
+        try { _db.close(); } catch (_) { /* ignore */ }
+    }
+    _db = null;
+    _dbPromise = null;
+}
+
+export async function listRagDocs() {
+    const db = await openRagDb();
+    const t = db.transaction([RAG_DOCS_STORE], 'readonly');
+    return await req(t.objectStore(RAG_DOCS_STORE).getAll()) || [];
+}
+
+export async function listAllRagChunks() {
+    const db = await openRagDb();
+    const t = db.transaction([RAG_CHUNKS_STORE], 'readonly');
+    return await req(t.objectStore(RAG_CHUNKS_STORE).getAll()) || [];
+}
+
+/**
+ * Load all cached vectors for one `embedModel` key as a Map<chunkId, Float32Array>.
+ *
+ * @param {string} embedModel
+ * @returns {Promise<{ vectors: Map<string, Float32Array>, fingerprints: Map<string, string> }>}
+ */
+export async function loadVectorsForModel(embedModel) {
+    const vectors = new Map();
+    const fingerprints = new Map();
+    if (!embedModel) return { vectors, fingerprints };
+    const db = await openRagDb();
+    const t = db.transaction([RAG_VECTORS_STORE], 'readonly');
+    const rows = await req(t.objectStore(RAG_VECTORS_STORE).index('byModel').getAll(embedModel)) || [];
+    for (const r of rows) {
+        if (!r || !r.chunkId || !r.vector) continue;
+        const arr = r.vector instanceof Float32Array ? r.vector : new Float32Array(r.vector);
+        vectors.set(r.chunkId, arr);
+        if (r.fingerprint) fingerprints.set(r.chunkId, r.fingerprint);
+    }
+    return { vectors, fingerprints };
+}
+
+/**
+ * Persist a batch of computed embedding vectors for one `embedModel`.
+ *
+ * @param {Array<{ chunkId: string, docId: string, embedModel: string, provider: string, dims: number, vector: Float32Array, fingerprint: string }>} rows
+ */
+export async function putRagVectors(rows) {
+    if (!Array.isArray(rows) || rows.length === 0) return 0;
+    const db = await openRagDb();
+    const t = db.transaction([RAG_VECTORS_STORE], 'readwrite');
+    const store = t.objectStore(RAG_VECTORS_STORE);
+    let written = 0;
+    for (const r of rows) {
+        if (!r || !r.chunkId || !r.embedModel || !r.vector) continue;
+        store.put({
+            vecKey: `${r.embedModel}:${r.chunkId}`,
+            chunkId: r.chunkId,
+            docId: r.docId || '',
+            embedModel: r.embedModel,
+            provider: r.provider || '',
+            dims: r.dims || r.vector.length,
+            vector: r.vector instanceof Float32Array ? r.vector : new Float32Array(r.vector),
+            fingerprint: r.fingerprint || '',
+            updatedAt: Date.now()
+        });
+        written += 1;
+    }
+    await txDone(t);
+    return written;
+}
+
+async function deleteDocCascade(db, docId) {
+    const t = db.transaction([RAG_DOCS_STORE, RAG_CHUNKS_STORE, RAG_VECTORS_STORE], 'readwrite');
+    t.objectStore(RAG_DOCS_STORE).delete(docId);
+    const chunkKeys = await req(t.objectStore(RAG_CHUNKS_STORE).index('byDocId').getAllKeys(docId)) || [];
+    for (const k of chunkKeys) t.objectStore(RAG_CHUNKS_STORE).delete(k);
+    const vecKeys = await req(t.objectStore(RAG_VECTORS_STORE).index('byDocId').getAllKeys(docId)) || [];
+    for (const k of vecKeys) t.objectStore(RAG_VECTORS_STORE).delete(k);
+    await txDone(t);
+}
+
+async function writeDocAndChunks(db, doc, chunks) {
+    const t = db.transaction([RAG_DOCS_STORE, RAG_CHUNKS_STORE, RAG_VECTORS_STORE], 'readwrite');
+    const chunkStore = t.objectStore(RAG_CHUNKS_STORE);
+    const vecStore = t.objectStore(RAG_VECTORS_STORE);
+
+    // Clear old chunks + stale vectors for this doc before inserting fresh ones
+    const oldChunkKeys = await req(chunkStore.index('byDocId').getAllKeys(doc.docId)) || [];
+    const nextChunkIds = new Set(chunks.map((c) => c.chunkId));
+    const nextFpByChunk = new Map(chunks.map((c) => [c.chunkId, c.fingerprint]));
+    for (const k of oldChunkKeys) {
+        if (!nextChunkIds.has(k)) chunkStore.delete(k);
+    }
+
+    // Keep cached vectors whose chunkId & text fingerprint did NOT change!
+    const oldVecs = await req(vecStore.index('byDocId').getAll(doc.docId)) || [];
+    for (const v of oldVecs) {
+        if (!nextChunkIds.has(v.chunkId) || nextFpByChunk.get(v.chunkId) !== v.fingerprint) {
+            vecStore.delete(v.vecKey);
+        }
+    }
+
+    t.objectStore(RAG_DOCS_STORE).put(doc);
+    for (const c of chunks) chunkStore.put(c);
+    await txDone(t);
+}
+
+/**
+ * Incrementally sync the entire unified archive into `xray-rag-index`.
+ * Only re-chunks changed or new docs, preserves valid cached vectors on
+ * unchanged chunks, and prunes removed docs.
+ *
+ * @param {object} sources
+ * @param {Array<object>} [sources.articles]
+ * @param {Record<string, object>|Array<object>} [sources.claims]
+ * @param {Array<object>} [sources.extractions]
+ * @param {Record<string, object>|Array<object>} [sources.notes]
+ * @param {Record<string, object>} [sources.entitiesById]
+ * @param {(p: { done: number, total: number, updated: number, skipped: number }) => void} [sources.onProgress]
+ * @returns {Promise<{ totalDocs: number, totalChunks: number, updatedDocs: number, skippedDocs: number, removedDocs: number, byKind: Record<string, number> }>}
+ */
+export async function syncRagIndex({
+    articles = [],
+    claims = {},
+    extractions = [],
+    notes = {},
+    entitiesById = {},
+    onProgress = null
+} = {}) {
+    const db = await openRagDb();
+    const existingDocs = await listRagDocs();
+    const existingFp = new Map(existingDocs.map((d) => [d.docId, d.fingerprint]));
+
+    const articleByUrl = {};
+    const articleByHash = {};
+    for (const rec of articles || []) {
+        if (!rec) continue;
+        if (rec.url) articleByUrl[Utils.normalizeUrl(rec.url)] = rec;
+        if (rec.articleHash) articleByHash[rec.articleHash] = rec;
+    }
+
+    const built = [];
+    for (const rec of articles || []) {
+        const res = chunkArticleRecord(rec, { entitiesById });
+        if (res) built.push(res);
+    }
+    const claimList = Array.isArray(claims) ? claims : Object.values(claims || {});
+    for (const c of claimList) {
+        const res = chunkClaimRecord(c, { entitiesById, articleByUrl });
+        if (res) built.push(res);
+    }
+    for (const ex of extractions || []) {
+        const res = chunkExtractionRecord(ex, { articleByHash });
+        if (res) built.push(res);
+    }
+    const noteList = Array.isArray(notes) ? notes : Object.values(notes || {});
+    for (const n of noteList) {
+        const res = chunkPageNoteRecord(n);
+        if (res) built.push(res);
+    }
+
+    const seenIds = new Set();
+    let updatedDocs = 0;
+    let skippedDocs = 0;
+    let totalChunks = 0;
+    const byKind = { article: 0, transcript: 0, claim: 0, extraction: 0, note: 0 };
+
+    for (let i = 0; i < built.length; i++) {
+        const { doc, chunks } = built[i];
+        seenIds.add(doc.docId);
+        totalChunks += chunks.length;
+        byKind[doc.kind] = (byKind[doc.kind] || 0) + 1;
+
+        if (existingFp.get(doc.docId) === doc.fingerprint) {
+            skippedDocs += 1;
+        } else {
+            await writeDocAndChunks(db, doc, chunks);
+            updatedDocs += 1;
+        }
+        if (onProgress && (i % 10 === 0 || i === built.length - 1)) {
+            onProgress({ done: i + 1, total: built.length, updated: updatedDocs, skipped: skippedDocs });
+        }
+    }
+
+    let removedDocs = 0;
+    for (const oldDoc of existingDocs) {
+        if (!seenIds.has(oldDoc.docId)) {
+            await deleteDocCascade(db, oldDoc.docId);
+            removedDocs += 1;
+        }
+    }
+
+    return {
+        totalDocs: built.length,
+        totalChunks,
+        updatedDocs,
+        skippedDocs,
+        removedDocs,
+        byKind
+    };
+}
+
+/**
+ * Compute lightweight summary statistics for the Portal status strip.
+ */
+export async function getRagIndexStats(embedModel = '') {
+    const db = await openRagDb();
+    const [docs, chunkCount] = await Promise.all([
+        listRagDocs(),
+        req(db.transaction([RAG_CHUNKS_STORE], 'readonly').objectStore(RAG_CHUNKS_STORE).count())
+    ]);
+    let vectorCount = 0;
+    if (embedModel) {
+        vectorCount = await req(
+            db.transaction([RAG_VECTORS_STORE], 'readonly')
+                .objectStore(RAG_VECTORS_STORE)
+                .index('byModel')
+                .count(embedModel)
+        ) || 0;
+    }
+    const byKind = { article: 0, transcript: 0, claim: 0, extraction: 0, note: 0 };
+    for (const d of docs) {
+        if (d && d.kind) byKind[d.kind] = (byKind[d.kind] || 0) + 1;
+    }
+    return {
+        docCount: docs.length,
+        chunkCount: chunkCount || 0,
+        vectorCount,
+        byKind
+    };
+}
+
+export async function clearRagIndex() {
+    const db = await openRagDb();
+    const t = db.transaction([RAG_DOCS_STORE, RAG_CHUNKS_STORE, RAG_VECTORS_STORE], 'readwrite');
+    t.objectStore(RAG_DOCS_STORE).clear();
+    t.objectStore(RAG_CHUNKS_STORE).clear();
+    t.objectStore(RAG_VECTORS_STORE).clear();
+    await txDone(t);
+}

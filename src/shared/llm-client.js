@@ -78,6 +78,10 @@ import {
     VISION_TOOL_NAME, VISION_MEDIA_TYPES, VISION_PROMPT_VERSION,
     buildVisionTool, buildVisionSystemPrompt, buildVisionUserContent
 } from './vision-prompts.js';
+import {
+    RAG_ANSWER_TOOL_NAME, MAX_RAG_OUTPUT_TOKENS,
+    buildRagAnswerTool, buildRagAnswerSystemPrompt, buildRagAnswerUserPrompt
+} from './rag/prompts.js';
 
 // Re-exported for callers that wrote against the client (the keys are
 // defined in the pure prompts module so the Options page can share them).
@@ -1598,6 +1602,72 @@ export async function runExtractPass(req = {}) {
         ok: true,
         model: usedModel,
         spans: toolInput.spans,
+        usage: data && data.usage ? data.usage : undefined
+    };
+}
+
+// ------------------------------------------------------------------
+// Grounded Local RAG synthesis pass (runs via xray:llm:job:* `rag-answer`)
+// ------------------------------------------------------------------
+
+const RAG_ANSWER_TIMEOUT_MS = timeoutForBudget(MAX_RAG_OUTPUT_TOKENS);
+
+/**
+ * Synthesize a grounded, cited answer strictly from user-selected
+ * retrieved passages. Works identically across Anthropic, OpenAI
+ * (/v1/responses), and Google Gemini via `postToolCall`. Returns the
+ * RAW tool input; validation and quote re-grounding run page-side.
+ *
+ * @param {object} req  { query, passages }
+ */
+export async function runRagAnswerPass(req = {}) {
+    await loadFlags();
+    if (!isEnabled('llmAssist')) {
+        return { ok: false, error: 'LLM assist is off. Enable it in Options → Advanced → LLM assist.' };
+    }
+    const model = await readModel();
+    const provider = modelProvider(model, discoveredModels);
+    const apiKey = await readApiKey(provider);
+    if (!apiKey) {
+        return { ok: false, error: missingKeyError(provider) };
+    }
+
+    const query = typeof req.query === 'string' ? req.query.trim() : '';
+    const passages = Array.isArray(req.passages) ? req.passages : [];
+    if (!query) return { ok: false, error: 'Enter a question to synthesize.' };
+    if (passages.length === 0) return { ok: false, error: 'Select at least one retrieved passage to synthesize.' };
+
+    const tool = buildRagAnswerTool();
+    const payload = {
+        model,
+        max_tokens: outputBudget(MAX_RAG_OUTPUT_TOKENS, model),
+        system: buildRagAnswerSystemPrompt(),
+        tools: [tool],
+        messages: [{ role: 'user', content: buildRagAnswerUserPrompt({ query, passages }) }]
+    };
+
+    Utils.log('[X-Ray LLM] rag-answer pass:', { model, passages: passages.length });
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), RAG_ANSWER_TIMEOUT_MS);
+    let res;
+    try { res = await postToolCall(payload, apiKey, { signal: controller.signal }); }
+    finally { clearTimeout(timer); }
+    if (!res.ok) return res;
+
+    const data = res.data;
+    { const r = refusalResult(data, 'the RAG synthesis'); if (r) return r; }
+    if (data && data.stop_reason === 'max_tokens') {
+        return { ok: false, error: 'The RAG synthesis hit its output limit before finishing. Select fewer passages and try again.' };
+    }
+    const answerInput = extractToolInput(data, RAG_ANSWER_TOOL_NAME);
+    if (answerInput === null) {
+        return { ok: false, error: 'The model did not return a structured RAG answer. Try again.' };
+    }
+    return {
+        ok: true,
+        answerInput,
+        model: (data && data.model) || model,
         usage: data && data.usage ? data.usage : undefined
     };
 }

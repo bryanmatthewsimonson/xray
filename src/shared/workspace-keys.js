@@ -58,7 +58,8 @@ export const WORKSPACE_DATABASES = Object.freeze([
 export const DERIVED_CACHE_DATABASES = Object.freeze([
     'xray-portal',              // portal event cache (portal-cache.js)
     'xray-network',             // Phase 25 network cache
-    'xray-context-index'        // Circle Sync URL/hash/coord context index
+    'xray-context-index',       // Circle Sync URL/hash/coord context index
+    'xray-rag-index'            // Local Hybrid RAG chunk + embedding index
 ]);
 
 /** A STORE-level refusal (nothing written): an importer stops on it by `name`; row-level errors stay plain. */

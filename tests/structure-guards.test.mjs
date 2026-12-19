@@ -308,6 +308,7 @@ const HANDLERS_BACKGROUND = [
     'xray:jev:citation-roles', 'xray:jev:hygiene-scan',      // Slice J.4 outbound citation roles & registry hygiene
     'xray:jev:detect-sponsors',                              // Slice J.5 SponsorBlock + Jev sponsor detection
     'xray:jev:cleanup-scan', 'xray:jev:vision-triage',       // Slice J.6 ad/boilerplate cleanup & Vision pre-triage
+    'xray:rag:config', 'xray:rag:embed', 'xray:rag:rerank',  // Local Hybrid RAG (embeddings + J.7 Jev rerank)
     'xray:overlay:lookup', 'xray:overlay:card', 'xray:overlay:pull',
     'xray:overlay:incorporate', 'xray:overlay:note:save', 'xray:overlay:note:delete',
     'xray:overlay:openInSidePanel', 'xray:overlay:openReader', 'xray:overlay:syncCircle'

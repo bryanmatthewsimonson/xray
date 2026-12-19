@@ -162,6 +162,7 @@ export function renderCaseView(host, params) {
         const srcSel = el('select', 'xr-portal__case');
         srcSel.title = 'Manage or import this case\'s sources';
         srcSel.appendChild(new Option('Sources ▾', ''));
+        srcSel.appendChild(new Option('🔍 Retrieve from archive…', 'retrieve'));
         srcSel.appendChild(new Option('Manage sources…', 'manage'));
         srcSel.appendChild(new Option('Import transcript…', 'transcript'));
         srcSel.appendChild(new Option('Import URLs…', 'urls'));
@@ -170,8 +171,19 @@ export function renderCaseView(host, params) {
             srcSel.value = '';
             addSourcesHost.replaceChildren();
             const done = () => callbacks.onReloadCase && callbacks.onReloadCase();
-            if (v === 'manage') {
-                mountSourceManager(addSourcesHost, { caseEntityId: caseEnt.entityId, onChanged: done });
+            const openRetrieve = () => callbacks.onOpenRag && callbacks.onOpenRag({
+                targetCaseId: caseEnt.entityId,
+                targetCaseName: caseName,
+                initialQuery: caseName
+            });
+            if (v === 'retrieve') {
+                openRetrieve();
+            } else if (v === 'manage') {
+                mountSourceManager(addSourcesHost, {
+                    caseEntityId: caseEnt.entityId,
+                    onChanged: done,
+                    onRetrieve: callbacks.onOpenRag ? openRetrieve : null
+                });
             } else if (v === 'transcript') {
                 mountTranscriptImport(addSourcesHost, { caseEntityId: caseEnt.entityId, onDone: done });
             } else if (v === 'urls') {

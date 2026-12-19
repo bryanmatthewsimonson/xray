@@ -269,7 +269,8 @@ test('validation: the pass allowlist, the request shape, scope keys, job ids, an
     // set-equality guard below keeps the two from drifting apart).
     assert.deepEqual([...LLM_JOB_PASSES], [
         'corpus-map', 'corpus-reduce', 'entity-page',
-        'hypothesis-edges', 'corpus-links', 'forensic-corpus', 'entity-audit', 'audit-run'
+        'hypothesis-edges', 'corpus-links', 'forensic-corpus', 'entity-audit', 'audit-run',
+        'rag-answer'
     ]);
     for (const pass of LLM_JOB_PASSES) {
         assert.match(pass, /^[a-z-]+$/, `${pass}: a pass name must fit the job-id grammar`);
@@ -321,7 +322,7 @@ test('RECEIVER-VERIFIED SCOPE: a request-scoped pass refuses a key that does not
     // trusting it: a kept result is only ever served for the request it
     // answered — never for another request presented under its key.
     assert.deepEqual([...LLM_JOB_REQUEST_SCOPED],
-        ['hypothesis-edges', 'corpus-links', 'forensic-corpus', 'entity-audit', 'audit-run'],
+        ['hypothesis-edges', 'corpus-links', 'forensic-corpus', 'entity-audit', 'audit-run', 'rag-answer'],
         'the 2026-09-25 passes scope by request hash; #374\'s three by fingerprints the worker cannot rebuild');
     for (const p of LLM_JOB_REQUEST_SCOPED) assert.ok(LLM_JOB_PASSES.includes(p), `${p} is not allowlisted`);
 
@@ -693,7 +694,8 @@ const JOB_CONSUMERS = Object.freeze({
     'src/portal/hypothesis-block.js': ['hypothesis-edges'],
     'src/portal/forensic-corpus-block.js': ['forensic-corpus'],
     'src/sidepanel/entity-audit.js': ['entity-audit'],
-    'src/reader/quick-audit.js': ['audit-run']
+    'src/reader/quick-audit.js': ['audit-run'],
+    'src/portal/rag-view.js': ['rag-answer']
 });
 // The 2026-09-25 consumers: content-derived scopes and a record-anchored
 // elapsed counter, like the reduce (#374's two surfaces pin the latter below).
@@ -706,7 +708,8 @@ const ADDENDUM_CONSUMERS = Object.freeze({
     'src/portal/hypothesis-block.js': 'HYPOTHESIS_EDGE_PROMPT_VERSION',
     'src/portal/forensic-corpus-block.js': 'FORENSIC_CORPUS_PROMPT_VERSION',
     'src/sidepanel/entity-audit.js': 'ENTITY_AUDIT_PROMPT_VERSION',
-    'src/reader/quick-audit.js': null
+    'src/reader/quick-audit.js': null,
+    'src/portal/rag-view.js': 'RAG_PROMPT_VERSION'
 });
 
 // Provenance: INTERPRETATION (2026-09-26) — expires 2026-12-25

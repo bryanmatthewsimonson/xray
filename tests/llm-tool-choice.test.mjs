@@ -177,7 +177,8 @@ const PASSES = {
             claims: [{ id: 'c1', text: 'Men should step down from hierarchy.', type: 'normative' }]
         });
     },
-    runExtractPass:        () => client.runExtractPass({ pdfBase64: 'JVBERi0=', mode: 'structure' })
+    runExtractPass:        () => client.runExtractPass({ pdfBase64: 'JVBERi0=', mode: 'structure' }),
+    runRagAnswerPass:      () => client.runRagAnswerPass({ query: 'Q?', passages: [{ kind: 'article', title: 'T', text: 'BODY' }] })
 };
 
 test('the seam table covers every pass the client exports', () => {

@@ -1,5 +1,5 @@
 {
-  "//": "Bundle-size budget (scripts/check-bundle-budget.mjs). Ceilings = size measured 2026-12-17 + 5% per bundle, rounded up to the next KiB; total = measured sum + 3%. Updated for In-Page & YouTube NOSTR Context Overlay, Circle Sync index, and cross-origin overlay surface (dist/overlay.bundle.js).",
+  "//": "Bundle-size budget (scripts/check-bundle-budget.mjs). Ceilings = size measured + 5% per bundle, rounded up to the next KiB; total = measured sum + 3%. Updated 2026-12-18 for Local Hybrid RAG engine + Portal Ask/Retrieve view (dist/portal.bundle.js).",
   "bundles": {
     "dist/api-interceptor.bundle.js": { "measured": 5104, "ceiling": 6144 },
     "dist/background.bundle.js": { "measured": 1187178, "ceiling": 1247232 },
@@ -9,9 +9,9 @@
     "dist/overlay.bundle.js": { "measured": 44233, "ceiling": 47104 },
     "dist/pdf-engine.bundle.js": { "measured": 889124, "ceiling": 933888 },
     "dist/pdf.worker.bundle.js": { "measured": 2356241, "ceiling": 2475008 },
-    "dist/portal.bundle.js": { "measured": 1699622, "ceiling": 1784832 },
+    "dist/portal.bundle.js": { "measured": 1791831, "ceiling": 1882112 },
     "dist/reader.bundle.js": { "measured": 1600260, "ceiling": 1680384 },
     "dist/sidepanel.bundle.js": { "measured": 780097, "ceiling": 819200 }
   },
-  "total": { "measured": 10235972, "ceiling": 10543104 }
+  "total": { "measured": 10328181, "ceiling": 10638336 }
 }
