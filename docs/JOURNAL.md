@@ -36,6 +36,7 @@ the entry's heading anchor in its monthly file.
 
 ## 2026-12
 
+- **2026-12-19** — [Local RAG Phase 1: Full Rich Archive Indexing, Metadata Filters, & 1-Hop Graph Expansion](journal/2026-12.md#2026-12-19--local-rag-phase-1-full-rich-archive-indexing-metadata-filters--1-hop-graph-expansion) · implementation, rag, search, graph, portal
 - **2026-12-18** — [Local Hybrid RAG over Unified Archive + TypeSafe Jev Slice J.7 Reranker](journal/2026-12.md#2026-12-18--local-hybrid-rag-over-unified-archive--typesafe-jev-slice-j7-reranker) · implementation, rag, search, llm, jev, portal, store
 - **2026-12-18** — [Switch AssemblyAI default model from deprecated `universal-3-5-pro` to `assemblyai-stt-3-7`](journal/2026-12.md#2026-12-18--switch-assemblyai-default-model-from-deprecated-universal-3-5-pro-to-assemblyai-stt-3-7) · bug, transcription, companion, cloud
 - **2026-12-18** — [Renew the six expired R0 guard suites under R-027](journal/2026-12.md#2026-12-18--renew-the-six-expired-r0-guard-suites-under-r-027) · governance, tests, toolchain

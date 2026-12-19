@@ -23,9 +23,15 @@ const {
     parseInlineTimestampSec,
     cleanChunkForEmbedding,
     chunkArticleRecord,
+    chunkArticleComments,
     chunkClaimRecord,
     chunkExtractionRecord,
     chunkPageNoteRecord,
+    chunkEntityRecord,
+    chunkVerdictRecord,
+    chunkIntegrityRecord,
+    chunkForensicRecord,
+    chunkCaseBriefRecord,
     CHUNK_MAX_CHARS
 } = await import('../src/shared/rag/chunker.js');
 
@@ -37,6 +43,7 @@ const {
     rankByVector,
     fuseHybridResults,
     selectDiverseHits,
+    expandHitsWithGraph,
     formatTimestampSec,
     buildHighlightSegments
 } = await import('../src/shared/rag/retrieval.js');
@@ -560,4 +567,221 @@ test('syncRagIndex incrementally updates docs, preserves valid cached vectors, i
     const afterClear = await getRagIndexStats(modelKey);
     assert.equal(afterClear.docCount, 0);
     assert.equal(afterClear.chunkCount, 0);
+});
+
+// ------------------------------------------------------------------
+// Phase 1: Rich Archive Chunkers, Metadata Filters & 1-Hop Graph Expansion
+// ------------------------------------------------------------------
+
+test('Phase 1 chunkers index entities, verdicts, integrity, forensic findings, case briefs, and comments with Art. 6 separation', () => {
+    const entitiesById = {
+        ent_fed: { id: 'ent_fed', name: 'Federal Reserve', type: 'organization', description: 'US central bank.', aliases: ['The Fed'] },
+        ent_alias: { id: 'ent_alias', name: 'FOMC', type: 'organization', canonical_id: 'ent_fed' },
+        case_1: { id: 'case_1', name: '2025 Liquidity Review', type: 'case', fields: { scope_question: 'Did repo stress trigger emergency facilities?' } }
+    };
+
+    // Alias pointer row must be skipped; canonical row folds aliases + entityPage
+    assert.equal(chunkEntityRecord(entitiesById.ent_alias), null);
+    const entRes = chunkEntityRecord(entitiesById.ent_fed, {
+        aliasNames: ['FOMC'],
+        entityPage: {
+            entityId: 'ent_fed',
+            createdAt: 1700000000,
+            page: { lead: 'Primary monetary authority.', sections: [{ heading: 'Policy Tools', body: 'Operates discount window and overnight reverse repo.' }] }
+        }
+    });
+    assert.ok(entRes);
+    assert.equal(entRes.doc.kind, 'entity');
+    assert.equal(entRes.chunks.length, 3);
+    assert.ok(entRes.chunks[0].text.includes('FOMC'));
+
+    const claimsById = {
+        claim_w: { id: 'claim_w', text: 'Board pledged never to expand balance sheet.', source_url: 'https://example.com/speech', about: ['ent_fed'] },
+        claim_d: { id: 'claim_d', text: 'Balance sheet expanded by $300B in March.', source_url: 'https://example.com/filing', about: ['ent_fed'] }
+    };
+    const propositionsById = {
+        prop_w: { id: 'prop_w', claim_id: 'claim_w' },
+        prop_d: { id: 'prop_d', claim_id: 'claim_d' }
+    };
+
+    // Superseded verdict must be skipped; active verdict keeps caveats + evidence
+    assert.equal(chunkVerdictRecord({ id: 'v_old', proposition_id: 'prop_d', superseded_by: 'v_new' }), null);
+    const verRes = chunkVerdictRecord({
+        id: 'v_new',
+        proposition_id: 'prop_d',
+        verdict: 'established-true',
+        standard_of_proof: 'preponderance',
+        evidence_for: [{ quote: 'H.4.1 release shows +$300B increase' }],
+        caveats: ['Short-term lending facility only'],
+        rationale: 'Confirmed by weekly H.4.1 ledger.'
+    }, { propositionsById, claimsById, entitiesById });
+    assert.equal(verRes.doc.kind, 'verdict');
+    assert.ok(verRes.chunks[0].text.includes('established-true'));
+    assert.ok(verRes.chunks[0].text.includes('Short-term lending facility only'));
+    assert.equal(verRes.chunks[0].claimId, 'claim_d');
+
+    const intRes = chunkIntegrityRecord({
+        id: 'int_1',
+        word_proposition_id: 'prop_w',
+        deed_proposition_ids: ['prop_d'],
+        entity_ids: ['ent_fed'],
+        match: 'broken',
+        standard_of_proof: 'clear-and-convincing',
+        gap: { cause: 'constraint', note: 'Emergency bank run intervened' },
+        caveats: ['Emergency authority invoked']
+    }, { propositionsById, claimsById, entitiesById });
+    assert.equal(intRes.doc.kind, 'integrity');
+    assert.ok(intRes.chunks[0].text.includes('Words-vs-Deeds match: broken'));
+    assert.ok(intRes.chunks[0].text.includes('Emergency bank run intervened'));
+
+    const forRes = chunkForensicRecord({
+        id: 'find_1',
+        subject_ref: { entity_id: 'ent_fed', name: 'Federal Reserve' },
+        maneuver: 'walks-back',
+        basis: 'quoted',
+        note: 'Redefined prior commitment in press Q&A.',
+        anchors: [{ quote: 'We meant temporary liquidity', timestamp: 410, source_ref: { url: 'https://youtu.be/qa' } }],
+        counter_note: 'Could reflect genuinely unforeseen banking shock.'
+    }, { entitiesById });
+    assert.equal(forRes.doc.kind, 'forensic');
+    assert.ok(forRes.chunks[0].text.includes('Counter-read: Could reflect genuinely unforeseen'));
+    assert.equal(forRes.chunks[0].startSec, 410);
+
+    const briefRes = chunkCaseBriefRecord({
+        caseId: 'case_1',
+        brief: {
+            summary: 'Sources agree on timing but dispute causation.',
+            positions: [{ side_label: 'Emergency necessity', summary: 'Acted to prevent contagion.' }],
+            cruxes: [{ question: 'Was liquidity stress solvency-driven?' }],
+            coverage_gaps: ['Missing internal bank exam memos.']
+        }
+    }, { entitiesById });
+    assert.equal(briefRes.doc.kind, 'brief');
+    assert.equal(briefRes.chunks.length, 4);
+
+    const commRes = chunkArticleComments({
+        url: 'https://youtube.com/watch?v=abc',
+        urlHash: 'cccc3333cccc3333',
+        article: {
+            title: 'Policy Panel',
+            platform: 'youtube',
+            keywords: ['fed', 'bitcoin'],
+            youtube: {
+                comments: {
+                    tree: [
+                        { id: 'c1', author: '@short', text: 'First!' },
+                        {
+                            id: 'c2',
+                            author: '@analyst',
+                            text: 'At [04:20] why did he skip the Treasury auction tail numbers?',
+                            replies: [
+                                { id: 'c3', author: '@viewer', text: 'Good catch — the 10-year auction tailed 4 bps that afternoon.' }
+                            ]
+                        }
+                    ]
+                }
+            }
+        }
+    });
+    assert.ok(commRes);
+    assert.equal(commRes.doc.kind, 'comment');
+    assert.equal(commRes.chunks.length, 2, 'short fluff comment skipped; substantive comment + reply indexed');
+    assert.equal(commRes.chunks[0].startSec, 260);
+    assert.deepEqual(commRes.chunks[0].beats, ['monetary-policy', 'bitcoin']);
+});
+
+test('selectDiverseHits filters by sourceType, beat, entityId, and year window; expandHitsWithGraph promotes 30055 contradictions and archived primary sources', async () => {
+    const primaryRec = {
+        url: 'https://primary.example/h41-filing',
+        urlHash: '1111aaaa1111aaaa',
+        article: {
+            title: 'Official H.4.1 Primary Filing',
+            source_type: 'primary-record',
+            keywords: ['monetary-policy'],
+            publishedTimestamp: Date.UTC(2025, 2, 15),
+            markdown: 'Weekly H.4.1 balance sheet primary ledger shows $300B increase.'
+        }
+    };
+    const commentaryRec = {
+        url: 'https://blog.example/commentary',
+        urlHash: '2222bbbb2222bbbb',
+        article: {
+            title: 'Blog Commentary on H.4.1',
+            source_type: 'analysis',
+            keywords: ['fed'],
+            publishedTimestamp: Date.UTC(2025, 3, 1),
+            markdown: 'Read the [official filing](https://primary.example/h41-filing) which discusses emergency lending.'
+        }
+    };
+    const oldRec = {
+        url: 'https://old.example/2018',
+        urlHash: '3333cccc3333cccc',
+        article: {
+            title: '2018 Historical Piece',
+            source_type: 'reporting',
+            keywords: ['banking'],
+            publishedTimestamp: Date.UTC(2018, 5, 1),
+            markdown: 'Emergency lending history from 2018.'
+        }
+    };
+
+    const claimA = { id: 'claim_a', text: 'Officials said balance sheet never grew.', source_url: 'https://blog.example/commentary' };
+    const claimB = { id: 'claim_b', text: 'H.4.1 filing proves balance sheet rose $300B.', source_url: 'https://primary.example/h41-filing' };
+
+    _resetRagDbForTests();
+    await clearRagIndex();
+    const sync = await syncRagIndex({
+        articles: [primaryRec, commentaryRec, oldRec],
+        claims: { claim_a: claimA, claim_b: claimB }
+    });
+    assert.equal(sync.totalDocs, 5);
+
+    const allChunks = await listAllRagChunks();
+    const wrapped = allChunks.map((c) => ({ chunk: c, rrfScore: 0.05, matchedTerms: [], matchedEntities: [] }));
+
+    // Metadata filters
+    const primaryOnly = selectDiverseHits(wrapped, { sourceType: 'primary-record' });
+    assert.equal(primaryOnly.length, 1);
+    assert.equal(primaryOnly[0].chunk.url, 'https://primary.example/h41-filing');
+
+    const monetaryOnly = selectDiverseHits(wrapped, { beat: 'monetary-policy' });
+    assert.equal(monetaryOnly.length, 2, 'fed alias normalized to monetary-policy alongside explicit monetary-policy');
+
+    const after2024 = selectDiverseHits(wrapped, { dateFrom: Date.UTC(2024, 0, 1) });
+    assert.ok(after2024.every((h) => h.chunk.url !== 'https://old.example/2018'));
+
+    // 1-hop graph expansion: start with commentaryRec + claim_a only -> should promote primaryRec AND claim_b!
+    const seedHits = wrapped.filter((h) => h.chunk.url === 'https://blog.example/commentary');
+    const expanded = expandHitsWithGraph(seedHits, {
+        allChunks,
+        evidenceLinks: [{
+            source_claim_id: 'claim_a',
+            target_claim_id: 'claim_b',
+            relationship: 'contradicts',
+            target_snapshot: { text: claimB.text, url: claimB.source_url }
+        }],
+        articlesByUrl: {
+            'https://primary.example/h41-filing': primaryRec
+        }
+    });
+
+    const promotedClaim = expanded.find((h) => h.chunk.claimId === 'claim_b');
+    assert.ok(promotedClaim, 'contradicting counterpart claim should be promoted');
+    assert.equal(promotedClaim.graphCompanion, true);
+    assert.equal(promotedClaim.graphReason, 'contradicts');
+
+    const promotedPrimary = expanded.find((h) => h.chunk.url === 'https://primary.example/h41-filing' && h.chunk.kind === 'article');
+    assert.ok(promotedPrimary, 'locally archived primary-record outbound target should be promoted');
+    assert.equal(promotedPrimary.graphReason, 'primary-source');
+
+    // Enriched embedding text includes sourceType, year, and beats
+    const embTxt = cleanChunkForEmbedding('Body text', {
+        title: 'Doc', sourceType: 'primary-record', beats: ['monetary-policy'], publishedYear: '2025', entityNames: ['Federal Reserve']
+    });
+    assert.ok(embTxt.includes('Type: primary-record'));
+    assert.ok(embTxt.includes('Year: 2025'));
+    assert.ok(embTxt.includes('Topics: monetary-policy'));
+    assert.ok(embTxt.includes('Entities: Federal Reserve'));
+
+    await clearRagIndex();
 });

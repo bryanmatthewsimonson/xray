@@ -1781,6 +1781,20 @@ button.xr-badge--case { cursor: pointer; background: transparent; }
   width: 150px;
 }
 
+.xr-rag__year-input {
+  width: 78px;
+  padding: 5px 8px;
+  font-size: 12.5px;
+  border-radius: 6px;
+  border: 1px solid var(--xr-border);
+  background: var(--xr-surface);
+  color: var(--xr-text);
+}
+
+.xr-rag__filters {
+  padding-top: 2px;
+}
+
 .xr-rag__status {
   font-size: 12.5px;
   color: var(--xr-text-dim);
@@ -1969,6 +1983,11 @@ button.xr-badge--case { cursor: pointer; background: transparent; }
 
 .xr-rag__kind--claim { border-color: var(--xr-primary); color: var(--xr-text); }
 .xr-rag__kind--transcript { border-color: var(--xr-accent); color: var(--xr-text); }
+.xr-rag__kind--verdict { border-color: var(--xr-success); color: var(--xr-success); }
+.xr-rag__kind--integrity { border-color: var(--xr-warning); color: var(--xr-warning); }
+.xr-rag__kind--forensic { border-color: var(--xr-danger); color: var(--xr-danger); }
+.xr-rag__kind--brief { border-color: var(--xr-primary); color: var(--xr-text); }
+.xr-rag__kind--entity { border-color: var(--xr-accent); color: var(--xr-text); }
 
 .xr-rag__card-title {
   font-size: 13.5px;
@@ -2022,6 +2041,9 @@ button.xr-badge--case { cursor: pointer; background: transparent; }
 .xr-rag__sig--jev-direct { border-color: var(--xr-success); color: var(--xr-success); }
 .xr-rag__sig--jev-supporting { border-color: var(--xr-primary); color: var(--xr-text); }
 .xr-rag__sig--jev-unrelated { opacity: 0.6; }
+.xr-rag__sig--graph { border-color: var(--xr-warning); color: var(--xr-warning); }
+.xr-rag__sig--primary { border-color: var(--xr-success); color: var(--xr-success); }
+.xr-rag__sig--src { opacity: 0.85; }
 
 .xr-rag__excerpt {
   margin: 7px 0 0;

@@ -14,9 +14,15 @@
 
 import {
     chunkArticleRecord,
+    chunkArticleComments,
     chunkClaimRecord,
     chunkExtractionRecord,
-    chunkPageNoteRecord
+    chunkPageNoteRecord,
+    chunkEntityRecord,
+    chunkVerdictRecord,
+    chunkIntegrityRecord,
+    chunkForensicRecord,
+    chunkCaseBriefRecord
 } from './chunker.js';
 import { Utils } from '../utils.js';
 
@@ -225,6 +231,12 @@ export async function syncRagIndex({
     extractions = [],
     notes = {},
     entitiesById = {},
+    entityPages = [],
+    propositions = {},
+    verdicts = [],
+    integrityFindings = [],
+    forensicFindings = [],
+    caseBriefs = [],
     onProgress = null
 } = {}) {
     const db = await openRagDb();
@@ -239,13 +251,33 @@ export async function syncRagIndex({
         if (rec.articleHash) articleByHash[rec.articleHash] = rec;
     }
 
+    const claimsById = Array.isArray(claims)
+        ? Object.fromEntries(claims.filter((c) => c && c.id).map((c) => [c.id, c]))
+        : (claims || {});
+    const propositionsById = Array.isArray(propositions)
+        ? Object.fromEntries(propositions.filter((p) => p && p.id).map((p) => [p.id, p]))
+        : (propositions || {});
+
+    const entityPageById = {};
+    for (const ep of entityPages || []) {
+        if (ep && ep.entityId) entityPageById[ep.entityId] = ep;
+    }
+    const aliasesByCanonical = {};
+    for (const ent of Object.values(entitiesById || {})) {
+        if (ent && ent.canonical_id && ent.canonical_id !== ent.id && ent.name) {
+            if (!aliasesByCanonical[ent.canonical_id]) aliasesByCanonical[ent.canonical_id] = [];
+            aliasesByCanonical[ent.canonical_id].push(ent.name);
+        }
+    }
+
     const built = [];
     for (const rec of articles || []) {
         const res = chunkArticleRecord(rec, { entitiesById });
         if (res) built.push(res);
+        const commRes = chunkArticleComments(rec, { entitiesById });
+        if (commRes) built.push(commRes);
     }
-    const claimList = Array.isArray(claims) ? claims : Object.values(claims || {});
-    for (const c of claimList) {
+    for (const c of Object.values(claimsById)) {
         const res = chunkClaimRecord(c, { entitiesById, articleByUrl });
         if (res) built.push(res);
     }
@@ -258,12 +290,41 @@ export async function syncRagIndex({
         const res = chunkPageNoteRecord(n);
         if (res) built.push(res);
     }
+    for (const ent of Object.values(entitiesById || {})) {
+        const res = chunkEntityRecord(ent, {
+            entityPage: entityPageById[ent.id] || null,
+            aliasNames: aliasesByCanonical[ent.id] || []
+        });
+        if (res) built.push(res);
+    }
+    const verdictList = Array.isArray(verdicts) ? verdicts : Object.values(verdicts || {});
+    for (const v of verdictList) {
+        const res = chunkVerdictRecord(v, { propositionsById, claimsById, entitiesById });
+        if (res) built.push(res);
+    }
+    const integrityList = Array.isArray(integrityFindings) ? integrityFindings : Object.values(integrityFindings || {});
+    for (const f of integrityList) {
+        const res = chunkIntegrityRecord(f, { propositionsById, claimsById, entitiesById });
+        if (res) built.push(res);
+    }
+    const forensicList = Array.isArray(forensicFindings) ? forensicFindings : Object.values(forensicFindings || {});
+    for (const f of forensicList) {
+        const res = chunkForensicRecord(f, { entitiesById });
+        if (res) built.push(res);
+    }
+    for (const cb of caseBriefs || []) {
+        const res = chunkCaseBriefRecord(cb, { entitiesById });
+        if (res) built.push(res);
+    }
 
     const seenIds = new Set();
     let updatedDocs = 0;
     let skippedDocs = 0;
     let totalChunks = 0;
-    const byKind = { article: 0, transcript: 0, claim: 0, extraction: 0, note: 0 };
+    const byKind = {
+        article: 0, transcript: 0, claim: 0, extraction: 0, note: 0,
+        entity: 0, verdict: 0, integrity: 0, forensic: 0, brief: 0, comment: 0
+    };
 
     for (let i = 0; i < built.length; i++) {
         const { doc, chunks } = built[i];
