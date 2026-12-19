@@ -32,7 +32,7 @@ import { serializeEntityForSync, deserializeEntityFromSync } from '../../src/sha
 import { Crypto } from '../../src/shared/crypto.js';
 import { stripMetadataHeader, articleHash } from '../../src/shared/audit/article-hash.js';
 import { parseBlossomServerListEvent } from '../../src/shared/blossom.js';
-import { parseQuoteEvent } from '../../src/shared/atom-builders.js';
+import { parseQuoteEvent, parseQuestionEvent } from '../../src/shared/atom-builders.js';
 
 const tag = (ev, name) => (ev.tags.find((t) => t[0] === name) || [])[1] ?? null;
 const tags = (ev, name) => ev.tags.filter((t) => t[0] === name);
@@ -348,6 +348,22 @@ export const PARSERS = {
             ['attribution_chain', q.attribution_chain, i.attribution_chain],
             ['quote_function', q.quote_function, i.quote_function],
             ['requires_context', q.requires_context, true],
+            ['source_url', q.source_url, i.source_url],
+            ['user-signed', ev.pubkey, f.inputs.userPubkey]
+        ] };
+    },
+    '30072-question': (f, ev) => {
+        const q = parseQuestionEvent(ev);
+        const i = f.inputs.question;
+        return { parsed: q, checks: [
+            nonNull('parseQuestionEvent', q),
+            ['id', q.id, i.id],
+            ['verbatim', q.verbatim, i.verbatim],
+            ['canonical_question', q.canonical_question, i.canonical_question],
+            ['question_type', q.question_type, i.question_type],
+            ['asker_role', q.asker_role, i.asker_role],
+            ['answer_status', q.answer_status, i.answer_status],
+            ['beats', q.beats, i.beats],
             ['source_url', q.source_url, i.source_url],
             ['user-signed', ev.pubkey, f.inputs.userPubkey]
         ] };

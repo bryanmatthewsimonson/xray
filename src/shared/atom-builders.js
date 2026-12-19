@@ -1,4 +1,5 @@
 // Wire builders and tolerant parsers for X-Ray research atom kinds:
+//   - Kind 30072 — Captured & Normalized Question Record (FAQ primitive)
 //   - Kind 30073 — Attributed Quote Record (chain-of-custody verbatim quote)
 //
 // PURE module: zero DOM, zero chrome.*, zero network.
@@ -16,7 +17,19 @@ import {
     isValidQuoteFunction,
     isValidPrimaryStatus
 } from './quote-model.js';
+import {
+    QUESTION_TYPES,
+    QUESTION_ASKER_ROLES,
+    QUESTION_ANSWER_STATUSES,
+    QUESTION_SPECIFICITIES,
+    isValidQuestionType,
+    isValidAskerRole,
+    isValidAnswerStatus,
+    isValidSpecificity
+} from './question-model.js';
+import { normalizeBeat } from './audit/beats.js';
 
+export const KIND_QUESTION = 30072;
 export const KIND_QUOTE = 30073;
 
 const HEX64_RE = /^[0-9a-f]{64}$/i;
@@ -223,6 +236,203 @@ export function parseQuoteEvent(event) {
         original_source_url: normalizeUrl(firstTag(tags, 'original-source')),
         spoken_at: firstTag(tags, 'spoken-at'),
         requires_context: firstTag(tags, 'requires-context') === 'true',
+        aboutPubkeys,
+        aboutNames,
+        source_url: url,
+        source_title: firstTag(tags, 'title'),
+        article_hash: HEX64_RE.test(xTag) ? xTag.toLowerCase() : '',
+        blossom_sha256: HEX64_RE.test(blossomX) ? blossomX.toLowerCase() : '',
+        suggested_by: firstTag(tags, 'suggested-by') || 'user',
+        pubkey: String(event.pubkey || '').toLowerCase(),
+        created_at: Number(event.created_at) || 0,
+        eventId: event.id || null
+    };
+}
+
+// ------------------------------------------------------------------
+// Kind 30072 — Captured & Normalized Question Record
+// ------------------------------------------------------------------
+
+/**
+ * Build an unsigned NIP-33 `kind 30072` Captured Question event.
+ * Strict write: throws on missing id, verbatim text, source_url, or
+ * invalid taxonomy fields.
+ */
+export function buildQuestionEvent(question, { userPubkey = '', entitiesById = {}, createdAt = null } = {}) {
+    if (!question || typeof question !== 'object') throw new Error('buildQuestionEvent: question record required');
+    const id = String(question.id || '').trim();
+    if (!id) throw new Error('buildQuestionEvent: question.id (d tag) required');
+    const verbatim = String(question.verbatim || '').trim();
+    if (!verbatim) throw new Error('buildQuestionEvent: verbatim question required');
+    const url = normalizeUrl(question.source_url || '');
+    if (!url) throw new Error('buildQuestionEvent: source_url required');
+
+    const qType = question.question_type || 'factual';
+    if (!isValidQuestionType(qType)) {
+        throw new Error(`buildQuestionEvent: invalid question_type '${qType}' (expected ${QUESTION_TYPES.join(', ')})`);
+    }
+    const role = question.asker_role || 'author';
+    if (!isValidAskerRole(role)) {
+        throw new Error(`buildQuestionEvent: invalid asker_role '${role}' (expected ${QUESTION_ASKER_ROLES.join(', ')})`);
+    }
+    const status = question.answer_status || 'open';
+    if (!isValidAnswerStatus(status)) {
+        throw new Error(`buildQuestionEvent: invalid answer_status '${status}' (expected ${QUESTION_ANSWER_STATUSES.join(', ')})`);
+    }
+    const spec = question.specificity || 'specific';
+    if (!isValidSpecificity(spec)) {
+        throw new Error(`buildQuestionEvent: invalid specificity '${spec}' (expected ${QUESTION_SPECIFICITIES.join(', ')})`);
+    }
+
+    const tags = [
+        cleanTag('d', id),
+        cleanTag('r', url),
+        cleanTag('i', url),
+        cleanTag('k', 'web'),
+        cleanTag('I', url),
+        cleanTag('K', 'web'),
+        cleanTag('question-type', qType),
+        cleanTag('specificity', spec),
+        cleanTag('asker-role', role),
+        cleanTag('answer-status', status)
+    ];
+
+    if (question.source_title) tags.push(cleanTag('title', String(question.source_title).trim()));
+    if (question.article_hash && HEX64_RE.test(question.article_hash)) {
+        tags.push(cleanTag('x', question.article_hash.toLowerCase()));
+    }
+    if (question.blossom_sha256 && HEX64_RE.test(question.blossom_sha256)) {
+        tags.push(cleanTag('blossom-x', question.blossom_sha256.toLowerCase()));
+    }
+
+    const askedByName = String(question.asked_by || '').trim() || entityName(question.asked_by_entity_id, entitiesById);
+    if (askedByName) tags.push(cleanTag('asked-by', askedByName));
+    const askedByPk = entityPubkey(question.asked_by_entity_id, entitiesById);
+    if (askedByPk) tags.push(cleanTag('p', askedByPk, '', 'asked-by'));
+
+    const directedToName = String(question.directed_to || '').trim() || entityName(question.directed_to_entity_id, entitiesById);
+    if (directedToName) tags.push(cleanTag('directed-to', directedToName));
+    const directedToPk = entityPubkey(question.directed_to_entity_id, entitiesById);
+    if (directedToPk) tags.push(cleanTag('p', directedToPk, '', 'directed-to'));
+
+    const seenBeats = new Set();
+    for (const rawB of Array.isArray(question.beats) ? question.beats : []) {
+        const b = normalizeBeat(rawB);
+        if (b && !seenBeats.has(b)) {
+            seenBeats.add(b);
+            tags.push(cleanTag('t', b));
+        }
+    }
+
+    const seenAboutPk = new Set();
+    const seenAboutName = new Set();
+    for (const eid of Array.isArray(question.about) ? question.about : []) {
+        const name = entityName(eid, entitiesById);
+        if (name && !seenAboutName.has(name.toLowerCase())) {
+            seenAboutName.add(name.toLowerCase());
+            tags.push(cleanTag('entity', name, 'about'));
+        }
+        const pk = entityPubkey(eid, entitiesById);
+        if (pk && !seenAboutPk.has(pk)) {
+            seenAboutPk.add(pk);
+            tags.push(cleanTag('p', pk, '', 'about'));
+        }
+    }
+
+    const suggestedBy = String(question.suggested_by || 'user').trim() || 'user';
+    tags.push(cleanTag('suggested-by', suggestedBy));
+    tags.push(cleanTag('client', 'xray'));
+
+    const canonical = String(question.canonical_question || '').trim();
+    const body = {
+        verbatim,
+        ...(canonical ? { canonical_question: canonical } : {}),
+        ...(question.in_source_answer ? { in_source_answer: String(question.in_source_answer).trim() } : {}),
+        ...(question.in_source_answer_anchor ? { in_source_answer_anchor: question.in_source_answer_anchor } : {}),
+        ...(question.anchor ? { anchor: question.anchor } : {})
+    };
+
+    const event = {
+        kind: KIND_QUESTION,
+        created_at: Number.isFinite(createdAt) ? Math.floor(createdAt) : nowSeconds(),
+        tags,
+        content: JSON.stringify(body)
+    };
+    if (userPubkey && HEX64_RE.test(userPubkey)) {
+        event.pubkey = userPubkey.toLowerCase();
+    }
+    return event;
+}
+
+/**
+ * Tolerant parser for a wire `kind 30072` Captured Question event.
+ */
+export function parseQuestionEvent(event) {
+    if (!event || event.kind !== KIND_QUESTION) return null;
+    const tags = Array.isArray(event.tags) ? event.tags : [];
+    const url = normalizeUrl(firstTag(tags, 'r') || firstTag(tags, 'i'));
+    if (!url) return null;
+
+    let payload = {};
+    const rawContent = String(event.content || '').trim();
+    if (rawContent.startsWith('{')) {
+        try {
+            const parsed = JSON.parse(rawContent);
+            if (parsed && typeof parsed === 'object') payload = parsed;
+        } catch (_) {
+            payload = { verbatim: rawContent };
+        }
+    } else if (rawContent) {
+        payload = { verbatim: rawContent };
+    }
+
+    const verbatim = String(payload.verbatim || '').trim();
+    if (!verbatim) return null;
+
+    const rawType = firstTag(tags, 'question-type');
+    const questionType = isValidQuestionType(rawType) ? rawType : 'factual';
+    const rawRole = firstTag(tags, 'asker-role');
+    const askerRole = isValidAskerRole(rawRole) ? rawRole : 'author';
+    const rawStatus = firstTag(tags, 'answer-status');
+    const answerStatus = isValidAnswerStatus(rawStatus) ? rawStatus : 'open';
+    const rawSpec = firstTag(tags, 'specificity');
+    const specificity = isValidSpecificity(rawSpec) ? rawSpec : 'specific';
+
+    const pByRole = (role) => {
+        const hit = tags.find((t) => Array.isArray(t) && t[0] === 'p' && t[3] === role && HEX64_RE.test(t[1] || ''));
+        return hit ? hit[1].toLowerCase() : '';
+    };
+    const aboutPubkeys = tags
+        .filter((t) => Array.isArray(t) && t[0] === 'p' && t[3] === 'about' && HEX64_RE.test(t[1] || ''))
+        .map((t) => t[1].toLowerCase());
+    const aboutNames = tags
+        .filter((t) => Array.isArray(t) && t[0] === 'entity' && t[2] === 'about' && t[1])
+        .map((t) => String(t[1]));
+    const beats = [...new Set(
+        tags.filter((t) => Array.isArray(t) && t[0] === 't' && t[1])
+            .map((t) => normalizeBeat(t[1]))
+            .filter(Boolean)
+    )];
+
+    const xTag = firstTag(tags, 'x');
+    const blossomX = firstTag(tags, 'blossom-x');
+
+    return {
+        id: firstTag(tags, 'd') || String(event.id || ''),
+        verbatim,
+        canonical_question: String(payload.canonical_question || '').trim() || verbatim,
+        specificity,
+        question_type: questionType,
+        asked_by: firstTag(tags, 'asked-by'),
+        askedByPubkey: pByRole('asked-by'),
+        directed_to: firstTag(tags, 'directed-to'),
+        directedToPubkey: pByRole('directed-to'),
+        asker_role: askerRole,
+        answer_status: answerStatus,
+        in_source_answer: String(payload.in_source_answer || '').trim(),
+        in_source_answer_anchor: payload.in_source_answer_anchor || null,
+        anchor: payload.anchor || null,
+        beats,
         aboutPubkeys,
         aboutNames,
         source_url: url,

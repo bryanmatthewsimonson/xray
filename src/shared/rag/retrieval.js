@@ -17,6 +17,7 @@ const KIND_WEIGHTS = Object.freeze({
     verdict: 1.2,
     integrity: 1.2,
     quote: 1.18,
+    question: 1.16,
     claim: 1.15,
     forensic: 1.15,
     brief: 1.1,

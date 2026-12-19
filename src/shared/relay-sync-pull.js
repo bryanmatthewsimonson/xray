@@ -20,7 +20,8 @@ import { LocalKeyManager } from './local-key-manager.js';
 import { EntityModel, ENTITY_TYPES, ENTITY_KEY_DOMAIN } from './entity-model.js';
 import { ClaimModel, parseClaimEvent, generateClaimId } from './claim-model.js';
 import { generateQuoteId, normalizeQuoteRecord } from './quote-model.js';
-import { parseQuoteEvent } from './atom-builders.js';
+import { generateQuestionId, normalizeQuestionRecord } from './question-model.js';
+import { parseQuoteEvent, parseQuestionEvent } from './atom-builders.js';
 import { AssessmentModel, parseAssessmentEvent, generateAssessmentId } from './assessment-model.js';
 import { EvidenceLinker, parseRelationshipEvent, generateEvidenceLinkId } from './evidence-linker.js';
 import { ForensicModel, parseBehavioralFindingEvent } from './forensic-model.js';
@@ -42,7 +43,7 @@ import { ENTITY_PAGE_MARKER } from './entity-page-publish.js';
 export const PULL_CONTENT_KINDS = Object.freeze([
     30023, 30040, 30041, 30043, 30054, 30055, 1985, 32125, 32126, 10002, 30078,
     30056, 30057, 30058, 30059, 30060, 30061,
-    30062, 30063, 30064, 30068, 30069, 30070, 30071, 30073, 3
+    30062, 30063, 30064, 30068, 30069, 30070, 30071, 30072, 30073, 3
 ]);
 
 // Historical default relays shipped by the predecessor `nostr-article-capture`
@@ -893,6 +894,7 @@ export async function applyRelayPull(records, {
             articles: { added: 0, existing: 0, skipped: 0, legacyNac: 0 },
             claims: { added: 0, existing: 0, stamped: 0, skipped: 0 },
             quotes: { added: 0, existing: 0, stamped: 0, skipped: 0 },
+            questions: { added: 0, existing: 0, stamped: 0, skipped: 0 },
             accounts: { added: 0, existing: 0, skipped: 0 },
             assessments: { added: 0, existing: 0, skipped: 0 },
             links: { added: 0, existing: 0, skipped: 0 },
@@ -1367,6 +1369,66 @@ export async function applyRelayPull(records, {
         }
         if (dirtyQ) await Storage.set('article_quotes', allQuotes);
         report('hydrating-quotes', quoteEvents.length, quoteEvents.length);
+    }
+
+    // 2d¾. Captured & Normalized Questions (kind 30072) — accrual-only hydration.
+    const questionEvents = byKind.get(30072) || [];
+    if (questionEvents.length > 0) {
+        const allQuestions = { ...(await Storage.get('article_questions', {})) };
+        let dirtyQn = false;
+        for (let i = 0; i < questionEvents.length; i++) {
+            if (!(await waitIfPaused(controller))) {
+                if (dirtyQn) await Storage.set('article_questions', allQuestions);
+                summary.cancelled = true;
+                return summary;
+            }
+            const ev = questionEvents[i];
+            const parsed = parseQuestionEvent(ev);
+            if (!parsed || !parsed.verbatim || !parsed.source_url) {
+                summary.models.questions.skipped++;
+                continue;
+            }
+            const id = await generateQuestionId(parsed.source_url, parsed.verbatim);
+            const existing = allQuestions[id];
+            if (existing) {
+                summary.models.questions.existing++;
+                if (!existing.publishedEventId || !existing.publishedAt) {
+                    const pks = Array.isArray(existing.publishedPubkeys) ? [...existing.publishedPubkeys] : [];
+                    if (ev.pubkey && !pks.includes(ev.pubkey)) pks.push(ev.pubkey);
+                    allQuestions[id] = {
+                        ...existing,
+                        publishedAt: existing.publishedAt || ev.created_at || Math.floor(Date.now() / 1000),
+                        publishedEventId: existing.publishedEventId || ev.id,
+                        publishedPubkey: existing.publishedPubkey || ev.pubkey,
+                        publishedPubkeys: pks
+                    };
+                    dirtyQn = true;
+                    summary.models.questions.stamped++;
+                }
+                continue;
+            }
+            const aboutIds = (parsed.aboutPubkeys || []).map((pk) => entityByPubkey.get(pk)).filter(Boolean);
+            const askedByEntityId = parsed.askedByPubkey ? (entityByPubkey.get(parsed.askedByPubkey) || null) : null;
+            const directedToEntityId = parsed.directedToPubkey ? (entityByPubkey.get(parsed.directedToPubkey) || null) : null;
+            const ts = ev.created_at || Math.floor(Date.now() / 1000);
+            allQuestions[id] = normalizeQuestionRecord({
+                ...parsed,
+                id,
+                about: aboutIds,
+                asked_by_entity_id: askedByEntityId,
+                directed_to_entity_id: directedToEntityId,
+                created: ts,
+                updated: ts,
+                publishedAt: ts,
+                publishedEventId: ev.id,
+                publishedPubkey: ev.pubkey,
+                publishedPubkeys: ev.pubkey ? [ev.pubkey] : []
+            });
+            dirtyQn = true;
+            summary.models.questions.added++;
+        }
+        if (dirtyQn) await Storage.set('article_questions', allQuestions);
+        report('hydrating-questions', questionEvents.length, questionEvents.length);
     }
 
     // Build claim-coord → local claim id map for judgments (30054, 30055, 30063, 30064).

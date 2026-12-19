@@ -1308,6 +1308,25 @@ accepts them, materialize as ordinary **kind-30040** claims and
 **kind-30055** relationship links through the existing publish paths —
 nothing new on the wire.
 
+## Kind 30072 — Captured & Normalized Question Record
+
+An addressable event (`NIP-33`) capturing a substantive verbatim question from an article, interview, transcript, or reader comment alongside its generalized canonical FAQ form:
+
+- `d`: deterministic question id (`question_<sha256(normalized_url|normalized_verbatim)[:16]>`)
+- `r`, `i`, `k`, `I`, `K`: NIP-73/22 normalized capture URL anchoring
+- `x`: canonical 64-hex article hash (optional)
+- `blossom-x`: archived source media SHA-256 (optional)
+- `question-type`: `factual | causal | methodological | normative | objection | clarification`
+- `specificity`: `specific | general`
+- `asker-role`: `author | host_interviewer | guest_speaker | audience | commenter | quoted_third_party`
+- `answer-status`: `open | answered_in_source | partially_answered | disputed`
+- `asked-by`: who asked the question; optional `["p", <pubkey>, "", "asked-by"]`
+- `directed-to`: who the question was aimed at (optional); optional `["p", <pubkey>, "", "directed-to"]`
+- `t`: canonical `beats-v1` topic tags (repeatable, optional)
+- `entity` (`about`) + `p` (`about`): referenced canonical entities
+- `suggested-by`: `"user"` or `"llm:<model>"`
+- `content`: JSON object `{ "verbatim": "...", "canonical_question"?: "...", "in_source_answer"?: "...", "in_source_answer_anchor"?: {...}, "anchor"?: {...} }`
+
 ## Kind 30073 — Attributed Quote Record
 
 An addressable event (`NIP-33`) capturing a standalone verbatim quote together with its explicit chain-of-custody attribution, distinct from a `kind: 30040` testable claim:

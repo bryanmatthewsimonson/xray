@@ -13,7 +13,15 @@ import {
     QUOTE_FUNCTIONS,
     QUOTE_FUNCTION_LABELS
 } from '../shared/quote-model.js';
+import {
+    QuestionModel,
+    QUESTION_TYPES,
+    QUESTION_TYPE_LABELS,
+    QUESTION_ASKER_ROLES,
+    QUESTION_ASKER_ROLE_LABELS
+} from '../shared/question-model.js';
 import { extractQuoteCandidates } from '../shared/rag/quote-extract.js';
+import { extractQuestionCandidates } from '../shared/rag/question-extract.js';
 import { Utils } from '../shared/utils.js';
 
 function el(tag, cls, text) {
@@ -120,17 +128,26 @@ export function createReaderAtomsController({ chromeApi, getState, getBodyText, 
         if (!url) { host.hidden = true; return; }
         host.hidden = false;
 
-        const quotes = await QuoteModel.getForUrl(url).catch(() => []);
+        const [quotes, questions] = await Promise.all([
+            QuoteModel.getForUrl(url).catch(() => []),
+            QuestionModel.getForUrl(url).catch(() => [])
+        ]);
         clear(host);
 
         const head = el('div', 'xr-atoms__head');
-        head.appendChild(el('span', 'xr-atoms__title', `💬 Attributed Quotes (${quotes.length})`));
-        const addBtn = el('button', 'xr-atoms__btn', '+ Capture quote');
+        head.appendChild(el('span', 'xr-atoms__title', `💬 Quotes (${quotes.length}) · ❓ Questions (${questions.length})`));
+        const addBtn = el('button', 'xr-atoms__btn', '+ Quote');
         addBtn.type = 'button';
-        const jevBtn = el('button', 'xr-atoms__btn', '⚡ Jev scan quotes');
+        const jevBtn = el('button', 'xr-atoms__btn', '⚡ Jev quotes');
         jevBtn.type = 'button';
+        const addQBtn = el('button', 'xr-atoms__btn', '+ Question');
+        addQBtn.type = 'button';
+        const jevQBtn = el('button', 'xr-atoms__btn', '⚡ Jev questions');
+        jevQBtn.type = 'button';
         head.appendChild(addBtn);
         head.appendChild(jevBtn);
+        head.appendChild(addQBtn);
+        head.appendChild(jevQBtn);
         host.appendChild(head);
 
         const form = el('form', 'xr-atoms__form');
@@ -253,21 +270,146 @@ export function createReaderAtomsController({ chromeApi, getState, getBodyText, 
                 if (toast) toast(`Jev flagged ${hits.length} notable quote(s) — top hit loaded for review (or extract all in Portal → Ask / Retrieve → Quotes).`, 'ok', 6000);
             } finally {
                 jevBtn.disabled = false;
-                jevBtn.textContent = '⚡ Jev scan quotes';
+                jevBtn.textContent = '⚡ Jev quotes';
             }
         });
 
-        if (quotes.length > 0) {
+        // ---- Question capture form (kind 30072) ----
+        const qForm = el('form', 'xr-atoms__form');
+        qForm.hidden = true;
+        const qVerbInput = el('textarea', 'xr-atoms__textarea');
+        qVerbInput.rows = 2;
+        qVerbInput.placeholder = 'Exact verbatim question (tip: highlight a question before clicking + Question)…';
+        qVerbInput.required = true;
+        const qCanonInput = el('input', 'xr-atoms__input');
+        qCanonInput.placeholder = 'Generalized canonical FAQ phrasing (optional)';
+        const qRow1 = el('div', 'xr-atoms__row');
+        const qAskerInput = el('input', 'xr-atoms__input');
+        qAskerInput.placeholder = 'Asked by (host/commenter)';
+        const qTypeSelect = el('select', 'xr-atoms__select');
+        for (const t of QUESTION_TYPES) qTypeSelect.appendChild(new Option(QUESTION_TYPE_LABELS[t], t));
+        const qRoleSelect = el('select', 'xr-atoms__select');
+        for (const r of QUESTION_ASKER_ROLES) qRoleSelect.appendChild(new Option(QUESTION_ASKER_ROLE_LABELS[r], r));
+        const qSaveBtn = el('button', 'xr-atoms__btn xr-atoms__btn--primary', 'Save question (30072)');
+        qSaveBtn.type = 'submit';
+        qRow1.appendChild(qAskerInput);
+        qRow1.appendChild(qTypeSelect);
+        qRow1.appendChild(qRoleSelect);
+        qRow1.appendChild(qSaveBtn);
+        qForm.appendChild(qVerbInput);
+        qForm.appendChild(qCanonInput);
+        qForm.appendChild(qRow1);
+        host.appendChild(qForm);
+
+        addQBtn.addEventListener('click', () => {
+            const sel = (typeof window !== 'undefined' && window.getSelection) ? String(window.getSelection()).trim() : '';
+            if (sel && sel.length >= 8) qVerbInput.value = sel;
+            qForm.hidden = !qForm.hidden;
+            if (!qForm.hidden) qVerbInput.focus();
+        });
+
+        qForm.addEventListener('submit', async (ev) => {
+            ev.preventDefault();
+            const raw = qVerbInput.value.trim();
+            if (!raw) return;
+            const bodyText = typeof getBodyText === 'function' ? String(getBodyText() || '') : '';
+            let exact = raw;
+            let anchor = null;
+            if (bodyText) {
+                const hit = createGroundingIndex(bodyText).locate(raw);
+                if (hit && hit.status !== 'missing' && hit.exact) {
+                    exact = hit.exact;
+                    anchor = {
+                        start: hit.start,
+                        end: hit.end,
+                        selector: [
+                            { type: 'TextQuoteSelector', exact, prefix: bodyText.slice(Math.max(0, hit.start - 40), hit.start), suffix: bodyText.slice(hit.end, Math.min(bodyText.length, hit.end + 40)) },
+                            { type: 'TextPositionSelector', start: hit.start, end: hit.end }
+                        ]
+                    };
+                }
+            }
+            try {
+                await QuestionModel.create({
+                    verbatim: exact,
+                    canonical_question: qCanonInput.value.trim() || exact,
+                    asked_by: qAskerInput.value.trim(),
+                    question_type: qTypeSelect.value,
+                    asker_role: qRoleSelect.value,
+                    source_url: url,
+                    source_title: (art && art.title) || url,
+                    article_hash: st.articleHash || '',
+                    anchor
+                });
+                if (toast) toast('Saved captured question (kind 30072).', 'ok');
+                await refresh();
+            } catch (err) {
+                if (toast) toast(`Question save failed: ${(err && err.message) || err}`, 'error');
+            }
+        });
+
+        jevQBtn.addEventListener('click', async () => {
+            const bodyText = typeof getBodyText === 'function' ? String(getBodyText() || '') : '';
+            const cands = extractQuestionCandidates(art || {}, bodyText);
+            if (!cands.length) {
+                if (toast) toast('No candidate questions detected in this capture or its comments.', 'info');
+                return;
+            }
+            jevQBtn.disabled = true;
+            jevQBtn.textContent = 'Scanning…';
+            try {
+                const res = await sendMsg({
+                    type: 'xray:rag:detect',
+                    mode: 'questions',
+                    article: { title: (art && art.title) || '', author: (art && (art.author || art.byline)) || '' },
+                    candidates: cands
+                });
+                if (!res || !res.ok) {
+                    if (toast) toast((res && res.error) || 'Enable TypeSafe Jev in Settings → Advanced to scan questions.', 'error');
+                    return;
+                }
+                const hits = res.detected || [];
+                if (!hits.length) {
+                    if (toast) toast(`Jev screened ${cands.length} questions — none flagged as substantive.`, 'info');
+                    return;
+                }
+                const top = hits[0];
+                qVerbInput.value = top.excerpt;
+                if (top.askerHint) qAskerInput.value = top.askerHint;
+                qTypeSelect.value = top.question_type;
+                qRoleSelect.value = top.asker_role;
+                qForm.hidden = false;
+                if (toast) toast(`Jev flagged ${hits.length} substantive question(s) — top hit loaded (or batch-generalize in Portal → Ask / Retrieve → Questions).`, 'ok', 6000);
+            } finally {
+                jevQBtn.disabled = false;
+                jevQBtn.textContent = '⚡ Jev questions';
+            }
+        });
+
+        if (quotes.length > 0 || questions.length > 0) {
             const ul = el('ul', 'xr-atoms__list');
             for (const q of quotes) {
                 const li = el('li', 'xr-atoms__item');
-                li.appendChild(el('div', null, `“${q.verbatim}”`));
+                li.appendChild(el('div', null, `💬 “${q.verbatim}”`));
                 const meta = el('div', 'xr-atoms__meta');
                 meta.appendChild(el('span', 'xr-atoms__badge', QUOTE_FUNCTION_LABELS[q.quote_function] || q.quote_function));
                 meta.appendChild(el('span', 'xr-atoms__badge', QUOTE_ATTRIBUTION_LABELS[q.attribution_chain] || q.attribution_chain));
                 if (q.speaker) meta.appendChild(el('span', null, `Speaker: ${q.speaker}`));
                 if (q.cited_by) meta.appendChild(el('span', null, `Cited by: ${q.cited_by}`));
                 if (q.context_note) meta.appendChild(el('span', null, `Context: ${q.context_note}`));
+                li.appendChild(meta);
+                ul.appendChild(li);
+            }
+            for (const qn of questions) {
+                const li = el('li', 'xr-atoms__item');
+                li.appendChild(el('div', null, `❓ ${qn.canonical_question}`));
+                const meta = el('div', 'xr-atoms__meta');
+                meta.appendChild(el('span', 'xr-atoms__badge', QUESTION_TYPE_LABELS[qn.question_type] || qn.question_type));
+                meta.appendChild(el('span', 'xr-atoms__badge', QUESTION_ASKER_ROLE_LABELS[qn.asker_role] || qn.asker_role));
+                if (qn.asked_by) meta.appendChild(el('span', null, `Asked by: ${qn.asked_by}`));
+                if (qn.verbatim && qn.verbatim.toLowerCase() !== qn.canonical_question.toLowerCase()) {
+                    meta.appendChild(el('span', null, `Verbatim: “${qn.verbatim}”`));
+                }
                 li.appendChild(meta);
                 ul.appendChild(li);
             }

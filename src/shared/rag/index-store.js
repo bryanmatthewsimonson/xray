@@ -17,6 +17,7 @@ import {
     chunkArticleComments,
     chunkClaimRecord,
     chunkQuoteRecord,
+    chunkQuestionRecord,
     chunkExtractionRecord,
     chunkPageNoteRecord,
     chunkEntityRecord,
@@ -230,6 +231,7 @@ export async function syncRagIndex({
     articles = [],
     claims = {},
     quotes = {},
+    questions = {},
     extractions = [],
     notes = {},
     entitiesById = {},
@@ -288,6 +290,11 @@ export async function syncRagIndex({
         const res = chunkQuoteRecord(q, { entitiesById, articleByUrl });
         if (res) built.push(res);
     }
+    const questionList = Array.isArray(questions) ? questions : Object.values(questions || {});
+    for (const qn of questionList) {
+        const res = chunkQuestionRecord(qn, { entitiesById, articleByUrl });
+        if (res) built.push(res);
+    }
     for (const ex of extractions || []) {
         const res = chunkExtractionRecord(ex, { articleByHash });
         if (res) built.push(res);
@@ -329,7 +336,7 @@ export async function syncRagIndex({
     let skippedDocs = 0;
     let totalChunks = 0;
     const byKind = {
-        article: 0, transcript: 0, claim: 0, quote: 0, extraction: 0, note: 0,
+        article: 0, transcript: 0, claim: 0, quote: 0, question: 0, extraction: 0, note: 0,
         entity: 0, verdict: 0, integrity: 0, forensic: 0, brief: 0, comment: 0
     };
 
