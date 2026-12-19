@@ -1366,7 +1366,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return true; // async
     }
 
-    if (message.type === 'xray:rag:config' || message.type === 'xray:rag:embed' || message.type === 'xray:rag:rerank') {
+    if (message.type === 'xray:rag:config' || message.type === 'xray:rag:embed' || message.type === 'xray:rag:rerank' || message.type === 'xray:rag:detect') {
         return respondRag(message.type.slice(9), message, sendResponse, sender);
     }
 

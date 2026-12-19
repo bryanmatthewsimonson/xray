@@ -47,7 +47,7 @@ function resetState() { _stateStore.clear(); }
 
 test('WORKSPACE_CLEAR_KEYS is pinned exactly', () => {
     assert.deepEqual([...WORKSPACE_CLEAR_KEYS], [
-        'entities', 'local_keys', 'article_claims', 'evidence_links',
+        'entities', 'local_keys', 'article_claims', 'article_quotes', 'evidence_links',
         'claim_assessments', 'behavioral_findings',
         'adjudicable_propositions', 'adjudicated_verdicts',
         'integrity_findings', 'platform_accounts', 'portal_identities',

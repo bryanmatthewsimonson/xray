@@ -19,6 +19,8 @@ import { EventBuilder } from './event-builder.js';
 import { LocalKeyManager } from './local-key-manager.js';
 import { EntityModel, ENTITY_TYPES, ENTITY_KEY_DOMAIN } from './entity-model.js';
 import { ClaimModel, parseClaimEvent, generateClaimId } from './claim-model.js';
+import { generateQuoteId, normalizeQuoteRecord } from './quote-model.js';
+import { parseQuoteEvent } from './atom-builders.js';
 import { AssessmentModel, parseAssessmentEvent, generateAssessmentId } from './assessment-model.js';
 import { EvidenceLinker, parseRelationshipEvent, generateEvidenceLinkId } from './evidence-linker.js';
 import { ForensicModel, parseBehavioralFindingEvent } from './forensic-model.js';
@@ -40,7 +42,7 @@ import { ENTITY_PAGE_MARKER } from './entity-page-publish.js';
 export const PULL_CONTENT_KINDS = Object.freeze([
     30023, 30040, 30041, 30043, 30054, 30055, 1985, 32125, 32126, 10002, 30078,
     30056, 30057, 30058, 30059, 30060, 30061,
-    30062, 30063, 30064, 30068, 30069, 30070, 30071, 3
+    30062, 30063, 30064, 30068, 30069, 30070, 30071, 30073, 3
 ]);
 
 // Historical default relays shipped by the predecessor `nostr-article-capture`
@@ -890,6 +892,7 @@ export async function applyRelayPull(records, {
             entities: { added: 0, existing: 0, skipped: 0 },
             articles: { added: 0, existing: 0, skipped: 0, legacyNac: 0 },
             claims: { added: 0, existing: 0, stamped: 0, skipped: 0 },
+            quotes: { added: 0, existing: 0, stamped: 0, skipped: 0 },
             accounts: { added: 0, existing: 0, skipped: 0 },
             assessments: { added: 0, existing: 0, skipped: 0 },
             links: { added: 0, existing: 0, skipped: 0 },
@@ -1302,6 +1305,68 @@ export async function applyRelayPull(records, {
                 summary.errors.push(`account ${acct.key}: ${(err && err.message) || err}`);
             }
         }
+    }
+
+    // 2d½. Attributed Quotes (kind 30073) — accrual-only hydration into `article_quotes`.
+    const quoteEvents = byKind.get(30073) || [];
+    if (quoteEvents.length > 0) {
+        const allQuotes = { ...(await Storage.get('article_quotes', {})) };
+        let dirtyQ = false;
+        for (let i = 0; i < quoteEvents.length; i++) {
+            if (!(await waitIfPaused(controller))) {
+                if (dirtyQ) await Storage.set('article_quotes', allQuotes);
+                summary.cancelled = true;
+                return summary;
+            }
+            const ev = quoteEvents[i];
+            const parsed = parseQuoteEvent(ev);
+            if (!parsed || !parsed.verbatim || !parsed.source_url) {
+                summary.models.quotes.skipped++;
+                continue;
+            }
+            const id = await generateQuoteId(parsed.source_url, parsed.verbatim);
+            const existing = allQuotes[id];
+            if (existing) {
+                summary.models.quotes.existing++;
+                if (!existing.publishedEventId || !existing.publishedAt) {
+                    const pks = Array.isArray(existing.publishedPubkeys) ? [...existing.publishedPubkeys] : [];
+                    if (ev.pubkey && !pks.includes(ev.pubkey)) pks.push(ev.pubkey);
+                    allQuotes[id] = {
+                        ...existing,
+                        publishedAt: existing.publishedAt || ev.created_at || Math.floor(Date.now() / 1000),
+                        publishedEventId: existing.publishedEventId || ev.id,
+                        publishedPubkey: existing.publishedPubkey || ev.pubkey,
+                        publishedPubkeys: pks
+                    };
+                    dirtyQ = true;
+                    summary.models.quotes.stamped++;
+                }
+                continue;
+            }
+            const aboutIds = (parsed.aboutPubkeys || [])
+                .map((pk) => entityByPubkey.get(pk))
+                .filter(Boolean);
+            const speakerEntityId = parsed.speakerPubkey ? (entityByPubkey.get(parsed.speakerPubkey) || null) : null;
+            const citedByEntityId = parsed.citedByPubkey ? (entityByPubkey.get(parsed.citedByPubkey) || null) : null;
+            const ts = ev.created_at || Math.floor(Date.now() / 1000);
+            allQuotes[id] = normalizeQuoteRecord({
+                ...parsed,
+                id,
+                about: aboutIds,
+                speaker_entity_id: speakerEntityId,
+                cited_by_entity_id: citedByEntityId,
+                created: ts,
+                updated: ts,
+                publishedAt: ts,
+                publishedEventId: ev.id,
+                publishedPubkey: ev.pubkey,
+                publishedPubkeys: ev.pubkey ? [ev.pubkey] : []
+            });
+            dirtyQ = true;
+            summary.models.quotes.added++;
+        }
+        if (dirtyQ) await Storage.set('article_quotes', allQuotes);
+        report('hydrating-quotes', quoteEvents.length, quoteEvents.length);
     }
 
     // Build claim-coord → local claim id map for judgments (30054, 30055, 30063, 30064).

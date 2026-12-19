@@ -16,6 +16,7 @@ export const DEFAULT_BM25_B = 0.75;
 const KIND_WEIGHTS = Object.freeze({
     verdict: 1.2,
     integrity: 1.2,
+    quote: 1.18,
     claim: 1.15,
     forensic: 1.15,
     brief: 1.1,

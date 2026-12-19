@@ -26,6 +26,8 @@ import { buildEntityRecordEvent } from './identity-builders.js';
 import { dedupeReplaceable, replaceableKey } from './nostr-events.js';
 import { EntityModel } from './entity-model.js';
 import { ClaimModel } from './claim-model.js';
+import { QuoteModel } from './quote-model.js';
+import { buildQuoteEvent } from './atom-builders.js';
 import { AssessmentModel } from './assessment-model.js';
 import { EvidenceLinker } from './evidence-linker.js';
 import { ForensicModel } from './forensic-model.js';
@@ -64,6 +66,7 @@ const PLAN_MODEL_KIND = Object.freeze({
     entityKind0: 0,
     article: 30023,
     claim: 30040,
+    quote: 30073,
     assessment: 30054,
     link: 30055,
     finding: 30062,
@@ -243,13 +246,14 @@ export async function planRelayPush({
     await LocalKeyManager.init().catch(() => {});
 
     const [
-        journalRows, articles, claimsMap, entitiesMap, assessmentsMap,
+        journalRows, articles, claimsMap, quotesMap, entitiesMap, assessmentsMap,
         linksMap, findingsMap, verdicts, integrityFindings,
         predictions, resolutions, runs, syncKey, prefs
     ] = await Promise.all([
         journalListAll().catch(() => []),
         listArticles().catch(() => []),
         ClaimModel.getAll().catch(() => ({})),
+        QuoteModel.getAll().catch(() => ({})),
         EntityModel.getAll().catch(() => ({})),
         AssessmentModel.getAll().catch(() => ({})),
         EvidenceLinker.getAll().catch(() => ({})),
@@ -491,6 +495,18 @@ export async function planRelayPush({
         }, c.publishedEventId, !!(c.publishedAt && c.publishedEventId));
     }
 
+    for (const q of Object.values(quotesMap || {})) {
+        if (!q || !q.verbatim || !q.source_url) continue;
+        classifyLocalRecord({
+            id: q.id,
+            model: 'quote',
+            kind: PLAN_MODEL_KIND.quote,
+            label: `"${q.verbatim.slice(0, 100)}"`,
+            articleUrl: q.source_url,
+            record: q
+        }, q.publishedEventId, !!(q.publishedAt && q.publishedEventId));
+    }
+
     for (const a of Object.values(assessmentsMap || {})) {
         if (!a || isForeignIncorporated(a)) continue;
         classifyLocalRecord({
@@ -730,6 +746,18 @@ async function buildSignedEventForLocalItem(item, ctx) {
                         publishedPubkey: userPubkey
                     };
                 }
+            }
+        };
+    }
+
+    if (item.model === 'quote') {
+        const q = item.record;
+        const unsigned = buildQuoteEvent(q, { userPubkey, entitiesById: entities });
+        const signed = await signUserEvent({ ...unsigned, pubkey: userPubkey });
+        return {
+            events: [{ signed, articleUrl: q.source_url, ledger: { model: 'quote', localId: q.id } }],
+            mark: async (ev) => {
+                await QuoteModel.markPublished(q.id, ev.id, userPubkey);
             }
         };
     }

@@ -82,6 +82,10 @@ import {
     RAG_ANSWER_TOOL_NAME, MAX_RAG_OUTPUT_TOKENS,
     buildRagAnswerTool, buildRagAnswerSystemPrompt, buildRagAnswerUserPrompt
 } from './rag/prompts.js';
+import {
+    QUOTE_EXTRACT_TOOL_NAME, MAX_QUOTE_EXTRACT_OUTPUT_TOKENS,
+    buildQuoteExtractTool, buildQuoteExtractSystemPrompt, buildQuoteExtractUserPrompt
+} from './rag/quote-extract.js';
 
 // Re-exported for callers that wrote against the client (the keys are
 // defined in the pure prompts module so the Options page can share them).
@@ -1667,6 +1671,72 @@ export async function runRagAnswerPass(req = {}) {
     return {
         ok: true,
         answerInput,
+        model: (data && data.model) || model,
+        usage: data && data.usage ? data.usage : undefined
+    };
+}
+
+const QUOTE_EXTRACT_TIMEOUT_MS = timeoutForBudget(MAX_QUOTE_EXTRACT_OUTPUT_TOKENS);
+
+/**
+ * Extract standalone attributed quotes (`kind 30073`) from a captured
+ * article or transcript. Returns RAW tool input; page validates and
+ * re-grounds every verbatim span via `validateAndGroundExtractedQuotes`.
+ */
+export async function runQuoteExtractPass(req = {}) {
+    await loadFlags();
+    if (!isEnabled('llmAssist')) {
+        return { ok: false, error: 'LLM assist is off. Enable it in Options → Advanced → LLM assist.' };
+    }
+    const model = await readModel();
+    const provider = modelProvider(model, discoveredModels);
+    const apiKey = await readApiKey(provider);
+    if (!apiKey) {
+        return { ok: false, error: missingKeyError(provider) };
+    }
+
+    const bodyText = typeof req.bodyText === 'string' ? req.bodyText.trim() : '';
+    if (!bodyText) return { ok: false, error: 'No capture text available for quote extraction.' };
+
+    const tool = buildQuoteExtractTool();
+    const payload = {
+        model,
+        max_tokens: outputBudget(MAX_QUOTE_EXTRACT_OUTPUT_TOKENS, model),
+        system: buildQuoteExtractSystemPrompt(),
+        tools: [tool],
+        messages: [{
+            role: 'user',
+            content: buildQuoteExtractUserPrompt({
+                title: req.title || '',
+                author: req.author || '',
+                url: req.url || '',
+                bodyText,
+                jevCandidates: Array.isArray(req.jevCandidates) ? req.jevCandidates : []
+            })
+        }]
+    };
+
+    Utils.log('[X-Ray LLM] quote-extract pass:', { model, chars: bodyText.length });
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), QUOTE_EXTRACT_TIMEOUT_MS);
+    let res;
+    try { res = await postToolCall(payload, apiKey, { signal: controller.signal }); }
+    finally { clearTimeout(timer); }
+    if (!res.ok) return res;
+
+    const data = res.data;
+    { const r = refusalResult(data, 'the attributed quotes'); if (r) return r; }
+    if (data && data.stop_reason === 'max_tokens') {
+        return { ok: false, error: 'Quote extraction hit its output limit before completing. Try a shorter capture.' };
+    }
+    const quotesInput = extractToolInput(data, QUOTE_EXTRACT_TOOL_NAME);
+    if (quotesInput === null) {
+        return { ok: false, error: 'The model did not return structured quotes. Try again.' };
+    }
+    return {
+        ok: true,
+        quotesInput,
         model: (data && data.model) || model,
         usage: data && data.usage ? data.usage : undefined
     };

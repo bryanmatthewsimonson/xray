@@ -23,6 +23,7 @@ import {
     listEntityPages
 } from '../shared/audit/audit-cache.js';
 import { ClaimModel } from '../shared/claim-model.js';
+import { QuoteModel } from '../shared/quote-model.js';
 import { EntityModel } from '../shared/entity-model.js';
 import { PageNotes } from '../shared/page-notes.js';
 import { TruthAdjudicationModel, VerdictModel } from '../shared/truth-adjudication-model.js';
@@ -33,6 +34,7 @@ import { SOURCE_TYPES, SOURCE_TYPE_LABELS } from '../shared/truth-taxonomy.js';
 import { BEATS } from '../shared/audit/beats.js';
 import { addArticlesToCase } from '../shared/case-membership.js';
 import { openArchivedInReader } from './open-archived.js';
+import { renderRagQuotesTab } from './rag-quotes-tab.js';
 import {
     runLlmJob, ackLlmJob, llmJobScopeKey, llmJobRequestHash,
     jobElapsedSeconds, jobFailureNote
@@ -85,6 +87,7 @@ const KIND_LABELS = Object.freeze({
     article: 'Article',
     transcript: 'Transcript',
     claim: 'Claim',
+    quote: 'Quote',
     verdict: 'Verdict',
     integrity: 'Integrity',
     forensic: 'Forensic',
@@ -215,6 +218,8 @@ export async function renderRagView(host, {
         yearFrom: '',
         yearTo: '',
         limit: 20,
+        activeTab: 'retrieve',
+        articles: [],
         chunks: [],
         articlesByUrl: new Map(),
         evidenceLinks: [],
@@ -242,10 +247,25 @@ export async function renderRagView(host, {
     const heading = el('h2', 'xr-rag__title', 'Ask / Retrieve');
     topBar.appendChild(heading);
 
+    const tabsNav = el('div', 'xr-rag__tabs');
+    const tabRetrieveBtn = el('button', 'xr-rag__tab xr-rag__tab--active', '🔍 Retrieve');
+    tabRetrieveBtn.type = 'button';
+    const tabQuotesBtn = el('button', 'xr-rag__tab', '💬 Quotes (30073)');
+    tabQuotesBtn.type = 'button';
+    tabsNav.appendChild(tabRetrieveBtn);
+    tabsNav.appendChild(tabQuotesBtn);
+    topBar.appendChild(tabsNav);
+
     if (targetCaseName) {
         topBar.appendChild(el('span', 'xr-rag__target-chip', `Target case: ${targetCaseName}`));
     }
     root.appendChild(topBar);
+
+    const retrievePane = el('div', 'xr-rag__pane');
+    const quotesPane = el('div', 'xr-rag__pane');
+    quotesPane.hidden = true;
+    root.appendChild(retrievePane);
+    root.appendChild(quotesPane);
 
     // ---- Index & engine status strip ----
     const indexBar = el('div', 'xr-rag__index-bar');
@@ -264,24 +284,24 @@ export async function renderRagView(host, {
     indexActions.appendChild(stopEmbedBtn);
     indexBar.appendChild(statsText);
     indexBar.appendChild(indexActions);
-    root.appendChild(indexBar);
+    retrievePane.appendChild(indexBar);
 
     const progressLine = el('div', 'xr-rag__progress');
     progressLine.hidden = true;
-    root.appendChild(progressLine);
+    retrievePane.appendChild(progressLine);
 
     // ---- Search / Query form ----
     const searchForm = el('form', 'xr-rag__form');
     const queryInput = el('input', 'xr-rag__input');
     queryInput.type = 'search';
-    queryInput.placeholder = 'Ask your archive a question, or search across articles, transcripts, claims, and notes…';
+    queryInput.placeholder = 'Ask your archive a question, or search across articles, transcripts, claims, quotes, and notes…';
     queryInput.value = initialQuery || '';
     queryInput.autocomplete = 'off';
     const searchBtn = el('button', 'xr-portal__btn', 'Retrieve');
     searchBtn.type = 'submit';
     searchForm.appendChild(queryInput);
     searchForm.appendChild(searchBtn);
-    root.appendChild(searchForm);
+    retrievePane.appendChild(searchForm);
 
     // ---- Controls row (Hybrid provider, Jev J.7, kind filter, limit) ----
     const controls = el('div', 'xr-rag__controls');
@@ -323,7 +343,7 @@ export async function renderRagView(host, {
     }
     controls.appendChild(limitSelect);
 
-    root.appendChild(controls);
+    retrievePane.appendChild(controls);
 
     // ---- Metadata Filter row (kind, source type, topic beat, entity, years) ----
     const filtersRow = el('div', 'xr-rag__controls xr-rag__filters');
@@ -335,6 +355,7 @@ export async function renderRagView(host, {
         ['article', 'Articles'],
         ['transcript', 'Transcripts'],
         ['claim', 'Claims'],
+        ['quote', 'Quotes (30073)'],
         ['verdict', 'Verdicts (30063)'],
         ['integrity', 'Integrity (30064)'],
         ['forensic', 'Forensic (30062)'],
@@ -384,11 +405,11 @@ export async function renderRagView(host, {
     filtersRow.appendChild(yearFromInput);
     filtersRow.appendChild(yearToInput);
 
-    root.appendChild(filtersRow);
+    retrievePane.appendChild(filtersRow);
 
     const statusMsg = el('div', 'xr-rag__status');
     statusMsg.hidden = true;
-    root.appendChild(statusMsg);
+    retrievePane.appendChild(statusMsg);
 
     // ---- Action bar (Synthesize Answer + Case Assembly) ----
     const actionBar = el('div', 'xr-rag__actions');
@@ -430,20 +451,20 @@ export async function renderRagView(host, {
     primaryRow.appendChild(caseGroup);
 
     actionBar.appendChild(primaryRow);
-    root.appendChild(actionBar);
+    retrievePane.appendChild(actionBar);
 
     const caseFeedback = el('div', 'xr-rag__case-feedback');
     caseFeedback.hidden = true;
-    root.appendChild(caseFeedback);
+    retrievePane.appendChild(caseFeedback);
 
     // ---- Grounded Synthesis Answer Host ----
     const answerHost = el('section', 'xr-rag__answer');
     answerHost.hidden = true;
-    root.appendChild(answerHost);
+    retrievePane.appendChild(answerHost);
 
     // ---- Retrieved Passages Host ----
     const resultsHost = el('ol', 'xr-rag__results');
-    root.appendChild(resultsHost);
+    retrievePane.appendChild(resultsHost);
 
     // ---- Helpers ----
     function setStatus(text, isError = false) {
@@ -523,6 +544,7 @@ export async function renderRagView(host, {
             `${(bk.article || 0) + (bk.transcript || 0)} sources`,
             `${bk.claim || 0} claims`
         ];
+        if ((bk.quote || 0) > 0) pieces.push(`${bk.quote} quotes`);
         const judgments = (bk.verdict || 0) + (bk.integrity || 0) + (bk.forensic || 0);
         if (judgments > 0) pieces.push(`${judgments} judgments`);
         if ((bk.entity || 0) > 0) pieces.push(`${bk.entity} entities`);
@@ -548,12 +570,13 @@ export async function renderRagView(host, {
         syncBtn.disabled = true;
         try {
             const [
-                articles, claims, extractions, notes, entities,
+                articles, claims, quotes, extractions, notes, entities,
                 entityPages, propositions, verdicts, integrityFindings,
                 forensicFindings, caseBriefs, evidenceLinks
             ] = await Promise.all([
                 listArticles().catch(() => []),
                 ClaimModel.getAll().catch(() => ({})),
+                QuoteModel.getAll().catch(() => ({})),
                 listArticleExtractions().catch(() => []),
                 PageNotes.list().catch(() => []),
                 EntityModel.getAll().catch(() => ({})),
@@ -565,6 +588,7 @@ export async function renderRagView(host, {
                 listCaseBriefs().catch(() => []),
                 EvidenceLinker.getAll().catch(() => ({}))
             ]);
+            vstate.articles = articles || [];
             vstate.entitiesById = entities || {};
             vstate.evidenceLinks = Object.values(evidenceLinks || {});
             vstate.articlesByUrl = new Map();
@@ -580,6 +604,7 @@ export async function renderRagView(host, {
             const syncRes = await syncRagIndex({
                 articles,
                 claims,
+                quotes,
                 extractions,
                 notes,
                 entitiesById: vstate.entitiesById,
@@ -1265,6 +1290,30 @@ export async function renderRagView(host, {
     jevLabel.title = vstate.config.jevReady
         ? `Rerank top retrieved hits via TypeSafe Jev (${vstate.config.jevModel})`
         : 'Enable TypeSafe Jev and add your API key in Settings → Advanced to unlock semantic reranking';
+
+    async function switchTab(tab) {
+        vstate.activeTab = tab;
+        const isRet = tab === 'retrieve';
+        retrievePane.hidden = !isRet;
+        quotesPane.hidden = isRet;
+        tabRetrieveBtn.classList.toggle('xr-rag__tab--active', isRet);
+        tabQuotesBtn.classList.toggle('xr-rag__tab--active', !isRet);
+        if (!isRet) {
+            await renderRagQuotesTab(quotesPane, {
+                articles: vstate.articles,
+                config: vstate.config,
+                onQuotesChanged: () => loadSourcesAndSync(),
+                onSearchInRag: (q) => {
+                    queryInput.value = q;
+                    switchTab('retrieve');
+                    runRetrieve();
+                }
+            });
+        }
+    }
+
+    tabRetrieveBtn.addEventListener('click', () => { switchTab('retrieve'); });
+    tabQuotesBtn.addEventListener('click', () => { switchTab('quotes'); });
 
     await loadSourcesAndSync();
     if (initialQuery) {

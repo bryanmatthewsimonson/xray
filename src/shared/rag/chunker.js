@@ -1238,3 +1238,101 @@ export function chunkArticleComments(rec, { entitiesById = {} } = {}) {
         chunks
     };
 }
+
+/**
+ * Index a standalone Attributed Quote (`kind 30073`, `article_quotes`).
+ * Indexes verbatim text, normalized_summary, context_note, speaker,
+ * cited_by, attribution_chain, quote_function, and media timestamps.
+ */
+export function chunkQuoteRecord(quote, { entitiesById = {}, articleByUrl = {} } = {}) {
+    if (!quote || !quote.id || !quote.verbatim) return null;
+    const url = Utils.normalizeUrl(quote.source_url || '');
+    const artRec = url ? articleByUrl[url] : null;
+    const title = String(quote.source_title || (artRec && artRec.article && artRec.article.title) || url || 'Attributed Quote').trim();
+    const docId = `quote:${quote.id}`;
+
+    const refIds = [
+        ...(Array.isArray(quote.about) ? quote.about : []),
+        ...(quote.speaker_entity_id ? [quote.speaker_entity_id] : []),
+        ...(quote.cited_by_entity_id ? [quote.cited_by_entity_id] : [])
+    ];
+    const { entityIds, entityNames } = resolveEntitiesForRefs(refIds, entitiesById);
+
+    let startSec = null;
+    let endSec = null;
+    const selectors = (quote.anchor && Array.isArray(quote.anchor.selector))
+        ? quote.anchor.selector
+        : (quote.anchor && quote.anchor.selector ? [quote.anchor.selector] : []);
+    for (const sel of selectors) {
+        if (sel && sel.type === 'FragmentSelector' && typeof sel.value === 'string') {
+            const m = /^t=(\d+(?:\.\d+)?)(?:,(\d+(?:\.\d+)?))?$/.exec(sel.value.trim());
+            if (m) {
+                startSec = Number(m[1]);
+                endSec = m[2] !== undefined ? Number(m[2]) : startSec;
+                break;
+            }
+        }
+    }
+
+    const lines = [`"${String(quote.verbatim).trim()}"`];
+    const attrBits = [];
+    if (quote.speaker) attrBits.push(`Speaker: ${quote.speaker}`);
+    if (quote.cited_by) attrBits.push(`Cited by: ${quote.cited_by}`);
+    if (quote.attribution_chain) attrBits.push(`Chain: ${quote.attribution_chain}`);
+    if (quote.quote_function) attrBits.push(`Function: ${quote.quote_function}`);
+    if (quote.spoken_at) attrBits.push(`Spoken: ${quote.spoken_at}`);
+    if (attrBits.length) lines.push(attrBits.join(' · '));
+    if (quote.context_note) lines.push(`Context: ${String(quote.context_note).trim()}`);
+    if (quote.normalized_summary) lines.push(`Summary: ${String(quote.normalized_summary).trim()}`);
+
+    const text = lines.join('\n').trim();
+    const hasMedia = !!quote.blossom_sha256
+        || !!(artRec && artRec.article && Array.isArray(artRec.article.mediaArchive) && artRec.article.mediaArchive.length);
+
+    const chunk = buildChunkPayload({
+        chunkId: `${docId}#0`,
+        docId,
+        kind: 'quote',
+        url,
+        articleHash: String(quote.article_hash || (artRec && artRec.articleHash) || ''),
+        title,
+        author: String(quote.cited_by || quote.speaker || '').trim(),
+        publication: String((artRec && artRec.article && artRec.article.siteName) || '').trim(),
+        platform: String((artRec && artRec.article && artRec.article.platform) || '').trim(),
+        publishedAt: Number(quote.created || 0) || 0,
+        sourceType: (artRec && artRec.article && artRec.article.source_type) || '',
+        text,
+        heading: `Quote · ${quote.quote_function || 'aphorism'} (${quote.attribution_chain || 'firsthand_direct'})`,
+        charStart: quote.anchor && Number.isFinite(quote.anchor.start) ? quote.anchor.start : null,
+        charEnd: quote.anchor && Number.isFinite(quote.anchor.end) ? quote.anchor.end : null,
+        startSec,
+        endSec,
+        speaker: String(quote.speaker || '').trim(),
+        entityIds,
+        entityNames,
+        hasMedia
+    });
+
+    return {
+        doc: {
+            docId,
+            kind: 'quote',
+            url,
+            articleHash: chunk.articleHash,
+            title,
+            author: chunk.author,
+            publication: chunk.publication,
+            platform: chunk.platform,
+            publishedAt: chunk.publishedAt,
+            sourceType: chunk.sourceType,
+            beats: [],
+            entityIds,
+            hasMedia,
+            blossomUrl: '',
+            chunkCount: 1,
+            fingerprint: fastFingerprint(`${quote.id}|${text}|${entityIds.join(',')}`),
+            updatedAt: Date.now()
+        },
+        chunks: [chunk]
+    };
+}
