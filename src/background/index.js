@@ -30,6 +30,7 @@ import { runAuditModulePass, getLlmConfig, runLensPass, getLensConfig, getCorpus
 import { respondLlmJob, fromExtensionPage } from './llm-jobs.js';
 import { respondBlossom } from './blossom-handlers.js';
 import { respondJev } from './jev-handlers.js';
+import { respondRag } from './rag-handlers.js';
 import { respondLlmModels } from './llm-models.js';
 import { handleOverlayMessage } from './overlay.js';
 import { putSessionArticle } from '../shared/session-articles.js';
@@ -1363,6 +1364,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             sendResponse({ ok: true, id });
         });
         return true; // async
+    }
+
+    if (message.type === 'xray:rag:config' || message.type === 'xray:rag:embed' || message.type === 'xray:rag:rerank') {
+        return respondRag(message.type.slice(9), message, sendResponse, sender);
     }
 
     // Inline & YouTube overlay + Circle Sync + Doorbell handlers.

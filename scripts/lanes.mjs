@@ -46,6 +46,7 @@ export const LANES = Object.freeze([
             'src/background/llm-models.js',
             'src/background/blossom-handlers.js',
             'src/background/jev-handlers.js',
+            'src/background/rag-handlers.js',
             'src/background/overlay.js',
             'src/shared/llm-jobs.js',
             'src/shared/nostr-client.js',
@@ -183,6 +184,7 @@ export const LANES = Object.freeze([
         owns: [
             'src/shared/llm-*.js',
             'src/shared/jev-*.js',
+            'src/shared/rag/**',
             'src/shared/llm-stream.js',
             'src/shared/corpus-prompts.js',
             'src/shared/lens-*.js',

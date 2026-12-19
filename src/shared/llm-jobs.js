@@ -55,7 +55,8 @@ export const LLM_JOB_KEY_PREFIX = 'xray:llm-job:';
  *  rejected at the receiver before any function is looked up. */
 export const LLM_JOB_PASSES = Object.freeze([
     'corpus-map', 'corpus-reduce', 'entity-page',
-    'hypothesis-edges', 'corpus-links', 'forensic-corpus', 'entity-audit', 'audit-run'
+    'hypothesis-edges', 'corpus-links', 'forensic-corpus', 'entity-audit', 'audit-run',
+    'rag-answer'
 ]);
 
 /** Passes whose scope key must END in `llmJobRequestHash(request)`. The
@@ -64,7 +65,8 @@ export const LLM_JOB_PASSES = Object.freeze([
  *  answered — the key is checked, not trusted. (#374's three passes
  *  scope by fingerprints the worker cannot rebuild: page-derived.) */
 export const LLM_JOB_REQUEST_SCOPED = Object.freeze([
-    'hypothesis-edges', 'corpus-links', 'forensic-corpus', 'entity-audit', 'audit-run'
+    'hypothesis-edges', 'corpus-links', 'forensic-corpus', 'entity-audit', 'audit-run',
+    'rag-answer'
 ]);
 
 /** Un-acked records older than this are swept (once per worker boot). A

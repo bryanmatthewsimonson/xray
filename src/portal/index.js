@@ -33,6 +33,7 @@ import { renderCaseView } from './case-view.js';
 import { renderEntityDossierView } from './entity-dossier-view.js';
 import { renderEntityCorpusView } from './entity-corpus-view.js';
 import { renderRelaySyncView } from './relay-sync-view.js';
+import { renderRagView } from './rag-view.js';
 import { detectLegacyWorkspaces } from '../shared/workspace-consolidation.js';
 import { findingsForEntity } from './forensic-data.js';
 import { loadLocalLedger, reconcile, countLocalOnly, listLocalArtifacts } from './reconcile.js';
@@ -927,7 +928,7 @@ let activeRelaySync = null;
 // Display-only background/boot renders: dropped (not queued) during a
 // run — the data is in state and repaints on the next render.
 function scheduleRender() {
-    if (analysisInFlight || state.view.name === 'relay-sync') return;
+    if (analysisInFlight || state.view.name === 'relay-sync' || state.view.name === 'rag') return;
     render();
 }
 
@@ -983,26 +984,14 @@ const viewCallbacks = {
     onBack: () => { navigateBack(); },
     onFocusEntity: (pubkey) => { navigateTo({ name: 'entity', pubkey }, { resetExpanded: true }); },
     onOpenCase: (pubkey) => { navigateTo({ name: 'case', pubkey }); },
-    // 20.2: re-render the current case view after a local membership
-    // change (add/remove sources). An explicit edit, so it defers during
-    // a run and flushes on completion (scheduleUserRender) rather than
-    // orphaning the run (direct render) or being dropped (scheduleRender).
+    onOpenRag: (opts = {}) => { navigateTo({ name: 'rag', ...opts }); },
     onReloadCase: () => { scheduleUserRender(); },
     onOpenGraph: (pubkey) => { navigateTo({ name: 'entity', pubkey }, { resetExpanded: true }); },
     onExpand: (type) => { state.expandedTypes.add(type); render(); },
     onOpenItem: (item) => { openInspector(item); },
-    // 19.4: the entity dossier is LOCAL-id addressed (local-first view
-    // — the subject need not be published).
     onOpenEntityDossier: (entityId) => { navigateTo({ name: 'entity-dossier', entityId }); },
-    // E5: the wire-first corpus view — works on any pubkey.
     onOpenEntityCorpus: (pubkey) => { navigateTo({ name: 'entity-corpus', pubkey }); },
-    // The synthesis block signals its run boundaries (with a per-run
-    // token) so background re-renders defer while it runs (scheduleRender).
     onAnalysisState: (running, token) => setAnalysisState(running, token),
-    // The synthesis block queries this before persisting its result: an
-    // abandoned run (user navigated away / started a newer run — render()
-    // cleared the token) must not clobber the current brief or render to
-    // its detached block.
     isCurrentRun: (token) => token === currentAnalysisToken,
     onSyncComplete: () => { boot(); }
 };
@@ -1047,6 +1036,14 @@ function render() {
             pubkey: state.view.pubkey,
             relays: state.relays.length ? state.relays : FALLBACK_RELAYS,
             entityIndex: state.entityIndex,
+            callbacks: viewCallbacks
+        });
+    } else if (state.view.name === 'rag') {
+        libraryChromeVisible(false);
+        renderRagView($('#xr-view'), {
+            initialQuery: state.view.initialQuery || '',
+            targetCaseId: state.view.targetCaseId || '',
+            targetCaseName: state.view.targetCaseName || '',
             callbacks: viewCallbacks
         });
     } else if (state.view.name === 'relay-sync') {
@@ -1386,6 +1383,7 @@ async function wireAddMenu() {
 
 function wireChrome() {
     renderLegacyWorkspacesBanner();
+    $('#xr-rag-open').addEventListener('click', () => { navigateTo({ name: 'rag' }); });
     $('#xr-relay-sync').addEventListener('click', () => { navigateTo({ name: 'relay-sync' }); });
     $('#xr-refresh').addEventListener('click', () => { boot(); });
 
@@ -1488,11 +1486,11 @@ document.addEventListener('DOMContentLoaded', () => {
         render();
     } else if ((location.hash || '') === '#sync') {
         state.view = { name: 'relay-sync' };
+    } else if ((location.hash || '') === '#ask') {
+        state.view = { name: 'rag' };
     }
-    // The ready stamp follows the first boot on its resolved path; a throw
-    // never stamps (src/shared/smoke-anchors.js — the browser smoke waits).
     boot().then(() => {
-        if (state.view.name === 'relay-sync') render();
+        if (state.view.name === 'relay-sync' || state.view.name === 'rag') render();
         markReady('portal');
     });
 });

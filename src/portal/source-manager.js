@@ -37,7 +37,7 @@ function chip(text, title) {
  * `onChanged()` fires after any successful add/remove (the case view
  * re-renders). The panel manages its own lifecycle.
  */
-export function mountSourceManager(host, { caseEntityId, onChanged }) {
+export function mountSourceManager(host, { caseEntityId, onChanged, onRetrieve = null }) {
     const panel = el('div', 'xr-srcmgr');
     host.appendChild(panel);
 
@@ -58,6 +58,13 @@ export function mountSourceManager(host, { caseEntityId, onChanged }) {
     closeBtn.type = 'button';
     closeBtn.addEventListener('click', () => panel.remove());
     actions.appendChild(addBtn);
+    if (typeof onRetrieve === 'function') {
+        const ragBtn = el('button', 'xr-portal__btn xr-portal__btn--ghost', '🔍 Retrieve via RAG…');
+        ragBtn.type = 'button';
+        ragBtn.title = 'Search your full archive by meaning/keywords and add matching sources to this case';
+        ragBtn.addEventListener('click', () => onRetrieve());
+        actions.appendChild(ragBtn);
+    }
     actions.appendChild(closeBtn);
 
     panel.appendChild(membersHead);

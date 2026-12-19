@@ -79,7 +79,7 @@ test('WORKSPACE_DATABASES is pinned exactly', () => {
 });
 
 test('DERIVED_CACHE_DATABASES: cleared on reset, never backed up', () => {
-    assert.deepEqual([...DERIVED_CACHE_DATABASES], ['xray-portal', 'xray-network', 'xray-context-index']);
+    assert.deepEqual([...DERIVED_CACHE_DATABASES], ['xray-portal', 'xray-network', 'xray-context-index', 'xray-rag-index']);
     // Backup coverage is WORKSPACE_DATABASES; a rebuildable cache in a
     // backup is dead weight — the two lists must stay disjoint.
     const backup = new Set(WORKSPACE_DATABASES);
