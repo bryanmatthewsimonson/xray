@@ -134,6 +134,7 @@ export const LANES = Object.freeze([
             'src/reader/**',
             'src/shared/claim-*.js',
             'src/shared/quote-model.js',
+            'src/shared/question-model.js',
             'src/shared/quote-grounding.js',
             'src/shared/adjudicate-modal.js',
             'src/shared/assess-modal.js',

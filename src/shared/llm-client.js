@@ -86,6 +86,10 @@ import {
     QUOTE_EXTRACT_TOOL_NAME, MAX_QUOTE_EXTRACT_OUTPUT_TOKENS,
     buildQuoteExtractTool, buildQuoteExtractSystemPrompt, buildQuoteExtractUserPrompt
 } from './rag/quote-extract.js';
+import {
+    QUESTION_EXTRACT_TOOL_NAME, MAX_QUESTION_EXTRACT_OUTPUT_TOKENS,
+    buildQuestionExtractTool, buildQuestionExtractSystemPrompt, buildQuestionExtractUserPrompt
+} from './rag/question-extract.js';
 
 // Re-exported for callers that wrote against the client (the keys are
 // defined in the pure prompts module so the Options page can share them).
@@ -1737,6 +1741,73 @@ export async function runQuoteExtractPass(req = {}) {
     return {
         ok: true,
         quotesInput,
+        model: (data && data.model) || model,
+        usage: data && data.usage ? data.usage : undefined
+    };
+}
+
+const QUESTION_EXTRACT_TIMEOUT_MS = timeoutForBudget(MAX_QUESTION_EXTRACT_OUTPUT_TOKENS);
+
+/**
+ * Extract substantive captured questions (`kind 30072`) preserving both
+ * verbatim wording and generalized canonical FAQ phrasing.
+ */
+export async function runQuestionExtractPass(req = {}) {
+    await loadFlags();
+    if (!isEnabled('llmAssist')) {
+        return { ok: false, error: 'LLM assist is off. Enable it in Options → Advanced → LLM assist.' };
+    }
+    const model = await readModel();
+    const provider = modelProvider(model, discoveredModels);
+    const apiKey = await readApiKey(provider);
+    if (!apiKey) {
+        return { ok: false, error: missingKeyError(provider) };
+    }
+
+    const bodyText = typeof req.bodyText === 'string' ? req.bodyText.trim() : '';
+    const commentsText = typeof req.commentsText === 'string' ? req.commentsText.trim() : '';
+    if (!bodyText && !commentsText) return { ok: false, error: 'No capture text or comments available for question extraction.' };
+
+    const tool = buildQuestionExtractTool();
+    const payload = {
+        model,
+        max_tokens: outputBudget(MAX_QUESTION_EXTRACT_OUTPUT_TOKENS, model),
+        system: buildQuestionExtractSystemPrompt(),
+        tools: [tool],
+        messages: [{
+            role: 'user',
+            content: buildQuestionExtractUserPrompt({
+                title: req.title || '',
+                author: req.author || '',
+                url: req.url || '',
+                bodyText,
+                commentsText,
+                jevCandidates: Array.isArray(req.jevCandidates) ? req.jevCandidates : []
+            })
+        }]
+    };
+
+    Utils.log('[X-Ray LLM] question-extract pass:', { model, chars: bodyText.length + commentsText.length });
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), QUESTION_EXTRACT_TIMEOUT_MS);
+    let res;
+    try { res = await postToolCall(payload, apiKey, { signal: controller.signal }); }
+    finally { clearTimeout(timer); }
+    if (!res.ok) return res;
+
+    const data = res.data;
+    { const r = refusalResult(data, 'the captured questions'); if (r) return r; }
+    if (data && data.stop_reason === 'max_tokens') {
+        return { ok: false, error: 'Question extraction hit its output limit before completing. Try a shorter capture.' };
+    }
+    const questionsInput = extractToolInput(data, QUESTION_EXTRACT_TOOL_NAME);
+    if (questionsInput === null) {
+        return { ok: false, error: 'The model did not return structured questions. Try again.' };
+    }
+    return {
+        ok: true,
+        questionsInput,
         model: (data && data.model) || model,
         usage: data && data.usage ? data.usage : undefined
     };

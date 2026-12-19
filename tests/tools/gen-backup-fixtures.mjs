@@ -222,6 +222,37 @@ async function contentTemplates() {
                 publishedPubkeys: []
             }
         },
+        article_questions: {
+            question_0000000000000001: {
+                id: 'question_0000000000000001',
+                verbatim: 'Why was the relay budget raised in October?',
+                canonical_question: 'What criteria govern relay budget increases?',
+                specificity: 'specific',
+                question_type: 'causal',
+                asked_by: 'A. Fixture',
+                asked_by_entity_id: personId,
+                directed_to: 'Fixture Council',
+                directed_to_entity_id: orgId,
+                asker_role: 'audience',
+                answer_status: 'open',
+                in_source_answer: '',
+                in_source_answer_anchor: null,
+                beats: ['monetary-policy'],
+                about: [orgId],
+                source_url: A_URL,
+                source_title: 'Fixture Article A',
+                article_hash: '',
+                blossom_sha256: '',
+                anchor: null,
+                suggested_by: 'user',
+                created: T,
+                updated: T,
+                publishedAt: null,
+                publishedEventId: null,
+                publishedPubkey: null,
+                publishedPubkeys: []
+            }
+        },
         evidence_links: {
             link_fixture_1: { id: 'link_fixture_1', from: claimId, to: claimId, relation: 'supports', created: T }
         },

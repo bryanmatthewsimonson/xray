@@ -1336,3 +1336,109 @@ export function chunkQuoteRecord(quote, { entitiesById = {}, articleByUrl = {} }
         chunks: [chunk]
     };
 }
+
+/**
+ * Index a Captured & Normalized Question (`kind 30072`, `article_questions`).
+ * Indexes BOTH `canonical_question` and `verbatim` wording plus optional
+ * `in_source_answer`, asker attribution, beats, and media timestamps so
+ * RAG matches both literal and generalized FAQ queries.
+ */
+export function chunkQuestionRecord(question, { entitiesById = {}, articleByUrl = {} } = {}) {
+    if (!question || !question.id || !question.verbatim) return null;
+    const url = Utils.normalizeUrl(question.source_url || '');
+    const artRec = url ? articleByUrl[url] : null;
+    const title = String(question.source_title || (artRec && artRec.article && artRec.article.title) || url || 'Captured Question').trim();
+    const docId = `question:${question.id}`;
+
+    const refIds = [
+        ...(Array.isArray(question.about) ? question.about : []),
+        ...(question.asked_by_entity_id ? [question.asked_by_entity_id] : []),
+        ...(question.directed_to_entity_id ? [question.directed_to_entity_id] : [])
+    ];
+    const { entityIds, entityNames } = resolveEntitiesForRefs(refIds, entitiesById);
+
+    let startSec = null;
+    let endSec = null;
+    const selectors = (question.anchor && Array.isArray(question.anchor.selector))
+        ? question.anchor.selector
+        : (question.anchor && question.anchor.selector ? [question.anchor.selector] : []);
+    for (const sel of selectors) {
+        if (sel && sel.type === 'FragmentSelector' && typeof sel.value === 'string') {
+            const m = /^t=(\d+(?:\.\d+)?)(?:,(\d+(?:\.\d+)?))?$/.exec(sel.value.trim());
+            if (m) {
+                startSec = Number(m[1]);
+                endSec = m[2] !== undefined ? Number(m[2]) : startSec;
+                break;
+            }
+        }
+    }
+
+    const lines = [];
+    const canonical = String(question.canonical_question || '').trim();
+    const verbatim = String(question.verbatim || '').trim();
+    if (canonical) lines.push(`FAQ Question: ${canonical}`);
+    if (verbatim && verbatim.toLowerCase() !== canonical.toLowerCase()) {
+        lines.push(`Verbatim: "${verbatim}"`);
+    }
+    const metaBits = [];
+    if (question.asked_by) metaBits.push(`Asked by: ${question.asked_by}`);
+    if (question.directed_to) metaBits.push(`Directed to: ${question.directed_to}`);
+    if (question.asker_role) metaBits.push(`Role: ${question.asker_role}`);
+    if (question.question_type) metaBits.push(`Type: ${question.question_type}`);
+    if (question.answer_status) metaBits.push(`Status: ${question.answer_status}`);
+    if (metaBits.length) lines.push(metaBits.join(' · '));
+    if (question.in_source_answer) lines.push(`In-source answer: "${String(question.in_source_answer).trim()}"`);
+
+    const text = lines.join('\n').trim();
+    const beats = extractCanonicalBeats(question.beats);
+    const hasMedia = !!question.blossom_sha256
+        || !!(artRec && artRec.article && Array.isArray(artRec.article.mediaArchive) && artRec.article.mediaArchive.length);
+
+    const chunk = buildChunkPayload({
+        chunkId: `${docId}#0`,
+        docId,
+        kind: 'question',
+        url,
+        articleHash: String(question.article_hash || (artRec && artRec.articleHash) || ''),
+        title,
+        author: String(question.asked_by || '').trim(),
+        publication: String((artRec && artRec.article && artRec.article.siteName) || '').trim(),
+        platform: String((artRec && artRec.article && artRec.article.platform) || '').trim(),
+        publishedAt: Number(question.created || 0) || 0,
+        sourceType: (artRec && artRec.article && artRec.article.source_type) || '',
+        beats,
+        text,
+        heading: `Question · ${question.question_type || 'factual'} (${question.answer_status || 'open'})`,
+        charStart: question.anchor && Number.isFinite(question.anchor.start) ? question.anchor.start : null,
+        charEnd: question.anchor && Number.isFinite(question.anchor.end) ? question.anchor.end : null,
+        startSec,
+        endSec,
+        speaker: String(question.asked_by || '').trim(),
+        entityIds,
+        entityNames,
+        hasMedia
+    });
+
+    return {
+        doc: {
+            docId,
+            kind: 'question',
+            url,
+            articleHash: chunk.articleHash,
+            title,
+            author: chunk.author,
+            publication: chunk.publication,
+            platform: chunk.platform,
+            publishedAt: chunk.publishedAt,
+            sourceType: chunk.sourceType,
+            beats,
+            entityIds,
+            hasMedia,
+            blossomUrl: '',
+            chunkCount: 1,
+            fingerprint: fastFingerprint(`${question.id}|${text}|${beats.join(',')}|${entityIds.join(',')}`),
+            updatedAt: Date.now()
+        },
+        chunks: [chunk]
+    };
+}

@@ -40,6 +40,11 @@ import {
     buildJevQuoteDetectRequest,
     interpretJevQuoteDetect
 } from '../shared/rag/quote-extract.js';
+import {
+    extractQuestionCandidates,
+    buildJevQuestionDetectRequest,
+    interpretJevQuestionDetect
+} from '../shared/rag/question-extract.js';
 
 const EMBED_TIMEOUT_MS = 30000;
 
@@ -241,6 +246,33 @@ export async function runRagDetect(message = {}, { fetchFn } = {}) {
             mode,
             model: res.model,
             detected: interpretJevQuoteDetect(res.answers, built.candidates),
+            totalCandidates: built.candidates.length,
+            usage: res.usage || null
+        };
+    }
+
+    if (mode === 'questions') {
+        const candidates = Array.isArray(message.candidates) && message.candidates.length > 0
+            ? message.candidates
+            : extractQuestionCandidates(article, bodyText);
+        if (candidates.length === 0) {
+            return { ok: true, mode, model: '', detected: [], totalCandidates: 0 };
+        }
+        const built = buildJevQuestionDetectRequest(article, candidates);
+        if (!built) {
+            return { ok: true, mode, model: '', detected: [], totalCandidates: candidates.length };
+        }
+        const res = await runJevDecision({
+            state: built.state,
+            questions: built.questions,
+            ...(fetchFn ? { fetchFn } : {})
+        });
+        if (!res.ok) return res;
+        return {
+            ok: true,
+            mode,
+            model: res.model,
+            detected: interpretJevQuestionDetect(res.answers, built.candidates),
             totalCandidates: built.candidates.length,
             usage: res.usage || null
         };

@@ -27,7 +27,8 @@ import { dedupeReplaceable, replaceableKey } from './nostr-events.js';
 import { EntityModel } from './entity-model.js';
 import { ClaimModel } from './claim-model.js';
 import { QuoteModel } from './quote-model.js';
-import { buildQuoteEvent } from './atom-builders.js';
+import { QuestionModel } from './question-model.js';
+import { buildQuoteEvent, buildQuestionEvent } from './atom-builders.js';
 import { AssessmentModel } from './assessment-model.js';
 import { EvidenceLinker } from './evidence-linker.js';
 import { ForensicModel } from './forensic-model.js';
@@ -67,6 +68,7 @@ const PLAN_MODEL_KIND = Object.freeze({
     article: 30023,
     claim: 30040,
     quote: 30073,
+    question: 30072,
     assessment: 30054,
     link: 30055,
     finding: 30062,
@@ -246,7 +248,7 @@ export async function planRelayPush({
     await LocalKeyManager.init().catch(() => {});
 
     const [
-        journalRows, articles, claimsMap, quotesMap, entitiesMap, assessmentsMap,
+        journalRows, articles, claimsMap, quotesMap, questionsMap, entitiesMap, assessmentsMap,
         linksMap, findingsMap, verdicts, integrityFindings,
         predictions, resolutions, runs, syncKey, prefs
     ] = await Promise.all([
@@ -254,6 +256,7 @@ export async function planRelayPush({
         listArticles().catch(() => []),
         ClaimModel.getAll().catch(() => ({})),
         QuoteModel.getAll().catch(() => ({})),
+        QuestionModel.getAll().catch(() => ({})),
         EntityModel.getAll().catch(() => ({})),
         AssessmentModel.getAll().catch(() => ({})),
         EvidenceLinker.getAll().catch(() => ({})),
@@ -507,6 +510,18 @@ export async function planRelayPush({
         }, q.publishedEventId, !!(q.publishedAt && q.publishedEventId));
     }
 
+    for (const qn of Object.values(questionsMap || {})) {
+        if (!qn || !qn.verbatim || !qn.source_url) continue;
+        classifyLocalRecord({
+            id: qn.id,
+            model: 'question',
+            kind: PLAN_MODEL_KIND.question,
+            label: (qn.canonical_question || qn.verbatim).slice(0, 110),
+            articleUrl: qn.source_url,
+            record: qn
+        }, qn.publishedEventId, !!(qn.publishedAt && qn.publishedEventId));
+    }
+
     for (const a of Object.values(assessmentsMap || {})) {
         if (!a || isForeignIncorporated(a)) continue;
         classifyLocalRecord({
@@ -758,6 +773,18 @@ async function buildSignedEventForLocalItem(item, ctx) {
             events: [{ signed, articleUrl: q.source_url, ledger: { model: 'quote', localId: q.id } }],
             mark: async (ev) => {
                 await QuoteModel.markPublished(q.id, ev.id, userPubkey);
+            }
+        };
+    }
+
+    if (item.model === 'question') {
+        const qn = item.record;
+        const unsigned = buildQuestionEvent(qn, { userPubkey, entitiesById: entities });
+        const signed = await signUserEvent({ ...unsigned, pubkey: userPubkey });
+        return {
+            events: [{ signed, articleUrl: qn.source_url, ledger: { model: 'question', localId: qn.id } }],
+            mark: async (ev) => {
+                await QuestionModel.markPublished(qn.id, ev.id, userPubkey);
             }
         };
     }

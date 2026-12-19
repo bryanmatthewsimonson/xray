@@ -696,6 +696,39 @@ export const SPECS = [
         build(i, createdAt) {
             return AT.buildQuoteEvent(i.quote, { userPubkey: i.userPubkey, entitiesById: i.entitiesById, createdAt });
         }
+    },
+    {
+        kind: 30072, shape: 'question', signer: 'TV1', rebuild: 'exact',
+        builder: { module: 'src/shared/atom-builders.js', fn: 'buildQuestionEvent' },
+        notes: 'Captured & normalized question record preserving verbatim text, generalized FAQ phrasing, and asker provenance.',
+        inputs: {
+            question: {
+                id: 'question_' + H['article:story'].slice(0, 16),
+                verbatim: 'Why did the October H.4.1 release omit the regional facility breakdown?',
+                canonical_question: 'How are regional emergency lending facilities disclosed in weekly central bank balance sheet releases?',
+                specificity: 'specific',
+                question_type: 'causal',
+                asked_by: '@analyst',
+                directed_to: 'Dr. Elena Vance',
+                directed_to_entity_id: ENTITY_ID,
+                asker_role: 'commenter',
+                answer_status: 'answered_in_source',
+                in_source_answer: 'Regional totals are aggregated at the national level for 90 days.',
+                beats: ['monetary-policy'],
+                about: [ENTITY_ID],
+                source_url: ARTICLE_URL,
+                source_title: 'Example Story',
+                article_hash: H['article:story'],
+                suggested_by: 'user'
+            },
+            entitiesById: {
+                [ENTITY_ID]: { id: ENTITY_ID, name: 'Dr. Elena Vance', keypair: { pubkey: TV3.pubkey } }
+            },
+            userPubkey: TV1.pubkey
+        },
+        build(i, createdAt) {
+            return AT.buildQuestionEvent(i.question, { userPubkey: i.userPubkey, entitiesById: i.entitiesById, createdAt });
+        }
     }
 ];
 

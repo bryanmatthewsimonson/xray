@@ -24,6 +24,7 @@ import {
 } from '../shared/audit/audit-cache.js';
 import { ClaimModel } from '../shared/claim-model.js';
 import { QuoteModel } from '../shared/quote-model.js';
+import { QuestionModel } from '../shared/question-model.js';
 import { EntityModel } from '../shared/entity-model.js';
 import { PageNotes } from '../shared/page-notes.js';
 import { TruthAdjudicationModel, VerdictModel } from '../shared/truth-adjudication-model.js';
@@ -35,6 +36,7 @@ import { BEATS } from '../shared/audit/beats.js';
 import { addArticlesToCase } from '../shared/case-membership.js';
 import { openArchivedInReader } from './open-archived.js';
 import { renderRagQuotesTab } from './rag-quotes-tab.js';
+import { renderRagQuestionsTab } from './rag-questions-tab.js';
 import {
     runLlmJob, ackLlmJob, llmJobScopeKey, llmJobRequestHash,
     jobElapsedSeconds, jobFailureNote
@@ -88,6 +90,7 @@ const KIND_LABELS = Object.freeze({
     transcript: 'Transcript',
     claim: 'Claim',
     quote: 'Quote',
+    question: 'Question',
     verdict: 'Verdict',
     integrity: 'Integrity',
     forensic: 'Forensic',
@@ -252,8 +255,11 @@ export async function renderRagView(host, {
     tabRetrieveBtn.type = 'button';
     const tabQuotesBtn = el('button', 'xr-rag__tab', '💬 Quotes (30073)');
     tabQuotesBtn.type = 'button';
+    const tabQuestionsBtn = el('button', 'xr-rag__tab', '❓ Questions / FAQ (30072)');
+    tabQuestionsBtn.type = 'button';
     tabsNav.appendChild(tabRetrieveBtn);
     tabsNav.appendChild(tabQuotesBtn);
+    tabsNav.appendChild(tabQuestionsBtn);
     topBar.appendChild(tabsNav);
 
     if (targetCaseName) {
@@ -264,8 +270,11 @@ export async function renderRagView(host, {
     const retrievePane = el('div', 'xr-rag__pane');
     const quotesPane = el('div', 'xr-rag__pane');
     quotesPane.hidden = true;
+    const questionsPane = el('div', 'xr-rag__pane');
+    questionsPane.hidden = true;
     root.appendChild(retrievePane);
     root.appendChild(quotesPane);
+    root.appendChild(questionsPane);
 
     // ---- Index & engine status strip ----
     const indexBar = el('div', 'xr-rag__index-bar');
@@ -356,6 +365,7 @@ export async function renderRagView(host, {
         ['transcript', 'Transcripts'],
         ['claim', 'Claims'],
         ['quote', 'Quotes (30073)'],
+        ['question', 'Questions / FAQ (30072)'],
         ['verdict', 'Verdicts (30063)'],
         ['integrity', 'Integrity (30064)'],
         ['forensic', 'Forensic (30062)'],
@@ -545,6 +555,7 @@ export async function renderRagView(host, {
             `${bk.claim || 0} claims`
         ];
         if ((bk.quote || 0) > 0) pieces.push(`${bk.quote} quotes`);
+        if ((bk.question || 0) > 0) pieces.push(`${bk.question} questions`);
         const judgments = (bk.verdict || 0) + (bk.integrity || 0) + (bk.forensic || 0);
         if (judgments > 0) pieces.push(`${judgments} judgments`);
         if ((bk.entity || 0) > 0) pieces.push(`${bk.entity} entities`);
@@ -570,13 +581,14 @@ export async function renderRagView(host, {
         syncBtn.disabled = true;
         try {
             const [
-                articles, claims, quotes, extractions, notes, entities,
+                articles, claims, quotes, questions, extractions, notes, entities,
                 entityPages, propositions, verdicts, integrityFindings,
                 forensicFindings, caseBriefs, evidenceLinks
             ] = await Promise.all([
                 listArticles().catch(() => []),
                 ClaimModel.getAll().catch(() => ({})),
                 QuoteModel.getAll().catch(() => ({})),
+                QuestionModel.getAll().catch(() => ({})),
                 listArticleExtractions().catch(() => []),
                 PageNotes.list().catch(() => []),
                 EntityModel.getAll().catch(() => ({})),
@@ -605,6 +617,7 @@ export async function renderRagView(host, {
                 articles,
                 claims,
                 quotes,
+                questions,
                 extractions,
                 notes,
                 entitiesById: vstate.entitiesById,
@@ -1293,27 +1306,39 @@ export async function renderRagView(host, {
 
     async function switchTab(tab) {
         vstate.activeTab = tab;
-        const isRet = tab === 'retrieve';
-        retrievePane.hidden = !isRet;
-        quotesPane.hidden = isRet;
-        tabRetrieveBtn.classList.toggle('xr-rag__tab--active', isRet);
-        tabQuotesBtn.classList.toggle('xr-rag__tab--active', !isRet);
-        if (!isRet) {
+        retrievePane.hidden = tab !== 'retrieve';
+        quotesPane.hidden = tab !== 'quotes';
+        questionsPane.hidden = tab !== 'questions';
+        tabRetrieveBtn.classList.toggle('xr-rag__tab--active', tab === 'retrieve');
+        tabQuotesBtn.classList.toggle('xr-rag__tab--active', tab === 'quotes');
+        tabQuestionsBtn.classList.toggle('xr-rag__tab--active', tab === 'questions');
+        const jumpSearch = (q) => {
+            queryInput.value = q;
+            switchTab('retrieve');
+            runRetrieve();
+        };
+        if (tab === 'quotes') {
             await renderRagQuotesTab(quotesPane, {
                 articles: vstate.articles,
                 config: vstate.config,
                 onQuotesChanged: () => loadSourcesAndSync(),
-                onSearchInRag: (q) => {
-                    queryInput.value = q;
-                    switchTab('retrieve');
-                    runRetrieve();
-                }
+                onSearchInRag: jumpSearch
+            });
+        } else if (tab === 'questions') {
+            const prov = activeEmbedProviderObj();
+            await renderRagQuestionsTab(questionsPane, {
+                articles: vstate.articles,
+                config: vstate.config,
+                embedModel: prov ? prov.embedModel : '',
+                onQuestionsChanged: () => loadSourcesAndSync(),
+                onSearchInRag: jumpSearch
             });
         }
     }
 
     tabRetrieveBtn.addEventListener('click', () => { switchTab('retrieve'); });
     tabQuotesBtn.addEventListener('click', () => { switchTab('quotes'); });
+    tabQuestionsBtn.addEventListener('click', () => { switchTab('questions'); });
 
     await loadSourcesAndSync();
     if (initialQuery) {

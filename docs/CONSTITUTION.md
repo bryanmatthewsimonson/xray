@@ -438,6 +438,7 @@ The project's obligations to strangers consuming its events:
 | 30068, 30069 | active | CaseBrief, OwnedKeys |
 | 30070 | active | ExtractionAnalysis (MA.6 — user-signed, whole-unit disclosure) |
 | 30071 | active | EntityRecord (primary-signed addressable entity record; single-pubkey private-relay compatible) |
+| 30072 | active | CapturedQuestion (verbatim question + generalized canonical FAQ form with asker provenance) |
 | 30073 | active | AttributedQuote (standalone verbatim quote with chain-of-custody speaker / cited-by provenance) |
 | 30078, 32125, 32126 | active | entity-sync, entity↔article, platform accounts |
 
