@@ -17,6 +17,8 @@
 
 import { Utils } from '../utils.js';
 import { matchingSponsorSegment } from '../jev-sponsors.js';
+import { suggestSourceType } from '../truth-taxonomy.js';
+import { normalizeBeat } from '../audit/beats.js';
 
 export const CHUNK_TARGET_CHARS = 900;
 export const CHUNK_MAX_CHARS = 1400;
@@ -143,18 +145,66 @@ export function parseInlineTimestampSec(text) {
 }
 
 /** Strip markdown link URLs/formatting noise from display snippet while keeping words. */
-export function cleanChunkForEmbedding(text, { title = '', heading = '', speaker = '' } = {}) {
+export function cleanChunkForEmbedding(text, {
+    title = '', heading = '', speaker = '',
+    sourceType = '', beats = [], publishedYear = '',
+    entityNames = [], contextHeader = ''
+} = {}) {
     const parts = [];
     if (title) parts.push(`Title: ${title}`);
+    const meta = [];
+    if (sourceType) meta.push(`Type: ${sourceType}`);
+    if (publishedYear) meta.push(`Year: ${publishedYear}`);
+    if (Array.isArray(beats) && beats.length) meta.push(`Topics: ${beats.slice(0, 4).join(', ')}`);
+    if (meta.length) parts.push(meta.join(' | '));
     if (heading) parts.push(`Section: ${heading}`);
     if (speaker) parts.push(`Speaker: ${speaker}`);
+    if (Array.isArray(entityNames) && entityNames.length) {
+        parts.push(`Entities: ${entityNames.slice(0, 8).join(', ')}`);
+    }
+    if (contextHeader) parts.push(`Context: ${String(contextHeader).trim()}`);
     const body = String(text || '')
         .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
         .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
         .replace(/\s+/g, ' ')
         .trim();
     if (body) parts.push(body);
-    return parts.join('\n').slice(0, 2000);
+    return parts.join('\n').slice(0, 2200);
+}
+
+function extractCanonicalBeats(keywords) {
+    if (!Array.isArray(keywords) || keywords.length === 0) return [];
+    const seen = new Set();
+    for (const raw of keywords) {
+        const b = normalizeBeat(raw);
+        if (b) seen.add(b);
+    }
+    return [...seen];
+}
+
+function extractOutboundUrls(article, rawBody, selfUrl) {
+    const seen = new Set();
+    const selfNorm = Utils.normalizeUrl(selfUrl || '');
+    const add = (u) => {
+        if (!u || typeof u !== 'string') return;
+        const trimmed = u.trim();
+        if (!/^https?:\/\//i.test(trimmed)) return;
+        const norm = Utils.normalizeUrl(trimmed);
+        if (!norm || norm === selfNorm) return;
+        seen.add(norm);
+    };
+    for (const l of (Array.isArray(article && article.links) ? article.links : [])) {
+        if (l && !l.internal) add(typeof l === 'string' ? l : l.url);
+    }
+    for (const l of (Array.isArray(article && article.outboundLinks) ? article.outboundLinks : [])) {
+        if (l) add(typeof l === 'string' ? l : l.url);
+    }
+    const mdRe = /\]\((https?:\/\/[^)\s]+)\)/g;
+    let m;
+    while ((m = mdRe.exec(String(rawBody || ''))) !== null && seen.size < 40) {
+        add(m[1]);
+    }
+    return [...seen].slice(0, 40);
 }
 
 function resolveTimeRangeForSpan(timeMap, charStart, charEnd, fallbackText) {
@@ -270,9 +320,11 @@ function splitLongBlock(block) {
 function buildChunkPayload({
     chunkId, docId, kind, url, articleHash, title, author, publication,
     platform, publishedAt, text, heading, charStart, charEnd,
-    startSec, endSec, speaker, entityIds, entityNames, claimId, hasMedia, blossomUrl
+    startSec, endSec, speaker, entityIds, entityNames, claimId, hasMedia, blossomUrl,
+    sourceType = '', beats = [], outboundUrls = [], contextHeader = ''
 }) {
-    const indexable = [title, heading, speaker, ...(entityNames || []), text].filter(Boolean).join('\n');
+    const indexable = [title, heading, speaker, sourceType, ...(beats || []), ...(entityNames || []), contextHeader, text]
+        .filter(Boolean).join('\n');
     const { tokenCounts, tokenLen } = countTokens(tokenize(indexable));
     return {
         chunkId,
@@ -285,6 +337,10 @@ function buildChunkPayload({
         publication: publication || '',
         platform: platform || '',
         publishedAt: publishedAt || 0,
+        sourceType: sourceType || '',
+        beats: Array.isArray(beats) ? beats : [],
+        outboundUrls: Array.isArray(outboundUrls) ? outboundUrls : [],
+        contextHeader: contextHeader || '',
         text,
         heading: heading || '',
         charStart: Number.isFinite(charStart) ? charStart : null,
@@ -299,7 +355,7 @@ function buildChunkPayload({
         blossomUrl: blossomUrl || '',
         tokenCounts,
         tokenLen,
-        fingerprint: fastFingerprint(`${kind}|${title}|${heading}|${speaker}|${text}`)
+        fingerprint: fastFingerprint(`${kind}|${title}|${heading}|${speaker}|${sourceType}|${(beats || []).join(',')}|${contextHeader}|${text}`)
     };
 }
 
@@ -332,6 +388,9 @@ export function chunkArticleRecord(rec, { entitiesById = {}, sponsorSegments = n
     const publication = String(art.siteName || art.publication || '').trim();
     const platform = String(art.platform || '').trim();
     const publishedAt = Number(art.publishedTimestamp || rec.cachedAt || 0) || 0;
+    const sourceType = String(art.source_type || suggestSourceType(art) || '').trim();
+    const beats = extractCanonicalBeats(art.keywords);
+    const outboundUrls = extractOutboundUrls(art, rawBody, url);
     const timeMap = Array.isArray(art.timeMap) ? art.timeMap : null;
     const mediaArchive = Array.isArray(art.mediaArchive) ? art.mediaArchive : [];
     const playableMedia = mediaArchive.find((m) => m && (m.url || m.sha256) && /^(video|audio)\//.test(m.mime || m.type || ''));
@@ -424,12 +483,15 @@ export function chunkArticleRecord(rec, { entitiesById = {}, sponsorSegments = n
             entityIds,
             entityNames,
             hasMedia,
-            blossomUrl
+            blossomUrl,
+            sourceType,
+            beats,
+            outboundUrls
         });
     });
 
     const fingerprint = fastFingerprint([
-        title, author, publication, articleHash,
+        title, author, publication, articleHash, sourceType, beats.join(','),
         entityIds.join(','),
         String(rawBody.length),
         sponsors ? String(sponsors.length) : '0',
@@ -446,6 +508,8 @@ export function chunkArticleRecord(rec, { entitiesById = {}, sponsorSegments = n
         publication,
         platform,
         publishedAt,
+        sourceType,
+        beats,
         entityIds,
         hasMedia,
         blossomUrl,
@@ -665,4 +729,512 @@ export function chunkPageNoteRecord(note) {
     };
 
     return { doc, chunks: [chunk] };
+}
+
+// ------------------------------------------------------------------
+// Phase 1 Rich Archive Chunkers (Entities, Verdicts, Integrity,
+// Forensic Findings, Case Briefs, and Captured Comments)
+// ------------------------------------------------------------------
+
+/**
+ * Index a canonical Entity record plus any stored synthesized Entity Page
+ * (`entity-pages` store). Skips alias pointer rows (`canonical_id` pointing
+ * to a different id) and folds alias names onto the canonical entity.
+ */
+export function chunkEntityRecord(entity, { entityPage = null, aliasNames = [] } = {}) {
+    if (!entity || !entity.id || !entity.name) return null;
+    if (entity.canonical_id && entity.canonical_id !== entity.id) return null;
+
+    const docId = `entity:${entity.id}`;
+    const allAliases = [...new Set([
+        ...(Array.isArray(entity.aliases) ? entity.aliases : []),
+        ...(Array.isArray(aliasNames) ? aliasNames : [])
+    ].map((s) => String(s || '').trim()).filter((s) => s && s !== entity.name))];
+
+    const introParts = [`${entity.name} (${entity.type || 'entity'})`];
+    if (allAliases.length) introParts.push(`Aliases: ${allAliases.join(', ')}`);
+    if (entity.description) introParts.push(String(entity.description).trim());
+    const fields = entity.fields && typeof entity.fields === 'object' ? entity.fields : {};
+    for (const [k, v] of Object.entries(fields)) {
+        if (typeof v === 'string' && v.trim()) {
+            introParts.push(`${k.replace(/_/g, ' ')}: ${v.trim()}`);
+        }
+    }
+
+    const chunks = [];
+    const introText = introParts.join('\n').trim();
+    if (introText) {
+        chunks.push(buildChunkPayload({
+            chunkId: `${docId}#0`,
+            docId,
+            kind: 'entity',
+            url: '',
+            title: entity.name,
+            heading: `Entity (${entity.type || 'entity'})`,
+            publishedAt: Number(entity.updated || entity.created || 0) || 0,
+            text: introText,
+            entityIds: [entity.id],
+            entityNames: [entity.name, ...allAliases]
+        }));
+    }
+
+    const page = entityPage && entityPage.page;
+    if (page) {
+        if (page.lead && String(page.lead).trim()) {
+            chunks.push(buildChunkPayload({
+                chunkId: `${docId}#lead`,
+                docId,
+                kind: 'entity',
+                url: '',
+                title: `${entity.name} — Entity Page`,
+                heading: 'Entity page lead',
+                publishedAt: Number(entityPage.createdAt || entity.updated || 0) || 0,
+                text: String(page.lead).trim(),
+                entityIds: [entity.id],
+                entityNames: [entity.name, ...allAliases]
+            }));
+        }
+        const sections = Array.isArray(page.sections) ? page.sections : [];
+        sections.forEach((sec, idx) => {
+            const body = String((sec && (sec.body || sec.text || sec.markdown)) || '').trim();
+            if (!body) return;
+            chunks.push(buildChunkPayload({
+                chunkId: `${docId}#s${idx}`,
+                docId,
+                kind: 'entity',
+                url: '',
+                title: `${entity.name} — Entity Page`,
+                heading: String((sec && (sec.heading || sec.title)) || `Section ${idx + 1}`).trim(),
+                publishedAt: Number(entityPage.createdAt || entity.updated || 0) || 0,
+                text: body.slice(0, CHUNK_MAX_CHARS),
+                entityIds: [entity.id],
+                entityNames: [entity.name, ...allAliases]
+            }));
+        });
+    }
+
+    if (chunks.length === 0) return null;
+    const fingerprint = fastFingerprint(`${entity.id}|${chunks.map((c) => c.fingerprint).join('|')}`);
+    return {
+        doc: {
+            docId,
+            kind: 'entity',
+            url: '',
+            articleHash: '',
+            title: entity.name,
+            author: '',
+            publication: '',
+            platform: '',
+            publishedAt: Number(entity.updated || entity.created || 0) || 0,
+            sourceType: '',
+            beats: [],
+            entityIds: [entity.id],
+            hasMedia: false,
+            blossomUrl: '',
+            chunkCount: chunks.length,
+            fingerprint,
+            updatedAt: Date.now()
+        },
+        chunks
+    };
+}
+
+/**
+ * Index an active (un-superseded) Adjudicated Verdict (`kind 30063`).
+ * Strictly keeps `kind: 'verdict'` (Art. 6 never-merge firewall).
+ */
+export function chunkVerdictRecord(verdict, { propositionsById = {}, claimsById = {}, entitiesById = {} } = {}) {
+    if (!verdict || !verdict.id || verdict.superseded_by) return null;
+    const prop = propositionsById[verdict.proposition_id] || null;
+    const claim = prop && prop.claim_id ? (claimsById[prop.claim_id] || null) : null;
+    const url = Utils.normalizeUrl((claim && claim.source_url) || '');
+    const { entityIds, entityNames } = resolveEntitiesForRefs(claim && claim.about, entitiesById);
+
+    const parts = [
+        `Verdict: ${verdict.verdict || 'unruled'} (standard: ${verdict.standard_of_proof || 'unspecified'})`
+    ];
+    if (claim && claim.text) parts.push(`Proposition: ${claim.text}`);
+    if (verdict.rationale) parts.push(`Rationale: ${String(verdict.rationale).trim()}`);
+    for (const ev of (Array.isArray(verdict.evidence_for) ? verdict.evidence_for : []).slice(0, 4)) {
+        if (ev && ev.quote) parts.push(`Evidence for: "${ev.quote}"`);
+    }
+    for (const ev of (Array.isArray(verdict.evidence_against) ? verdict.evidence_against : []).slice(0, 4)) {
+        if (ev && ev.quote) parts.push(`Evidence against: "${ev.quote}"`);
+    }
+    const caveats = Array.isArray(verdict.caveats) ? verdict.caveats.filter(Boolean) : [];
+    if (caveats.length) parts.push(`Caveats: ${caveats.join('; ')}`);
+
+    const text = parts.join('\n').trim();
+    if (!text) return null;
+    const docId = `verdict:${verdict.id}`;
+    const title = (claim && (claim.source_title || claim.text.slice(0, 90))) || `Verdict ${verdict.id}`;
+
+    const chunk = buildChunkPayload({
+        chunkId: `${docId}#0`,
+        docId,
+        kind: 'verdict',
+        url,
+        articleHash: (claim && claim.article_hash) || '',
+        title,
+        heading: `Verdict · ${verdict.verdict || ''}`,
+        publishedAt: Number(verdict.updated || verdict.created || 0) || 0,
+        text,
+        entityIds,
+        entityNames,
+        claimId: (claim && claim.id) || ''
+    });
+
+    return {
+        doc: {
+            docId,
+            kind: 'verdict',
+            url,
+            articleHash: chunk.articleHash,
+            title,
+            author: '',
+            publication: '',
+            platform: '',
+            publishedAt: chunk.publishedAt,
+            sourceType: '',
+            beats: [],
+            entityIds,
+            hasMedia: false,
+            blossomUrl: '',
+            chunkCount: 1,
+            fingerprint: fastFingerprint(`${verdict.id}|${text}`),
+            updatedAt: Date.now()
+        },
+        chunks: [chunk]
+    };
+}
+
+/**
+ * Index an active (un-superseded) Integrity Finding (`kind 30064`, words-vs-deeds).
+ */
+export function chunkIntegrityRecord(finding, { propositionsById = {}, claimsById = {}, entitiesById = {} } = {}) {
+    if (!finding || !finding.id || finding.superseded_by) return null;
+    const wordProp = propositionsById[finding.word_proposition_id] || null;
+    const wordClaim = wordProp && wordProp.claim_id ? (claimsById[wordProp.claim_id] || null) : null;
+    const deedClaims = (Array.isArray(finding.deed_proposition_ids) ? finding.deed_proposition_ids : [])
+        .map((pid) => propositionsById[pid])
+        .map((p) => (p && p.claim_id ? claimsById[p.claim_id] : null))
+        .filter(Boolean);
+
+    const { entityIds, entityNames } = resolveEntitiesForRefs(finding.entity_ids, entitiesById);
+    const parts = [
+        `Words-vs-Deeds match: ${finding.match || 'recorded'} (standard: ${finding.standard_of_proof || 'unspecified'})`
+    ];
+    if (wordClaim && wordClaim.text) parts.push(`Stated word: ${wordClaim.text}`);
+    for (const dc of deedClaims.slice(0, 4)) {
+        parts.push(`Enacted deed: ${dc.text}`);
+    }
+    if (finding.gap && finding.gap.cause) {
+        parts.push(`Gap cause: ${finding.gap.cause}${finding.gap.note ? ` — ${finding.gap.note}` : ''}`);
+    }
+    if (finding.rationale) parts.push(`Rationale: ${String(finding.rationale).trim()}`);
+    const caveats = Array.isArray(finding.caveats) ? finding.caveats.filter(Boolean) : [];
+    if (caveats.length) parts.push(`Caveats: ${caveats.join('; ')}`);
+
+    const text = parts.join('\n').trim();
+    if (!text) return null;
+    const docId = `integrity:${finding.id}`;
+    const url = Utils.normalizeUrl((wordClaim && wordClaim.source_url) || '');
+    const title = entityNames.length
+        ? `${entityNames[0]} — Integrity (${finding.match || ''})`
+        : `Integrity finding (${finding.match || ''})`;
+
+    const chunk = buildChunkPayload({
+        chunkId: `${docId}#0`,
+        docId,
+        kind: 'integrity',
+        url,
+        articleHash: (wordClaim && wordClaim.article_hash) || '',
+        title,
+        heading: `Integrity · ${finding.match || ''}`,
+        publishedAt: Number(finding.updated || finding.created || 0) || 0,
+        text,
+        entityIds,
+        entityNames,
+        claimId: (wordClaim && wordClaim.id) || ''
+    });
+
+    return {
+        doc: {
+            docId,
+            kind: 'integrity',
+            url,
+            articleHash: chunk.articleHash,
+            title,
+            author: '',
+            publication: '',
+            platform: '',
+            publishedAt: chunk.publishedAt,
+            sourceType: '',
+            beats: [],
+            entityIds,
+            hasMedia: false,
+            blossomUrl: '',
+            chunkCount: 1,
+            fingerprint: fastFingerprint(`${finding.id}|${text}`),
+            updatedAt: Date.now()
+        },
+        chunks: [chunk]
+    };
+}
+
+/**
+ * Index a Forensic Behavioral Finding (`kind 30062`) — always keeps its
+ * mandatory `counter_note` (alternative reading) right in the chunk text.
+ */
+export function chunkForensicRecord(finding, { entitiesById = {} } = {}) {
+    if (!finding || !finding.id || !finding.maneuver) return null;
+    const subjId = finding.subject_ref && finding.subject_ref.entity_id ? finding.subject_ref.entity_id : '';
+    const { entityIds, entityNames } = resolveEntitiesForRefs(subjId ? [subjId] : [], entitiesById);
+    const subjName = entityNames[0] || (finding.subject_ref && finding.subject_ref.name) || '';
+
+    const parts = [
+        `Forensic maneuver: ${finding.maneuver}${subjName ? ` (${subjName})` : ''}${finding.basis ? ` · basis: ${finding.basis}` : ''}`
+    ];
+    if (finding.note) parts.push(String(finding.note).trim());
+    let firstUrl = '';
+    let firstTs = null;
+    for (const a of (Array.isArray(finding.anchors) ? finding.anchors : []).slice(0, 4)) {
+        if (a && a.quote) parts.push(`Evidence quote: "${a.quote}"`);
+        if (!firstUrl && a && a.source_ref && a.source_ref.url) firstUrl = Utils.normalizeUrl(a.source_ref.url);
+        if (firstTs === null && a && Number.isFinite(a.timestamp)) firstTs = a.timestamp;
+    }
+    if (finding.counter_note) parts.push(`Counter-read: ${String(finding.counter_note).trim()}`);
+
+    const text = parts.join('\n').trim();
+    const docId = `forensic:${finding.id}`;
+    const title = subjName ? `${subjName} — ${finding.maneuver}` : `Forensic: ${finding.maneuver}`;
+
+    const chunk = buildChunkPayload({
+        chunkId: `${docId}#0`,
+        docId,
+        kind: 'forensic',
+        url: firstUrl,
+        title,
+        heading: `Forensic · ${finding.maneuver}`,
+        publishedAt: Number(finding.updated || finding.created || 0) || 0,
+        startSec: firstTs,
+        endSec: firstTs,
+        text,
+        entityIds,
+        entityNames
+    });
+
+    return {
+        doc: {
+            docId,
+            kind: 'forensic',
+            url: firstUrl,
+            articleHash: '',
+            title,
+            author: '',
+            publication: '',
+            platform: '',
+            publishedAt: chunk.publishedAt,
+            sourceType: '',
+            beats: [],
+            entityIds,
+            hasMedia: false,
+            blossomUrl: '',
+            chunkCount: 1,
+            fingerprint: fastFingerprint(`${finding.id}|${text}`),
+            updatedAt: Date.now()
+        },
+        chunks: [chunk]
+    };
+}
+
+/**
+ * Index a stored Case Synthesis Brief (`case-briefs` store / `kind 30068`).
+ */
+export function chunkCaseBriefRecord(record, { entitiesById = {} } = {}) {
+    if (!record || !record.caseId || !record.brief) return null;
+    const brief = record.brief;
+    const caseEnt = entitiesById[record.caseId] || null;
+    const title = (caseEnt && caseEnt.name) ? `${caseEnt.name} — Case Brief` : `Case Brief (${record.caseId})`;
+    const docId = `brief:${record.caseId}`;
+    const entityIds = caseEnt ? [caseEnt.id] : [];
+    const entityNames = caseEnt ? [caseEnt.name] : [];
+    const chunks = [];
+
+    if (brief.summary && String(brief.summary).trim()) {
+        chunks.push(buildChunkPayload({
+            chunkId: `${docId}#summary`,
+            docId,
+            kind: 'brief',
+            title,
+            heading: 'Case brief summary',
+            text: String(brief.summary).trim(),
+            entityIds,
+            entityNames
+        }));
+    }
+
+    (Array.isArray(brief.positions) ? brief.positions : []).forEach((pos, idx) => {
+        if (!pos) return;
+        const lines = [pos.label || pos.side_label || `Position ${idx + 1}`, pos.summary || pos.thesis || ''].filter(Boolean);
+        const text = lines.join('\n').trim();
+        if (!text) return;
+        chunks.push(buildChunkPayload({
+            chunkId: `${docId}#pos${idx}`,
+            docId,
+            kind: 'brief',
+            title,
+            heading: `Position · ${pos.label || pos.side_label || idx + 1}`,
+            text: text.slice(0, CHUNK_MAX_CHARS),
+            entityIds,
+            entityNames
+        }));
+    });
+
+    (Array.isArray(brief.cruxes) ? brief.cruxes : []).forEach((cx, idx) => {
+        if (!cx) return;
+        const text = [cx.question || cx.title || cx.crux || '', cx.summary || cx.explanation || ''].filter(Boolean).join('\n').trim();
+        if (!text) return;
+        chunks.push(buildChunkPayload({
+            chunkId: `${docId}#crux${idx}`,
+            docId,
+            kind: 'brief',
+            title,
+            heading: 'Crux of disagreement',
+            text: text.slice(0, CHUNK_MAX_CHARS),
+            entityIds,
+            entityNames
+        }));
+    });
+
+    const gaps = (Array.isArray(brief.coverage_gaps) ? brief.coverage_gaps : [])
+        .map((g) => (typeof g === 'string' ? g : (g && (g.gap || g.description || g.summary)) || ''))
+        .filter(Boolean);
+    if (gaps.length) {
+        chunks.push(buildChunkPayload({
+            chunkId: `${docId}#gaps`,
+            docId,
+            kind: 'brief',
+            title,
+            heading: 'Coverage gaps',
+            text: gaps.join('\n'),
+            entityIds,
+            entityNames
+        }));
+    }
+
+    if (chunks.length === 0) return null;
+    return {
+        doc: {
+            docId,
+            kind: 'brief',
+            url: '',
+            articleHash: '',
+            title,
+            author: '',
+            publication: '',
+            platform: '',
+            publishedAt: 0,
+            sourceType: '',
+            beats: [],
+            entityIds,
+            hasMedia: false,
+            blossomUrl: '',
+            chunkCount: chunks.length,
+            fingerprint: fastFingerprint(`${record.caseId}|${record.inputHash || ''}|${chunks.map((c) => c.fingerprint).join('|')}`),
+            updatedAt: Date.now()
+        },
+        chunks
+    };
+}
+
+function flattenCommentTree(tree, out = [], limit = 120) {
+    if (!Array.isArray(tree)) return out;
+    for (const node of tree) {
+        if (out.length >= limit) break;
+        if (!node || typeof node !== 'object') continue;
+        const text = String(node.text || node.body || node.content || '').replace(/\s+/g, ' ').trim();
+        if (text.length >= 25) {
+            out.push({
+                id: String(node.commentId || node.id || out.length),
+                author: String(node.author || node.authorName || node.handle || '').trim(),
+                text
+            });
+        }
+        if (Array.isArray(node.replies) && node.replies.length) {
+            flattenCommentTree(node.replies, out, limit);
+        }
+    }
+    return out;
+}
+
+/**
+ * Index substantive captured comments (YouTube / Substack) attached to an
+ * archived article record so reader questions and counter-evidence surface
+ * cleanly in RAG retrieval.
+ */
+export function chunkArticleComments(rec, { entitiesById = {} } = {}) {
+    if (!rec || !rec.article) return null;
+    const art = rec.article;
+    const tree = (art.youtube && art.youtube.comments && art.youtube.comments.tree)
+        || (art.comments && (art.comments.tree || art.comments))
+        || null;
+    if (!Array.isArray(tree) || tree.length === 0) return null;
+
+    const flat = flattenCommentTree(tree, [], 120);
+    if (flat.length === 0) return null;
+
+    const url = Utils.normalizeUrl(rec.url || art.url || '');
+    if (!url) return null;
+    const title = String(art.title || url).trim();
+    const docId = `comments:${rec.urlHash || fastFingerprint(url)}`;
+    const { entityIds, entityNames } = resolveEntitiesForRefs(art.entities, entitiesById);
+    const beats = extractCanonicalBeats(art.keywords);
+
+    const chunks = flat.map((c, idx) => {
+        const ts = parseInlineTimestampSec(c.text);
+        return buildChunkPayload({
+            chunkId: `${docId}#${idx}`,
+            docId,
+            kind: 'comment',
+            url,
+            articleHash: String(rec.articleHash || ''),
+            title: `${title} (Comments)`,
+            author: c.author,
+            publication: String(art.siteName || art.platform || '').trim(),
+            platform: String(art.platform || '').trim(),
+            publishedAt: Number(art.publishedTimestamp || rec.cachedAt || 0) || 0,
+            text: c.text.slice(0, CHUNK_MAX_CHARS),
+            heading: c.author ? `Comment by ${c.author}` : 'Reader comment',
+            startSec: ts,
+            endSec: ts,
+            speaker: c.author,
+            entityIds,
+            entityNames,
+            beats
+        });
+    });
+
+    return {
+        doc: {
+            docId,
+            kind: 'comment',
+            url,
+            articleHash: String(rec.articleHash || ''),
+            title: `${title} (Comments)`,
+            author: '',
+            publication: String(art.siteName || '').trim(),
+            platform: String(art.platform || '').trim(),
+            publishedAt: Number(art.publishedTimestamp || rec.cachedAt || 0) || 0,
+            sourceType: '',
+            beats,
+            entityIds,
+            hasMedia: false,
+            blossomUrl: '',
+            chunkCount: chunks.length,
+            fingerprint: fastFingerprint(`${docId}|${chunks.map((c) => c.fingerprint).join('|')}`),
+            updatedAt: Date.now()
+        },
+        chunks
+    };
 }

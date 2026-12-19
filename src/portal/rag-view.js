@@ -17,10 +17,20 @@
 import { el, clear, isShown } from './dom.js';
 import { Utils } from '../shared/utils.js';
 import { listArticles } from '../shared/archive-cache.js';
-import { listArticleExtractions } from '../shared/audit/audit-cache.js';
+import {
+    listArticleExtractions,
+    listCaseBriefs,
+    listEntityPages
+} from '../shared/audit/audit-cache.js';
 import { ClaimModel } from '../shared/claim-model.js';
 import { EntityModel } from '../shared/entity-model.js';
 import { PageNotes } from '../shared/page-notes.js';
+import { TruthAdjudicationModel, VerdictModel } from '../shared/truth-adjudication-model.js';
+import { IntegrityModel } from '../shared/integrity-model.js';
+import { ForensicModel } from '../shared/forensic-model.js';
+import { EvidenceLinker } from '../shared/evidence-linker.js';
+import { SOURCE_TYPES, SOURCE_TYPE_LABELS } from '../shared/truth-taxonomy.js';
+import { BEATS } from '../shared/audit/beats.js';
 import { addArticlesToCase } from '../shared/case-membership.js';
 import { openArchivedInReader } from './open-archived.js';
 import {
@@ -34,6 +44,7 @@ import {
     rankByVector,
     fuseHybridResults,
     selectDiverseHits,
+    expandHitsWithGraph,
     formatTimestampSec,
     buildHighlightSegments
 } from '../shared/rag/retrieval.js';
@@ -74,7 +85,13 @@ const KIND_LABELS = Object.freeze({
     article: 'Article',
     transcript: 'Transcript',
     claim: 'Claim',
+    verdict: 'Verdict',
+    integrity: 'Integrity',
+    forensic: 'Forensic',
+    brief: 'Case Brief',
+    entity: 'Entity',
     extraction: 'Extraction',
+    comment: 'Comment',
     note: 'Note'
 });
 
@@ -190,9 +207,17 @@ export async function renderRagView(host, {
         embedProvider: '',
         useVectors: true,
         useJevRerank: false,
+        expandGraph: true,
         kindFilter: 'all',
+        sourceTypeFilter: '',
+        beatFilter: '',
+        entityFilter: '',
+        yearFrom: '',
+        yearTo: '',
         limit: 20,
         chunks: [],
+        articlesByUrl: new Map(),
+        evidenceLinks: [],
         entitiesById: {},
         cases: [],
         results: [],
@@ -280,19 +305,14 @@ export async function renderRagView(host, {
     jevLabel.appendChild(jevLabelText);
     controls.appendChild(jevLabel);
 
-    const kindSelect = el('select', 'xr-rag__select');
-    kindSelect.title = 'Filter retrieved passage types';
-    for (const [val, txt] of [
-        ['all', 'All types'],
-        ['article', 'Articles'],
-        ['transcript', 'Transcripts'],
-        ['claim', 'Claims'],
-        ['extraction', 'Extractions'],
-        ['note', 'Notes']
-    ]) {
-        kindSelect.appendChild(new Option(txt, val));
-    }
-    controls.appendChild(kindSelect);
+    const graphLabel = el('label', 'xr-rag__ctrl');
+    const graphExpandCb = el('input');
+    graphExpandCb.type = 'checkbox';
+    graphExpandCb.checked = true;
+    graphLabel.appendChild(graphExpandCb);
+    graphLabel.appendChild(el('span', null, '⚡ Expand contradictions & primary sources'));
+    graphLabel.title = '1-hop graph expansion via 30055 claim links and locally archived primary sources';
+    controls.appendChild(graphLabel);
 
     const limitSelect = el('select', 'xr-rag__select');
     limitSelect.title = 'Maximum passages to retrieve';
@@ -304,6 +324,67 @@ export async function renderRagView(host, {
     controls.appendChild(limitSelect);
 
     root.appendChild(controls);
+
+    // ---- Metadata Filter row (kind, source type, topic beat, entity, years) ----
+    const filtersRow = el('div', 'xr-rag__controls xr-rag__filters');
+
+    const kindSelect = el('select', 'xr-rag__select');
+    kindSelect.title = 'Filter retrieved passage types';
+    for (const [val, txt] of [
+        ['all', 'All record kinds'],
+        ['article', 'Articles'],
+        ['transcript', 'Transcripts'],
+        ['claim', 'Claims'],
+        ['verdict', 'Verdicts (30063)'],
+        ['integrity', 'Integrity (30064)'],
+        ['forensic', 'Forensic (30062)'],
+        ['brief', 'Case Briefs (30068)'],
+        ['entity', 'Entities & Pages'],
+        ['extraction', 'Extractions (30070)'],
+        ['comment', 'Comments'],
+        ['note', 'Notes']
+    ]) {
+        kindSelect.appendChild(new Option(txt, val));
+    }
+    filtersRow.appendChild(kindSelect);
+
+    const sourceTypeSelect = el('select', 'xr-rag__select');
+    sourceTypeSelect.title = 'Filter by Jev / declared source type';
+    sourceTypeSelect.appendChild(new Option('All source types', ''));
+    for (const st of SOURCE_TYPES) {
+        sourceTypeSelect.appendChild(new Option(SOURCE_TYPE_LABELS[st] || st, st));
+    }
+    filtersRow.appendChild(sourceTypeSelect);
+
+    const beatSelect = el('select', 'xr-rag__select');
+    beatSelect.title = 'Filter by canonical topic beat (beats-v1)';
+    beatSelect.appendChild(new Option('All topics', ''));
+    for (const b of BEATS) {
+        beatSelect.appendChild(new Option(b.replace(/-/g, ' '), b));
+    }
+    filtersRow.appendChild(beatSelect);
+
+    const entitySelect = el('select', 'xr-rag__select');
+    entitySelect.title = 'Filter passages linked to a specific entity';
+    entitySelect.appendChild(new Option('All entities', ''));
+    filtersRow.appendChild(entitySelect);
+
+    const yearFromInput = el('input', 'xr-rag__year-input');
+    yearFromInput.type = 'number';
+    yearFromInput.min = '1900';
+    yearFromInput.max = '2100';
+    yearFromInput.placeholder = 'From yr';
+    yearFromInput.title = 'Filter by publish year (from)';
+    const yearToInput = el('input', 'xr-rag__year-input');
+    yearToInput.type = 'number';
+    yearToInput.min = '1900';
+    yearToInput.max = '2100';
+    yearToInput.placeholder = 'To yr';
+    yearToInput.title = 'Filter by publish year (to)';
+    filtersRow.appendChild(yearFromInput);
+    filtersRow.appendChild(yearToInput);
+
+    root.appendChild(filtersRow);
 
     const statusMsg = el('div', 'xr-rag__status');
     statusMsg.hidden = true;
@@ -419,16 +500,36 @@ export async function renderRagView(host, {
         refreshSelectionUi();
     }
 
+    function populateEntityFilter() {
+        const prev = entitySelect.value;
+        clear(entitySelect);
+        entitySelect.appendChild(new Option('All entities', ''));
+        const ents = Object.values(vstate.entitiesById || {})
+            .filter((e) => e && e.id && e.name && (!e.canonical_id || e.canonical_id === e.id))
+            .sort((a, b) => String(a.name).localeCompare(String(b.name)));
+        for (const e of ents) {
+            const opt = new Option(`${e.name} (${e.type || 'entity'})`, e.id);
+            if (e.id === prev) opt.selected = true;
+            entitySelect.appendChild(opt);
+        }
+    }
+
     async function refreshStats() {
         const prov = activeEmbedProviderObj();
         const modelKey = prov ? prov.embedModel : '';
         const stats = await getRagIndexStats(modelKey);
+        const bk = stats.byKind || {};
         const pieces = [
-            `${stats.byKind.article + stats.byKind.transcript} articles/transcripts`,
-            `${stats.byKind.claim} claims`,
-            `${stats.chunkCount} chunks`
+            `${(bk.article || 0) + (bk.transcript || 0)} sources`,
+            `${bk.claim || 0} claims`
         ];
-        if (stats.byKind.note > 0) pieces.push(`${stats.byKind.note} notes`);
+        const judgments = (bk.verdict || 0) + (bk.integrity || 0) + (bk.forensic || 0);
+        if (judgments > 0) pieces.push(`${judgments} judgments`);
+        if ((bk.entity || 0) > 0) pieces.push(`${bk.entity} entities`);
+        if ((bk.brief || 0) > 0) pieces.push(`${bk.brief} briefs`);
+        if ((bk.comment || 0) > 0) pieces.push(`${bk.comment} comment threads`);
+        if ((bk.note || 0) > 0) pieces.push(`${bk.note} notes`);
+        pieces.push(`${stats.chunkCount} chunks`);
         if (prov && prov.available) {
             pieces.push(`Vectors (${prov.id}): ${stats.vectorCount}/${stats.chunkCount}`);
             const missing = Math.max(0, stats.chunkCount - stats.vectorCount);
@@ -446,25 +547,48 @@ export async function renderRagView(host, {
     async function loadSourcesAndSync() {
         syncBtn.disabled = true;
         try {
-            const [articles, claims, extractions, notes, entities] = await Promise.all([
+            const [
+                articles, claims, extractions, notes, entities,
+                entityPages, propositions, verdicts, integrityFindings,
+                forensicFindings, caseBriefs, evidenceLinks
+            ] = await Promise.all([
                 listArticles().catch(() => []),
                 ClaimModel.getAll().catch(() => ({})),
                 listArticleExtractions().catch(() => []),
                 PageNotes.list().catch(() => []),
-                EntityModel.getAll().catch(() => ({}))
+                EntityModel.getAll().catch(() => ({})),
+                listEntityPages().catch(() => []),
+                TruthAdjudicationModel.list().catch(() => []),
+                VerdictModel.list().catch(() => []),
+                IntegrityModel.list().catch(() => []),
+                ForensicModel.getAll().catch(() => ({})),
+                listCaseBriefs().catch(() => []),
+                EvidenceLinker.getAll().catch(() => ({}))
             ]);
             vstate.entitiesById = entities || {};
+            vstate.evidenceLinks = Object.values(evidenceLinks || {});
+            vstate.articlesByUrl = new Map();
+            for (const rec of articles || []) {
+                if (rec && rec.url) vstate.articlesByUrl.set(Utils.normalizeUrl(rec.url), rec);
+            }
             vstate.cases = Object.values(vstate.entitiesById)
                 .filter((e) => e && e.type === 'case' && !e.canonical_id)
                 .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
             populateCaseSelect();
+            populateEntityFilter();
 
             const syncRes = await syncRagIndex({
                 articles,
                 claims,
                 extractions,
                 notes,
-                entitiesById: vstate.entitiesById
+                entitiesById: vstate.entitiesById,
+                entityPages,
+                propositions,
+                verdicts,
+                integrityFindings,
+                forensicFindings,
+                caseBriefs
             });
             vstate.chunks = await listAllRagChunks();
             await refreshStats();
@@ -505,11 +629,20 @@ export async function renderRagView(host, {
                 if (vstate.cancelEmbed || !isShown(root)) break;
                 const batch = missing.slice(i, i + batchSize);
                 progressLine.textContent = `Embedding ${done}/${missing.length} chunks via ${prov.label}…`;
-                const texts = batch.map((c) => cleanChunkForEmbedding(c.text, {
-                    title: c.title,
-                    heading: c.heading,
-                    speaker: c.speaker
-                }));
+                const texts = batch.map((c) => {
+                    const ms = c.publishedAt ? (c.publishedAt < 1e12 ? c.publishedAt * 1000 : c.publishedAt) : 0;
+                    const yr = ms ? new Date(ms).getUTCFullYear() : 0;
+                    return cleanChunkForEmbedding(c.text, {
+                        title: c.title,
+                        heading: c.heading,
+                        speaker: c.speaker,
+                        sourceType: c.sourceType,
+                        beats: c.beats,
+                        publishedYear: (yr >= 1900 && yr <= 2100) ? String(yr) : '',
+                        entityNames: c.entityNames,
+                        contextHeader: c.contextHeader
+                    });
+                });
                 const resp = await sendMessage({
                     type: 'xray:rag:embed',
                     provider: prov.id,
@@ -624,6 +757,15 @@ export async function renderRagView(host, {
             if (sourceBits.length) metaRow.appendChild(el('span', 'xr-rag__meta-src', sourceBits.join(' · ')));
 
             const signals = el('span', 'xr-rag__signals');
+            if (c.sourceType) {
+                signals.appendChild(el('span', 'xr-rag__sig xr-rag__sig--src', SOURCE_TYPE_LABELS[c.sourceType] || c.sourceType));
+            }
+            if (hit.graphCompanion) {
+                const reasonLabel = hit.graphReason === 'primary-source'
+                    ? `📎 Primary source cited by ${hit.graphSourceTitle || 'hit'}`
+                    : `⚡ Graph (${hit.graphReason}) of ${hit.graphSourceTitle || 'claim'}`;
+                signals.appendChild(el('span', 'xr-rag__sig xr-rag__sig--graph', reasonLabel));
+            }
             if (hit.bm25Rank) signals.appendChild(el('span', 'xr-rag__sig', `BM25 #${hit.bm25Rank}`));
             if (hit.vectorRank) {
                 signals.appendChild(el('span', 'xr-rag__sig xr-rag__sig--vec', `Vec ${hit.vectorScore.toFixed(2)} (#${hit.vectorRank})`));
@@ -634,6 +776,14 @@ export async function renderRagView(host, {
             }
             if (hit.matchedEntities && hit.matchedEntities.length) {
                 signals.appendChild(el('span', 'xr-rag__sig xr-rag__sig--ent', `Entity: ${hit.matchedEntities.slice(0, 2).join(', ')}`));
+            }
+            if (Array.isArray(hit.graphRelations) && hit.graphRelations.length > 0 && !hit.graphCompanion) {
+                const rels = [...new Set(hit.graphRelations.map((r) => r.relationship))].slice(0, 2).join(', ');
+                signals.appendChild(el('span', 'xr-rag__sig xr-rag__sig--graph', `⚡ 30055: ${rels}`));
+            }
+            if (Array.isArray(hit.primarySources) && hit.primarySources.length > 0) {
+                signals.appendChild(el('span', 'xr-rag__sig xr-rag__sig--primary',
+                    `📎 ${hit.primarySources.length} primary source${hit.primarySources.length === 1 ? '' : 's'} archived`));
             }
             metaRow.appendChild(signals);
             li.appendChild(metaRow);
@@ -705,10 +855,19 @@ export async function renderRagView(host, {
 
             let fused = fuseHybridResults({ bm25Hits, vectorHits });
             const kinds = vstate.kindFilter === 'all' ? null : new Set([vstate.kindFilter]);
+            const fromYr = Number(vstate.yearFrom);
+            const toYr = Number(vstate.yearTo);
+            const dateFrom = (Number.isInteger(fromYr) && fromYr >= 1900 && fromYr <= 2100) ? Date.UTC(fromYr, 0, 1) : null;
+            const dateTo = (Number.isInteger(toYr) && toYr >= 1900 && toYr <= 2100) ? Date.UTC(toYr, 11, 31, 23, 59, 59) : null;
             let selected = selectDiverseHits(fused, {
                 limit: Math.max(vstate.limit, JEV_RERANK_MAX_CANDIDATES),
                 maxPerDoc: 4,
-                kinds
+                kinds,
+                entityId: vstate.entityFilter || null,
+                sourceType: vstate.sourceTypeFilter || null,
+                beat: vstate.beatFilter || null,
+                dateFrom,
+                dateTo
             });
 
             let jevNote = '';
@@ -734,15 +893,31 @@ export async function renderRagView(host, {
                 }
             }
 
-            vstate.results = selected.slice(0, vstate.limit);
+            let trimmed = selected.slice(0, vstate.limit);
+            let graphNote = '';
+            if (vstate.expandGraph && trimmed.length > 0) {
+                const beforeCount = trimmed.length;
+                trimmed = expandHitsWithGraph(trimmed, {
+                    allChunks: vstate.chunks,
+                    evidenceLinks: vstate.evidenceLinks,
+                    articlesByUrl: vstate.articlesByUrl,
+                    maxCompanions: 6
+                });
+                const addedCompanions = trimmed.length - beforeCount;
+                if (addedCompanions > 0) {
+                    graphNote = ` + ${addedCompanions} graph companion${addedCompanions === 1 ? '' : 's'}`;
+                }
+            }
+
+            vstate.results = trimmed;
             vstate.selectedIds = new Set(
                 vstate.results
                     .filter((r) => r.jevRelevance !== 'unrelated')
-                    .slice(0, Math.min(16, vstate.limit))
+                    .slice(0, Math.min(18, vstate.results.length))
                     .map((r) => r.chunk.chunkId)
             );
             renderResultsList();
-            setStatus(`Found ${vstate.results.length} passage${vstate.results.length === 1 ? '' : 's'} via BM25${vectorNote}${jevNote}.`);
+            setStatus(`Found ${vstate.results.length} passage${vstate.results.length === 1 ? '' : 's'} via BM25${vectorNote}${jevNote}${graphNote}.`);
         } catch (err) {
             Utils.error('RAG retrieval failed', err);
             setStatus(`Retrieval failed: ${(err && err.message) || err}`, true);
@@ -765,6 +940,8 @@ export async function renderRagView(host, {
         const passages = hits.map((h) => ({
             chunkId: h.chunk.chunkId,
             kind: h.chunk.kind,
+            sourceType: h.chunk.sourceType || '',
+            publishedAt: h.chunk.publishedAt || 0,
             title: h.chunk.title,
             author: h.chunk.author,
             publication: h.chunk.publication,
@@ -773,6 +950,8 @@ export async function renderRagView(host, {
             startSec: h.chunk.startSec,
             endSec: h.chunk.endSec,
             url: h.chunk.url,
+            graphReason: h.graphReason || '',
+            graphRelations: h.graphRelations || [],
             text: h.chunk.text
         }));
         const request = { query: vstate.lastQuery, passages };
@@ -961,6 +1140,30 @@ export async function renderRagView(host, {
     });
     limitSelect.addEventListener('change', () => {
         vstate.limit = Number(limitSelect.value) || 20;
+        if (vstate.lastQuery) runRetrieve();
+    });
+    graphExpandCb.addEventListener('change', () => {
+        vstate.expandGraph = graphExpandCb.checked;
+        if (vstate.lastQuery) runRetrieve();
+    });
+    sourceTypeSelect.addEventListener('change', () => {
+        vstate.sourceTypeFilter = sourceTypeSelect.value;
+        if (vstate.lastQuery) runRetrieve();
+    });
+    beatSelect.addEventListener('change', () => {
+        vstate.beatFilter = beatSelect.value;
+        if (vstate.lastQuery) runRetrieve();
+    });
+    entitySelect.addEventListener('change', () => {
+        vstate.entityFilter = entitySelect.value;
+        if (vstate.lastQuery) runRetrieve();
+    });
+    yearFromInput.addEventListener('change', () => {
+        vstate.yearFrom = yearFromInput.value.trim();
+        if (vstate.lastQuery) runRetrieve();
+    });
+    yearToInput.addEventListener('change', () => {
+        vstate.yearTo = yearToInput.value.trim();
         if (vstate.lastQuery) runRetrieve();
     });
 

@@ -107,9 +107,15 @@ export function buildRagAnswerUserPrompt({ query, passages = [] } = {}) {
         const num = idx + 1;
         const meta = [];
         if (p.kind) meta.push(p.kind);
+        if (p.sourceType) meta.push(p.sourceType);
         if (p.title) meta.push(p.title);
         if (p.author) meta.push(`by ${p.author}`);
         if (p.publication) meta.push(p.publication);
+        if (p.publishedAt) {
+            const ms = p.publishedAt < 1e12 ? p.publishedAt * 1000 : p.publishedAt;
+            const yr = new Date(ms).getUTCFullYear();
+            if (yr >= 1900 && yr <= 2100) meta.push(String(yr));
+        }
         if (p.heading) meta.push(`§ ${p.heading}`);
         if (p.speaker) meta.push(`Speaker: ${p.speaker}`);
         if (Number.isFinite(p.startSec)) {
@@ -117,9 +123,17 @@ export function buildRagAnswerUserPrompt({ query, passages = [] } = {}) {
             const endTs = Number.isFinite(p.endSec) && p.endSec > p.startSec ? `–${formatTimestampSec(p.endSec)}` : '';
             meta.push(`t=${ts}${endTs}`);
         }
+        if (p.graphReason) meta.push(`graph:${p.graphReason}`);
         if (p.url) meta.push(p.url);
         const body = String(p.text || '').trim().slice(0, MAX_RAG_PASSAGE_CHARS);
-        lines.push(`--- [${num}] ${meta.join(' | ')} ---\n${body}`);
+        let block = `--- [${num}] ${meta.join(' | ')} ---\n${body}`;
+        if (Array.isArray(p.graphRelations) && p.graphRelations.length > 0) {
+            const relNotes = p.graphRelations.slice(0, 3)
+                .map((r) => `  - [${r.relationship}] ${String(r.targetText || r.targetClaimId || '').slice(0, 180)}`)
+                .join('\n');
+            block += `\nLinked 30055 graph relations:\n${relNotes}`;
+        }
+        lines.push(block);
     });
 
     lines.push('', `Call ${RAG_ANSWER_TOOL_NAME} with your grounded synthesis.`);

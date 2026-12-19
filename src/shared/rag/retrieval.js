@@ -14,11 +14,17 @@ export const DEFAULT_BM25_K1 = 1.5;
 export const DEFAULT_BM25_B = 0.75;
 
 const KIND_WEIGHTS = Object.freeze({
+    verdict: 1.2,
+    integrity: 1.2,
     claim: 1.15,
+    forensic: 1.15,
+    brief: 1.1,
     note: 1.1,
+    entity: 1.05,
     transcript: 1.0,
     article: 1.0,
-    extraction: 0.95
+    extraction: 0.95,
+    comment: 0.9
 });
 
 /**
@@ -331,27 +337,49 @@ export function fuseHybridResults({
     return merged;
 }
 
+function toEpochMs(val) {
+    const n = Number(val);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    return n < 1e12 ? n * 1000 : n;
+}
+
 /**
  * Cap passages per document so one long book or transcript does not drown
- * out other relevant sources, while keeping overall order intact.
+ * out other relevant sources, while applying metadata filters (`kinds`,
+ * `entityId`, `sourceType`, `beat`, `dateFrom`, `dateTo`).
  *
  * @param {Array<object>} candidates
- * @param {{ limit?: number, maxPerDoc?: number, kinds?: Set<string>|null, entityId?: string|null }} [opts]
+ * @param {{ limit?: number, maxPerDoc?: number, kinds?: Set<string>|null, entityId?: string|null, sourceType?: string|null, beat?: string|null, dateFrom?: number|null, dateTo?: number|null }} [opts]
  * @returns {Array<object>}
  */
 export function selectDiverseHits(candidates, {
     limit = 20,
     maxPerDoc = 4,
     kinds = null,
-    entityId = null
+    entityId = null,
+    sourceType = null,
+    beat = null,
+    dateFrom = null,
+    dateTo = null
 } = {}) {
     const out = [];
     const docCounts = new Map();
+    const fromMs = dateFrom ? toEpochMs(dateFrom) : 0;
+    const toMs = dateTo ? toEpochMs(dateTo) : 0;
+
     for (const item of candidates || []) {
         const c = item && item.chunk;
         if (!c) continue;
         if (kinds && kinds.size > 0 && !kinds.has(c.kind)) continue;
         if (entityId && (!Array.isArray(c.entityIds) || !c.entityIds.includes(entityId))) continue;
+        if (sourceType && c.sourceType !== sourceType) continue;
+        if (beat && (!Array.isArray(c.beats) || !c.beats.includes(beat))) continue;
+        if (fromMs || toMs) {
+            const ts = toEpochMs(c.publishedAt);
+            if (!ts) continue;
+            if (fromMs && ts < fromMs) continue;
+            if (toMs && ts > toMs) continue;
+        }
         const count = docCounts.get(c.docId) || 0;
         if (maxPerDoc > 0 && count >= maxPerDoc) continue;
         docCounts.set(c.docId, count + 1);
@@ -359,6 +387,176 @@ export function selectDiverseHits(candidates, {
         if (out.length >= limit) break;
     }
     return out;
+}
+
+const CONTRADICT_OR_UPDATE_RELS = new Set([
+    'contradicts', 'updates', 'walks-back', 'recharacterizes', 'narrative-patch'
+]);
+
+/**
+ * 1-hop Graph-Expanded Retrieval:
+ *  1. Attaches `graphRelations` (`30055` contradicts/updates/supports links)
+ *     to hits linked to claims, and promotes missing contradicting/updating
+ *     counterpart claim chunks as transparent companion hits so synthesis
+ *     never produces a one-sided answer when a rebuttal is already archived.
+ *  2. Attaches `primarySources` when a hit's `outboundUrls` cites a primary
+ *     record or study that is already archived locally.
+ *
+ * @param {Array<object>} hits
+ * @param {object} ctx
+ * @param {Array<object>} [ctx.allChunks]
+ * @param {Array<object>|Record<string, object>} [ctx.evidenceLinks]
+ * @param {Map<string, object>|Record<string, object>} [ctx.articlesByUrl]
+ * @param {number} [ctx.maxCompanions=6]
+ * @returns {Array<object>}
+ */
+export function expandHitsWithGraph(hits, {
+    allChunks = [],
+    evidenceLinks = [],
+    articlesByUrl = null,
+    maxCompanions = 6
+} = {}) {
+    if (!Array.isArray(hits) || hits.length === 0) return [];
+    const links = Array.isArray(evidenceLinks) ? evidenceLinks : Object.values(evidenceLinks || {});
+    const chunkByClaimId = new Map();
+    const firstChunkByUrl = new Map();
+    for (const c of allChunks || []) {
+        if (!c) continue;
+        if (c.claimId && c.kind === 'claim' && !chunkByClaimId.has(c.claimId)) {
+            chunkByClaimId.set(c.claimId, c);
+        }
+        if (c.url && (c.kind === 'article' || c.kind === 'transcript') && !firstChunkByUrl.has(c.url)) {
+            firstChunkByUrl.set(c.url, c);
+        }
+    }
+
+    const linksByClaim = new Map();
+    for (const l of links) {
+        if (!l || !l.source_claim_id || !l.target_claim_id) continue;
+        const addEdge = (from, to, snap) => {
+            if (!linksByClaim.has(from)) linksByClaim.set(from, []);
+            linksByClaim.get(from).push({
+                relationship: l.relationship,
+                targetClaimId: to,
+                targetText: (snap && snap.text) || '',
+                targetUrl: (snap && snap.url) || '',
+                note: l.note || ''
+            });
+        };
+        addEdge(l.source_claim_id, l.target_claim_id, l.target_snapshot);
+        addEdge(l.target_claim_id, l.source_claim_id, l.source_snapshot);
+    }
+
+    const lookupArticle = (u) => {
+        if (!articlesByUrl || !u) return null;
+        if (articlesByUrl instanceof Map) return articlesByUrl.get(u) || null;
+        return articlesByUrl[u] || null;
+    };
+
+    const presentChunkIds = new Set(hits.map((h) => h && h.chunk && h.chunk.chunkId).filter(Boolean));
+    const companions = [];
+
+    const enriched = hits.map((hit) => {
+        const c = hit.chunk;
+        const graphRelations = [];
+        const primarySources = [];
+
+        if (c && c.claimId && linksByClaim.has(c.claimId)) {
+            const seenTarget = new Set();
+            for (const edge of linksByClaim.get(c.claimId)) {
+                const key = `${edge.relationship}:${edge.targetClaimId}`;
+                if (seenTarget.has(key)) continue;
+                seenTarget.add(key);
+                const targetChunk = chunkByClaimId.get(edge.targetClaimId) || null;
+                graphRelations.push({
+                    relationship: edge.relationship,
+                    targetClaimId: edge.targetClaimId,
+                    targetText: edge.targetText || (targetChunk ? targetChunk.text : ''),
+                    targetUrl: edge.targetUrl || (targetChunk ? targetChunk.url : '')
+                });
+
+                if (
+                    CONTRADICT_OR_UPDATE_RELS.has(edge.relationship)
+                    && targetChunk
+                    && !presentChunkIds.has(targetChunk.chunkId)
+                    && companions.length < maxCompanions
+                ) {
+                    presentChunkIds.add(targetChunk.chunkId);
+                    companions.push({
+                        chunk: targetChunk,
+                        rrfScore: (hit.rrfScore || 0) * 0.85,
+                        bm25Rank: null,
+                        bm25Score: 0,
+                        vectorRank: null,
+                        vectorScore: 0,
+                        matchedTerms: hit.matchedTerms || [],
+                        matchedEntities: hit.matchedEntities || [],
+                        phraseHit: false,
+                        jevRelevance: null,
+                        jevNote: '',
+                        graphCompanion: true,
+                        graphReason: edge.relationship,
+                        graphSourceTitle: c.title || c.claimId,
+                        graphRelations: [{
+                            relationship: edge.relationship,
+                            targetClaimId: c.claimId,
+                            targetText: c.text,
+                            targetUrl: c.url
+                        }],
+                        primarySources: []
+                    });
+                }
+            }
+        }
+
+        if (c && Array.isArray(c.outboundUrls) && c.outboundUrls.length > 0) {
+            const seenUrl = new Set();
+            for (const outUrl of c.outboundUrls) {
+                if (seenUrl.has(outUrl)) continue;
+                const rec = lookupArticle(outUrl);
+                if (!rec || !rec.article) continue;
+                const st = rec.article.source_type || '';
+                const isPrimary = st === 'primary-record' || st === 'primary-research';
+                if (!isPrimary) continue;
+                seenUrl.add(outUrl);
+                primarySources.push({
+                    url: outUrl,
+                    title: rec.article.title || outUrl,
+                    sourceType: st
+                });
+                const pChunk = firstChunkByUrl.get(outUrl);
+                if (pChunk && !presentChunkIds.has(pChunk.chunkId) && companions.length < maxCompanions) {
+                    presentChunkIds.add(pChunk.chunkId);
+                    companions.push({
+                        chunk: pChunk,
+                        rrfScore: (hit.rrfScore || 0) * 0.8,
+                        bm25Rank: null,
+                        bm25Score: 0,
+                        vectorRank: null,
+                        vectorScore: 0,
+                        matchedTerms: hit.matchedTerms || [],
+                        matchedEntities: [],
+                        phraseHit: false,
+                        jevRelevance: null,
+                        jevNote: '',
+                        graphCompanion: true,
+                        graphReason: 'primary-source',
+                        graphSourceTitle: c.title || c.url,
+                        graphRelations: [],
+                        primarySources: []
+                    });
+                }
+            }
+        }
+
+        return {
+            ...hit,
+            graphRelations,
+            primarySources
+        };
+    });
+
+    return [...enriched, ...companions];
 }
 
 /**
