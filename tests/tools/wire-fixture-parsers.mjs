@@ -32,6 +32,7 @@ import { serializeEntityForSync, deserializeEntityFromSync } from '../../src/sha
 import { Crypto } from '../../src/shared/crypto.js';
 import { stripMetadataHeader, articleHash } from '../../src/shared/audit/article-hash.js';
 import { parseBlossomServerListEvent } from '../../src/shared/blossom.js';
+import { parseQuoteEvent } from '../../src/shared/atom-builders.js';
 
 const tag = (ev, name) => (ev.tags.find((t) => t[0] === name) || [])[1] ?? null;
 const tags = (ev, name) => ev.tags.filter((t) => t[0] === name);
@@ -332,6 +333,22 @@ export const PARSERS = {
         return { parsed: urls, checks: [
             ['public https servers only (loopback omitted)', urls, ['https://example.com', 'https://example.org']],
             ['empty content', ev.content, ''],
+            ['user-signed', ev.pubkey, f.inputs.userPubkey]
+        ] };
+    },
+    '30073-quote': (f, ev) => {
+        const q = parseQuoteEvent(ev);
+        const i = f.inputs.quote;
+        return { parsed: q, checks: [
+            nonNull('parseQuoteEvent', q),
+            ['id', q.id, i.id],
+            ['verbatim', q.verbatim, i.verbatim],
+            ['speaker', q.speaker, i.speaker],
+            ['cited_by', q.cited_by, i.cited_by],
+            ['attribution_chain', q.attribution_chain, i.attribution_chain],
+            ['quote_function', q.quote_function, i.quote_function],
+            ['requires_context', q.requires_context, true],
+            ['source_url', q.source_url, i.source_url],
             ['user-signed', ev.pubkey, f.inputs.userPubkey]
         ] };
     }

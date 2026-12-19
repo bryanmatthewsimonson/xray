@@ -191,6 +191,37 @@ async function contentTemplates() {
                 publishedAt: null, publishedEventId: null, publishedPubkeys: []
             }
         },
+        article_quotes: {
+            quote_0000000000000001: {
+                id: 'quote_0000000000000001',
+                verbatim: QUOTE_1,
+                speaker: 'A. Fixture',
+                speaker_entity_id: personId,
+                cited_by: 'Fixture Council',
+                cited_by_entity_id: orgId,
+                attribution_chain: 'reported_secondary',
+                quote_function: 'commitment_promise',
+                context_note: 'Recorded during the relay budget vote.',
+                normalized_summary: 'Fixture pledged to maintain relay funding.',
+                original_source_url: '',
+                verified_against_primary: 'unverified_secondary',
+                spoken_at: '2026',
+                requires_context: false,
+                about: [orgId],
+                source_url: A_URL,
+                source_title: 'Fixture Article A',
+                article_hash: '',
+                blossom_sha256: '',
+                anchor: null,
+                suggested_by: 'user',
+                created: T,
+                updated: T,
+                publishedAt: null,
+                publishedEventId: null,
+                publishedPubkey: null,
+                publishedPubkeys: []
+            }
+        },
         evidence_links: {
             link_fixture_1: { id: 'link_fixture_1', from: claimId, to: claimId, relation: 'supports', created: T }
         },

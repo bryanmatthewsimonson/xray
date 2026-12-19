@@ -35,6 +35,11 @@ import {
     buildRagRerankRequest,
     interpretRagRerank
 } from '../shared/rag/jev-rerank.js';
+import {
+    extractQuoteCandidates,
+    buildJevQuoteDetectRequest,
+    interpretJevQuoteDetect
+} from '../shared/rag/quote-extract.js';
 
 const EMBED_TIMEOUT_MS = 30000;
 
@@ -209,10 +214,46 @@ export async function runRagRerank(message = {}, { fetchFn } = {}) {
     };
 }
 
+export async function runRagDetect(message = {}, { fetchFn } = {}) {
+    const mode = String(message.mode || '').trim().toLowerCase();
+    const article = message.article || {};
+    const bodyText = typeof message.bodyText === 'string' ? message.bodyText : '';
+
+    if (mode === 'quotes') {
+        const candidates = Array.isArray(message.candidates) && message.candidates.length > 0
+            ? message.candidates
+            : extractQuoteCandidates(article, bodyText);
+        if (candidates.length === 0) {
+            return { ok: true, mode, model: '', detected: [], totalCandidates: 0 };
+        }
+        const built = buildJevQuoteDetectRequest(article, candidates);
+        if (!built) {
+            return { ok: true, mode, model: '', detected: [], totalCandidates: candidates.length };
+        }
+        const res = await runJevDecision({
+            state: built.state,
+            questions: built.questions,
+            ...(fetchFn ? { fetchFn } : {})
+        });
+        if (!res.ok) return res;
+        return {
+            ok: true,
+            mode,
+            model: res.model,
+            detected: interpretJevQuoteDetect(res.answers, built.candidates),
+            totalCandidates: built.candidates.length,
+            usage: res.usage || null
+        };
+    }
+
+    return { ok: false, error: `Unsupported RAG detect mode: ${mode || '(empty)'}` };
+}
+
 const OPS = Object.freeze({
     config: () => getRagConfig(),
     embed: (message) => runRagEmbed(message),
-    rerank: (message) => runRagRerank(message)
+    rerank: (message) => runRagRerank(message),
+    detect: (message) => runRagDetect(message)
 });
 
 /**

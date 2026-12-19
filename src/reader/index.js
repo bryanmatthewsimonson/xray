@@ -45,6 +45,7 @@ import { renderFindingsBar } from './findings-section.js';
 import { renderExtractionBar } from './extraction-bar.js';
 import { createReaderBlossomController } from './blossom-flow.js';
 import { createReaderJevTriageController } from './jev-triage.js';
+import { createReaderAtomsController } from './atoms-panel.js';
 import {
     recordArticleExtraction, suggestExtractFromProposals, assertionClaimCoverage
 } from '../shared/map-artifacts.js';
@@ -3154,6 +3155,7 @@ async function refreshClaimsBar() {
     // some marks unanchored; the claim data itself is unaffected.
     const body = $('.xr-article__body');
     if (body) rehydrateClaimMarks(body, claims);
+    if (_atomsCtrl) _atomsCtrl.refresh().catch(() => {});
 
     // "Others' claims" — queries the configured relay pool for
     // kind-30040 events filtered by this article's URL. The handler
@@ -5984,7 +5986,7 @@ function publishArticleUrl() {
 }
 
 let _blossomCtrl = null;
-let _jevTriageCtrl = null;
+let _jevTriageCtrl = null, _atomsCtrl = null;
 
 async function publish() {
     if (_blossomCtrl) {
@@ -8183,6 +8185,7 @@ async function init() {
         toast, buttonEl: $('#xr-jev-classify'), hostEl: $('#xr-jev-triage-host')
     });
     _jevTriageCtrl.setup().catch(() => {});
+    _atomsCtrl = createReaderAtomsController({ chromeApi: browserApi, getState: () => state, getBodyText: () => EventBuilder.assembleArticleBody(hashableArticle(state.article)), toast });
 
     // In-extension epistemic auditor (the LLM execution path). Same
     // gating as Suggest; absent unless llmAssist is on. Publishing the

@@ -1,0 +1,140 @@
+{
+  "builder": {
+    "fn": "buildQuoteEvent",
+    "module": "src/shared/atom-builders.js"
+  },
+  "createdAt": 1700000000,
+  "event": {
+    "content": "{\"verbatim\":\"We will not expand the emergency facility beyond October.\",\"normalized_summary\":\"Vance committed not to extend the emergency facility past October.\",\"context_note\":\"Stated during Q&A following the Q3 reserve report.\"}",
+    "created_at": 1700000000,
+    "id": "d00ac4f58dcc8fcabf3e583e39af31cfcebc2c38643eb28bb634842fe7ee1b50",
+    "kind": 30073,
+    "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+    "sig": "21a04ebcf153d00b416b740ee8bae5cb24992b114b6d472cf50c147ebaf5ed036e58269f0a539679d557ed97f805af75efa6526f99614b6a7c8ae49130235c5d",
+    "tags": [
+      [
+        "d",
+        "quote_8985c947c93381b7"
+      ],
+      [
+        "r",
+        "https://example.com/story"
+      ],
+      [
+        "i",
+        "https://example.com/story"
+      ],
+      [
+        "k",
+        "web"
+      ],
+      [
+        "I",
+        "https://example.com/story"
+      ],
+      [
+        "K",
+        "web"
+      ],
+      [
+        "attribution-chain",
+        "reported_secondary"
+      ],
+      [
+        "quote-function",
+        "commitment_promise"
+      ],
+      [
+        "verified-primary",
+        "unverified_secondary"
+      ],
+      [
+        "title",
+        "Example Story"
+      ],
+      [
+        "x",
+        "8985c947c93381b7710bec87af9ab745569fce4fa35b50c2cf5ab769ede07cd6"
+      ],
+      [
+        "speaker",
+        "Dr. Elena Vance"
+      ],
+      [
+        "p",
+        "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
+        "",
+        "speaker"
+      ],
+      [
+        "cited-by",
+        "Channel One"
+      ],
+      [
+        "spoken-at",
+        "2025-10"
+      ],
+      [
+        "requires-context",
+        "true"
+      ],
+      [
+        "entity",
+        "Dr. Elena Vance",
+        "about"
+      ],
+      [
+        "p",
+        "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
+        "",
+        "about"
+      ],
+      [
+        "suggested-by",
+        "user"
+      ],
+      [
+        "client",
+        "xray"
+      ]
+    ]
+  },
+  "inputs": {
+    "entitiesById": {
+      "entity_8f345c643bec5da6": {
+        "id": "entity_8f345c643bec5da6",
+        "keypair": {
+          "pubkey": "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9"
+        },
+        "name": "Dr. Elena Vance"
+      }
+    },
+    "quote": {
+      "about": [
+        "entity_8f345c643bec5da6"
+      ],
+      "article_hash": "8985c947c93381b7710bec87af9ab745569fce4fa35b50c2cf5ab769ede07cd6",
+      "attribution_chain": "reported_secondary",
+      "cited_by": "Channel One",
+      "context_note": "Stated during Q&A following the Q3 reserve report.",
+      "id": "quote_8985c947c93381b7",
+      "normalized_summary": "Vance committed not to extend the emergency facility past October.",
+      "quote_function": "commitment_promise",
+      "requires_context": true,
+      "source_title": "Example Story",
+      "source_url": "https://example.com/story",
+      "speaker": "Dr. Elena Vance",
+      "speaker_entity_id": "entity_8f345c643bec5da6",
+      "spoken_at": "2025-10",
+      "suggested_by": "user",
+      "verbatim": "We will not expand the emergency facility beyond October.",
+      "verified_against_primary": "unverified_secondary"
+    },
+    "userPubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+  },
+  "kind": 30073,
+  "notes": "Standalone attributed verbatim quote with explicit chain-of-custody speaker/cited-by provenance.",
+  "rebuild": "exact",
+  "shape": "quote",
+  "signer": "TV1"
+}

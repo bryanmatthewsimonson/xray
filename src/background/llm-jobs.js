@@ -34,7 +34,7 @@
 import {
     runCorpusMapPass, runCorpusReducePass, runEntityPagePass,
     runHypothesisEdgePass, runClaimLinksPass, runForensicCorpusPass,
-    runEntityAuditPass, runAuditPass, runRagAnswerPass
+    runEntityAuditPass, runAuditPass, runRagAnswerPass, runQuoteExtractPass
 } from '../shared/llm-client.js';
 import { createLlmJobRunner } from '../shared/llm-jobs.js';
 
@@ -48,7 +48,8 @@ const llmJobs = createLlmJobRunner({
         'forensic-corpus': runForensicCorpusPass,
         'entity-audit': runEntityAuditPass,
         'audit-run': runAuditPass,
-        'rag-answer': runRagAnswerPass
+        'rag-answer': runRagAnswerPass,
+        'quote-extract': runQuoteExtractPass
     }
 });
 

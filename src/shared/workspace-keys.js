@@ -19,6 +19,7 @@ export const WORKSPACE_CONTENT_KEYS = Object.freeze([
     'entities',                 // entity records (keypairs joined from local_keys)
     'local_keys',               // per-entity keys + the xray:user sync key
     'article_claims',           // claims + their publish stamps
+    'article_quotes',           // standalone attributed quotes (kind 30073)
     'evidence_links',           // 30055 edges + attestation metadata
     'claim_assessments',        // 30054 assessments
     'behavioral_findings',      // 30062 forensic findings

@@ -80,6 +80,7 @@ const MN = await import('../../src/shared/mention-notes.js');
 const ES = await import('../../src/shared/entity-sync.js');
 const PA = await import('../../src/shared/identity/platform-account.js');
 const BL = await import('../../src/shared/blossom.js');
+const AT = await import('../../src/shared/atom-builders.js');
 
 export const GENERATOR = 'tests/tools/gen-wire-fixtures.mjs';
 export const FIXTURE_DIR = join(REPO_ROOT, 'tests', 'fixtures', 'wire');
@@ -661,6 +662,39 @@ export const SPECS = [
         },
         build(i, createdAt) {
             return BL.buildBlossomServerListEvent(i.servers, { pubkey: i.userPubkey, createdAt });
+        }
+    },
+    {
+        kind: 30073, shape: 'quote', signer: 'TV1', rebuild: 'exact',
+        builder: { module: 'src/shared/atom-builders.js', fn: 'buildQuoteEvent' },
+        notes: 'Standalone attributed verbatim quote with explicit chain-of-custody speaker/cited-by provenance.',
+        inputs: {
+            quote: {
+                id: 'quote_' + H['article:story'].slice(0, 16),
+                verbatim: 'We will not expand the emergency facility beyond October.',
+                speaker: 'Dr. Elena Vance',
+                speaker_entity_id: ENTITY_ID,
+                cited_by: 'Channel One',
+                attribution_chain: 'reported_secondary',
+                quote_function: 'commitment_promise',
+                verified_against_primary: 'unverified_secondary',
+                context_note: 'Stated during Q&A following the Q3 reserve report.',
+                normalized_summary: 'Vance committed not to extend the emergency facility past October.',
+                spoken_at: '2025-10',
+                requires_context: true,
+                about: [ENTITY_ID],
+                source_url: ARTICLE_URL,
+                source_title: 'Example Story',
+                article_hash: H['article:story'],
+                suggested_by: 'user'
+            },
+            entitiesById: {
+                [ENTITY_ID]: { id: ENTITY_ID, name: 'Dr. Elena Vance', keypair: { pubkey: TV3.pubkey } }
+            },
+            userPubkey: TV1.pubkey
+        },
+        build(i, createdAt) {
+            return AT.buildQuoteEvent(i.quote, { userPubkey: i.userPubkey, entitiesById: i.entitiesById, createdAt });
         }
     }
 ];
