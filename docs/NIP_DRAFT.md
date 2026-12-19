@@ -1314,6 +1314,7 @@ An addressable event (`NIP-33`) capturing a substantive verbatim question from a
 
 - `d`: deterministic question id (`question_<sha256(normalized_url|normalized_verbatim)[:16]>`)
 - `r`, `i`, `k`, `I`, `K`: NIP-73/22 normalized capture URL anchoring
+- `title`: source document title (optional)
 - `x`: canonical 64-hex article hash (optional)
 - `blossom-x`: archived source media SHA-256 (optional)
 - `question-type`: `factual | causal | methodological | normative | objection | clarification`
@@ -1325,6 +1326,7 @@ An addressable event (`NIP-33`) capturing a substantive verbatim question from a
 - `t`: canonical `beats-v1` topic tags (repeatable, optional)
 - `entity` (`about`) + `p` (`about`): referenced canonical entities
 - `suggested-by`: `"user"` or `"llm:<model>"`
+- `client`: `"xray"` (optional)
 - `content`: JSON object `{ "verbatim": "...", "canonical_question"?: "...", "in_source_answer"?: "...", "in_source_answer_anchor"?: {...}, "anchor"?: {...} }`
 
 ## Kind 30073 — Attributed Quote Record
@@ -1333,6 +1335,7 @@ An addressable event (`NIP-33`) capturing a standalone verbatim quote together w
 
 - `d`: deterministic quote id (`quote_<sha256(normalized_url|normalized_verbatim)[:16]>`)
 - `r`, `i`, `k`, `I`, `K`: NIP-73/22 normalized capture URL anchoring
+- `title`: source document title (optional)
 - `x`: canonical 64-hex article hash (optional)
 - `blossom-x`: archived source media SHA-256 (optional)
 - `speaker`: originator who spoke or wrote the verbatim text; optional `["p", <pubkey>, "", "speaker"]`
@@ -1345,6 +1348,7 @@ An addressable event (`NIP-33`) capturing a standalone verbatim quote together w
 - `requires-context`: `"true"` when quoting out of context risks distortion (optional)
 - `entity` (`about`) + `p` (`about`): referenced canonical entities
 - `suggested-by`: `"user"` or `"llm:<model>"`
+- `client`: `"xray"` (optional)
 - `content`: JSON object `{ "verbatim": "...", "normalized_summary"?: "...", "context_note"?: "...", "anchor"?: { "start", "end", "selector": [...] } }`
 
 ## Querying
@@ -1353,7 +1357,7 @@ A client wishing to display all metadata for a URL SHOULD issue these filters in
 
 ```jsonc
 [
-  { "kinds": [30040, 30050, 30051, 30052, 30054, 30055], "#r": ["<url>"], "limit": 200 },
+  { "kinds": [30040, 30050, 30051, 30052, 30054, 30055, 30072, 30073], "#r": ["<url>"], "limit": 200 },
   { "kinds": [30056, 30057, 30058, 30062, 30063], "#r": ["<url>"], "limit": 100 },
   { "kinds": [9802], "#r": ["<url>"], "limit": 100 },
   { "kinds": [1111], "#i": ["<url>"], "limit": 200 },
@@ -1382,6 +1386,9 @@ Other standard queries:
 { "kinds": [30040, 30067], "#x": ["<article-hash>"], "limit": 100 }     // claims + fact sheets citing this exact text
 { "kinds": [30023, 30040, 32126, 30054, 30062, 30064, 1985], "#p": ["<equivalence-pubkeys…>"], "limit": 300 } // entity feed, hop 1 (a reader's equivalence set)
 { "kinds": [30070], "#x": ["<article-hash>"], "limit": 50 }              // every publisher's extraction analysis of this exact text
+{ "kinds": [30072, 30073], "#x": ["<article-hash>"], "limit": 100 }      // captured questions + attributed quotes pinned to this exact text
+{ "kinds": [30072], "#t": ["monetary-policy"], "limit": 100 }            // captured questions on a beat (FAQ clustering input)
+{ "kinds": [30072, 30073], "#p": ["<entity-pubkey>"], "limit": 200 }     // questions asked-by/directed-to/about + quotes spoken/cited-by/about an entity
 ```
 
 A client wishing to display helpfulness aggregates for a set of metadata events SHOULD then issue a follow-up `#a` query against kind 9803 keyed by the addressable coordinates of those events.
@@ -1403,5 +1410,5 @@ This NIP does not specify a ranking algorithm. Recommended approaches:
 
 ## Reference implementations
 
-- [x-ray browser extension](https://github.com/bryanmatthewsimonson/xray) — shipping kinds 30040 + the `responds-to` and `x` extensions (**30050–30053 and 9803 are RESERVED, not shipping** — scaffolded in Phase 9a and never emitted; their builders were retired unused on 2026-08-09, and this line previously over-claimed 30050 as shipped); 30054/30055 builders with publishing flag-gated (Phase 11); 30056–30059 fully implemented — builders, parsers, a flag-gated ordered publish path, and portal read surfaces (Phase 13); 30060/30061 builders + parsers implemented, publish paths deferred (the dossier stays derived; disputes are wire-format-only in v1); 30062 behavioral-finding builder + parser + the kind-1985 mirror and the `revision/*` 30055 values, publishing flag-gated (Phase 14); 30063/30064 adjudicated-verdict + integrity-finding builders + parsers and the 30063 kind-1985 mirror, publish paths behind `truthAdjudicationPublishing` (Phase 15; 30065 reserved; the adjudicate/integrity reader modals, the flag-gated publish path, and portal verdict render all ship); 32125 entity↔article relationships (builder + parser + portal read); 32126 platform-account records with the derived-pubkey rendezvous and the `linked-entity` pubkey tag, publishing behind `platformAccountPublishing`, plus verify-on-ingest enforced on every relay read (Knowledge Sharing KS.1–KS.4). 30070 extraction analyses fully implemented — builder, parser, a per-article human-initiated publish path behind `extractionAnalysisPublishing`, and portal library/inspector read surfaces where the per-row review state leads (MA.6, `docs/MAP_ARTIFACT_KICKOFF.md`). The case-dossier surfaces (`docs/CASE_DOSSIER_DESIGN.md`, CD.1–CD.3) are derived / computed-on-read over these kinds — no new kind of their own.
+- [x-ray browser extension](https://github.com/bryanmatthewsimonson/xray) — shipping kinds 30040 + the `responds-to` and `x` extensions (**30050–30053 and 9803 are RESERVED, not shipping** — scaffolded in Phase 9a and never emitted; their builders were retired unused on 2026-08-09, and this line previously over-claimed 30050 as shipped); 30054/30055 builders with publishing flag-gated (Phase 11); 30056–30059 fully implemented — builders, parsers, a flag-gated ordered publish path, and portal read surfaces (Phase 13); 30060/30061 builders + parsers implemented, publish paths deferred (the dossier stays derived; disputes are wire-format-only in v1); 30062 behavioral-finding builder + parser + the kind-1985 mirror and the `revision/*` 30055 values, publishing flag-gated (Phase 14); 30063/30064 adjudicated-verdict + integrity-finding builders + parsers and the 30063 kind-1985 mirror, publish paths behind `truthAdjudicationPublishing` (Phase 15; 30065 reserved; the adjudicate/integrity reader modals, the flag-gated publish path, and portal verdict render all ship); 32125 entity↔article relationships (builder + parser + portal read); 32126 platform-account records with the derived-pubkey rendezvous and the `linked-entity` pubkey tag, publishing behind `platformAccountPublishing`, plus verify-on-ingest enforced on every relay read (Knowledge Sharing KS.1–KS.4). 30070 extraction analyses fully implemented — builder, parser, a per-article human-initiated publish path behind `extractionAnalysisPublishing`, and portal library/inspector read surfaces where the per-row review state leads (MA.6, `docs/MAP_ARTIFACT_KICKOFF.md`). 30072 captured & normalized questions and 30073 attributed quotes fully implemented — builders, parsers, golden wire fixtures, bidirectional relay sync pull/push, Reader quick-capture panel, Jev + LLM extraction, Portal **Questions / FAQ** and **Quotes** sub-tabs, and local hybrid RAG indexing. The case-dossier surfaces (`docs/CASE_DOSSIER_DESIGN.md`, CD.1–CD.3) and local RAG enrichment records (contextual chunk headers, quantitative data points, contested definitions in derived `xray-rag-index`) are computed/stored locally with no new wire kind of their own.
 - *(a second interoperating client is the natural next reference implementation.)*
