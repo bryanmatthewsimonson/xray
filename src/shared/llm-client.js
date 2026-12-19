@@ -90,6 +90,10 @@ import {
     QUESTION_EXTRACT_TOOL_NAME, MAX_QUESTION_EXTRACT_OUTPUT_TOKENS,
     buildQuestionExtractTool, buildQuestionExtractSystemPrompt, buildQuestionExtractUserPrompt
 } from './rag/question-extract.js';
+import {
+    FACTS_DEFS_TOOL_NAME, MAX_FACTS_DEFS_OUTPUT_TOKENS,
+    buildFactsDefinitionsTool, buildFactsDefinitionsSystemPrompt, buildFactsDefinitionsUserPrompt
+} from './rag/facts-definitions.js';
 
 // Re-exported for callers that wrote against the client (the keys are
 // defined in the pure prompts module so the Options page can share them).
@@ -1808,6 +1812,71 @@ export async function runQuestionExtractPass(req = {}) {
     return {
         ok: true,
         questionsInput,
+        model: (data && data.model) || model,
+        usage: data && data.usage ? data.usage : undefined
+    };
+}
+
+const FACTS_DEFS_TIMEOUT_MS = timeoutForBudget(MAX_FACTS_DEFS_OUTPUT_TOKENS);
+
+/**
+ * Extract structured quantitative data points and explicit term definitions
+ * from a captured article or transcript. Returns RAW tool input; page
+ * validates and grounds every quote via `validateAndGroundFactsDefinitions`.
+ */
+export async function runFactsDefinitionsPass(req = {}) {
+    await loadFlags();
+    if (!isEnabled('llmAssist')) {
+        return { ok: false, error: 'LLM assist is off. Enable it in Options → Advanced → LLM assist.' };
+    }
+    const model = await readModel();
+    const provider = modelProvider(model, discoveredModels);
+    const apiKey = await readApiKey(provider);
+    if (!apiKey) {
+        return { ok: false, error: missingKeyError(provider) };
+    }
+
+    const bodyText = typeof req.bodyText === 'string' ? req.bodyText.trim() : '';
+    if (!bodyText) return { ok: false, error: 'No capture text available for facts & definitions extraction.' };
+
+    const tool = buildFactsDefinitionsTool();
+    const payload = {
+        model,
+        max_tokens: outputBudget(MAX_FACTS_DEFS_OUTPUT_TOKENS, model),
+        system: buildFactsDefinitionsSystemPrompt(),
+        tools: [tool],
+        messages: [{
+            role: 'user',
+            content: buildFactsDefinitionsUserPrompt({
+                title: req.title || '',
+                author: req.author || '',
+                url: req.url || '',
+                bodyText
+            })
+        }]
+    };
+
+    Utils.log('[X-Ray LLM] facts-definitions pass:', { model, chars: bodyText.length });
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), FACTS_DEFS_TIMEOUT_MS);
+    let res;
+    try { res = await postToolCall(payload, apiKey, { signal: controller.signal }); }
+    finally { clearTimeout(timer); }
+    if (!res.ok) return res;
+
+    const data = res.data;
+    { const r = refusalResult(data, 'the structured data points and definitions'); if (r) return r; }
+    if (data && data.stop_reason === 'max_tokens') {
+        return { ok: false, error: 'Facts & definitions extraction hit its output limit before completing. Try a shorter capture.' };
+    }
+    const factsInput = extractToolInput(data, FACTS_DEFS_TOOL_NAME);
+    if (factsInput === null) {
+        return { ok: false, error: 'The model did not return structured data points and definitions. Try again.' };
+    }
+    return {
+        ok: true,
+        factsInput,
         model: (data && data.model) || model,
         usage: data && data.usage ? data.usage : undefined
     };

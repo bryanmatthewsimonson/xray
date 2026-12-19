@@ -45,6 +45,10 @@ import {
     buildJevQuestionDetectRequest,
     interpretJevQuestionDetect
 } from '../shared/rag/question-extract.js';
+import {
+    buildContextEnrichChatRequest,
+    parseContextEnrichChatResponse
+} from '../shared/rag/context-enrich.js';
 
 const EMBED_TIMEOUT_MS = 30000;
 
@@ -276,6 +280,46 @@ export async function runRagDetect(message = {}, { fetchFn } = {}) {
             totalCandidates: built.candidates.length,
             usage: res.usage || null
         };
+    }
+
+    if (mode === 'context-enrich') {
+        const creds = await readEmbeddingCredentials();
+        const built = buildContextEnrichChatRequest({
+            lmStudioUrl: creds.lmStudioUrl,
+            lmStudioModel: creds.lmStudioModel,
+            docTitle: message.docTitle || '',
+            docSummary: message.docSummary || '',
+            chunks: Array.isArray(message.chunks) ? message.chunks : []
+        });
+        if (!built.ok) return built;
+        const execFetch = fetchFn || globalThis.fetch;
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), EMBED_TIMEOUT_MS);
+        let resp;
+        try {
+            resp = await execFetch(built.url, {
+                method: 'POST',
+                headers: built.headers,
+                body: JSON.stringify(built.body),
+                signal: controller.signal
+            });
+        } catch (err) {
+            if (err && err.name === 'AbortError') {
+                return { ok: false, error: 'LM Studio contextual enrichment timed out.' };
+            }
+            return { ok: false, error: 'Could not reach loopback LM Studio server for contextual enrichment.' };
+        } finally {
+            clearTimeout(timer);
+        }
+        if (!resp || !resp.ok) {
+            return { ok: false, error: `LM Studio contextual enrichment failed (HTTP ${resp ? resp.status : 0}).` };
+        }
+        let data;
+        try { data = await resp.json(); }
+        catch (_) { return { ok: false, error: 'Invalid JSON from LM Studio contextualizer.' }; }
+        const parsed = parseContextEnrichChatResponse(data, built.chunkIds);
+        if (!parsed.ok) return parsed;
+        return { ok: true, mode, headers: parsed.headers };
     }
 
     return { ok: false, error: `Unsupported RAG detect mode: ${mode || '(empty)'}` };

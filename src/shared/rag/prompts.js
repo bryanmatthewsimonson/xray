@@ -84,7 +84,9 @@ export function buildRagAnswerSystemPrompt() {
         '2. Preserve speaker attribution, dates, and video/podcast timestamps when present in a passage header.',
         '3. Surface contradictions, caveats, and disagreements across sources side by side — never smooth over conflicting testimony or declare a winner when the sources disagree.',
         '4. State honestly in `gaps_and_followups` when the retrieved passages do not answer part of the question.',
-        '5. Any `quote` in `key_findings` must be copied verbatim from one of its cited passages (or omitted if paraphrasing).'
+        '5. Any `quote` in `key_findings` must be copied verbatim from one of its cited passages (or omitted if paraphrasing).',
+        '6. Never conflate quantitative figures across different time periods, units, or denominators (nominal vs real, per-capita vs aggregate) — state each figure\'s exact period and scope side by side.',
+        '7. When retrieved `definition` passages show speakers defining a key term differently, surface that definitional divergence explicitly in `contradictions_or_tensions`.'
     ].join('\n');
 }
 

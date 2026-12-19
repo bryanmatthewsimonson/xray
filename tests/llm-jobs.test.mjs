@@ -270,7 +270,7 @@ test('validation: the pass allowlist, the request shape, scope keys, job ids, an
     assert.deepEqual([...LLM_JOB_PASSES], [
         'corpus-map', 'corpus-reduce', 'entity-page',
         'hypothesis-edges', 'corpus-links', 'forensic-corpus', 'entity-audit', 'audit-run',
-        'rag-answer', 'quote-extract', 'question-extract'
+        'rag-answer', 'quote-extract', 'question-extract', 'facts-definitions'
     ]);
     for (const pass of LLM_JOB_PASSES) {
         assert.match(pass, /^[a-z-]+$/, `${pass}: a pass name must fit the job-id grammar`);
@@ -322,7 +322,7 @@ test('RECEIVER-VERIFIED SCOPE: a request-scoped pass refuses a key that does not
     // trusting it: a kept result is only ever served for the request it
     // answered — never for another request presented under its key.
     assert.deepEqual([...LLM_JOB_REQUEST_SCOPED],
-        ['hypothesis-edges', 'corpus-links', 'forensic-corpus', 'entity-audit', 'audit-run', 'rag-answer', 'quote-extract', 'question-extract'],
+        ['hypothesis-edges', 'corpus-links', 'forensic-corpus', 'entity-audit', 'audit-run', 'rag-answer', 'quote-extract', 'question-extract', 'facts-definitions'],
         'the 2026-09-25 passes scope by request hash; #374\'s three by fingerprints the worker cannot rebuild');
     for (const p of LLM_JOB_REQUEST_SCOPED) assert.ok(LLM_JOB_PASSES.includes(p), `${p} is not allowlisted`);
 
@@ -697,7 +697,8 @@ const JOB_CONSUMERS = Object.freeze({
     'src/reader/quick-audit.js': ['audit-run'],
     'src/portal/rag-view.js': ['rag-answer'],
     'src/portal/rag-quotes-tab.js': ['quote-extract'],
-    'src/portal/rag-questions-tab.js': ['question-extract']
+    'src/portal/rag-questions-tab.js': ['question-extract'],
+    'src/portal/rag-facts-tab.js': ['facts-definitions']
 });
 // The 2026-09-25 consumers: content-derived scopes and a record-anchored
 // elapsed counter, like the reduce (#374's two surfaces pin the latter below).
@@ -713,7 +714,8 @@ const ADDENDUM_CONSUMERS = Object.freeze({
     'src/reader/quick-audit.js': null,
     'src/portal/rag-view.js': 'RAG_PROMPT_VERSION',
     'src/portal/rag-quotes-tab.js': 'QUOTE_EXTRACT_PROMPT_VERSION',
-    'src/portal/rag-questions-tab.js': 'QUESTION_EXTRACT_PROMPT_VERSION'
+    'src/portal/rag-questions-tab.js': 'QUESTION_EXTRACT_PROMPT_VERSION',
+    'src/portal/rag-facts-tab.js': 'FACTS_DEFS_PROMPT_VERSION'
 });
 
 // Provenance: INTERPRETATION (2026-09-26) — expires 2026-12-25
