@@ -59,6 +59,7 @@ import {
 import { JEV_KEY_STORAGE } from './jev-config.js';
 import { isLlmJobKey } from './llm-jobs.js';
 import { isBlossomJobKey } from './blossom.js';
+import { isVaultTransientKey } from './vault-keys.js';
 import {
     TRANSCRIBER_TOKEN_STORAGE, ASSEMBLYAI_KEY_STORAGE, DEEPGRAM_KEY_STORAGE
 } from './transcriber-client.js';
@@ -148,7 +149,7 @@ const EXCLUDED_STORAGE_KEYS = [...CREDENTIAL_STORAGE_KEYS, 'workspaces', 'active
 // either — a file can't smuggle a "finished" result into the pickup
 // path.
 function isExcludedStorageKey(key) {
-    return EXCLUDED_STORAGE_KEYS.includes(key) || isLlmJobKey(key) || isBlossomJobKey(key);
+    return EXCLUDED_STORAGE_KEYS.includes(key) || isLlmJobKey(key) || isBlossomJobKey(key) || isVaultTransientKey(key);
 }
 
 // Keys holding PRIVATE KEY material, dropped from a shareable copy.

@@ -33,6 +33,7 @@ import { Crypto } from '../../src/shared/crypto.js';
 import { stripMetadataHeader, articleHash } from '../../src/shared/audit/article-hash.js';
 import { parseBlossomServerListEvent } from '../../src/shared/blossom.js';
 import { parseQuoteEvent, parseQuestionEvent } from '../../src/shared/atom-builders.js';
+import { decodeVaultEvents } from '../../src/shared/vault-sync.js';
 
 const tag = (ev, name) => (ev.tags.find((t) => t[0] === name) || [])[1] ?? null;
 const tags = (ev, name) => ev.tags.filter((t) => t[0] === name);
@@ -135,6 +136,18 @@ export const PARSERS = {
             ['keypair is TV3 (inside the ciphertext only)', [entity.keypair.pubkey, entity.keypair.privateKey], [ctx.keys.TV3.pubkey, ctx.keys.TV3.privateKey]],
             ['pull filter tags', [tag(ev, 'd'), tag(ev, 'L'), tags(ev, 'l')[0]], [f.inputs.entityId, 'xray/entity-sync', ['l', 'v1', 'xray/entity-sync']]],
             ['entity-type', tag(ev, 'entity-type'), f.inputs.entityType]
+        ] };
+    },
+    '30078-vault-record': async (f, ev, ctx) => {
+        const convKey = await ctx.syncConversationKey();
+        const decoded = await decodeVaultEvents([ev], convKey);
+        const rec = decoded.records.get(f.inputs.recordKey);
+        return { parsed: rec, checks: [
+            nonNull('decodeVaultEvents record', rec),
+            ['recordKey', rec && rec.recordKey, f.inputs.recordKey],
+            ['data matches inputs', rec && rec.data, f.inputs.envelope.data],
+            ['pull filter tags', [tag(ev, 'd'), tag(ev, 'client'), tag(ev, 'L'), tags(ev, 'l')[0]],
+                [f.inputs.dTag, 'xray', 'xray/vault', ['l', 'v1', 'xray/vault']]]
         ] };
     },
     '10002-relay-list': (f, ev) => {

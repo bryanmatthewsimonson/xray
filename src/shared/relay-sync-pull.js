@@ -1103,10 +1103,12 @@ export async function applyRelayPull(records, {
             const existing = await getArticle(rebuilt.url);
             if (existing) {
                 summary.models.articles.existing++;
-                // Stamp publish provenance when local copy matches exact hash
-                // and wasn't stamped yet — never overwrites local body.
-                if (!existing.publishedToRelay && existing.articleHash && rebuilt._articleHash
-                    && existing.articleHash === rebuilt._articleHash) {
+                // Stamp publish provenance when local copy wasn't stamped yet and
+                // either hashes match OR the remote event predates content hashing
+                // (pre-13.4 hashless 30023) — never overwrites local body.
+                const hashMatchOrLegacy = !rebuilt._articleHash
+                    || (existing.articleHash && existing.articleHash === rebuilt._articleHash);
+                if (!existing.publishedToRelay && hashMatchOrLegacy) {
                     await saveArticle({
                         article: existing.article,
                         source: existing.source || 'capture',

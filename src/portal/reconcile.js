@@ -161,6 +161,7 @@ export async function loadLocalLedger({ pubkeys = [] } = {}) {
                 source: 'article',
                 localId: rec.urlHash,
                 url: rec.url || null,
+                captureUrl: rec.captureUrl || (rec.article && rec.article.url) || null,
                 label: (rec.article && rec.article.title) || rec.url || rec.urlHash,
                 publishedAt: rec.cachedAt || null,
                 publishedEventId: rec.publishedEventId,
@@ -246,11 +247,10 @@ export async function loadLocalLedger({ pubkeys = [] } = {}) {
         const findings = await ForensicModel.getAll();
         for (const f of Object.values(findings || {})) {
             if (!f || !f.publishedAt || !f.publishedEventId) continue;
-            // The wire address rebuilds from the recorded d-tag +
-            // publishing pubkey; without a stored d-tag we still match by
-            // exact event id (the primary path).
-            const addrs = (f.publishedPubkey && f.publishedDTag)
-                ? [`30062:${f.publishedPubkey}:${f.publishedDTag}`] : [];
+            // Union recorded pubkey with resolved identity pubkeys so findings
+            // migrated onto the active key via Relay Sync reconcile cleanly.
+            const keys = [...new Set([f.publishedPubkey, ...pubkeys].filter(Boolean))];
+            const addrs = f.publishedDTag ? keys.map((pk) => `30062:${pk}:${f.publishedDTag}`) : [];
             entries.push({
                 source: 'finding',
                 localId: f.id,
@@ -263,13 +263,12 @@ export async function loadLocalLedger({ pubkeys = [] } = {}) {
     } catch (err) { Utils.error('Reconcile: finding ledger scan failed', err); }
 
     try {
-        // Phase 15: adjudicated verdicts (30063). Same posture as the
-        // 30062 block — address rebuilds from the recorded d-tag +
-        // publishing pubkey; event-id match is the primary path.
+        // Phase 15: adjudicated verdicts (30063). Union recorded pubkey with
+        // resolved identities so key-migrated verdicts reconcile cleanly.
         for (const v of await VerdictModel.list() || []) {
             if (!v || !v.publishedAt || !v.publishedEventId) continue;
-            const addrs = (v.publishedPubkey && v.publishedDTag)
-                ? [`30063:${v.publishedPubkey}:${v.publishedDTag}`] : [];
+            const keys = [...new Set([v.publishedPubkey, ...pubkeys].filter(Boolean))];
+            const addrs = v.publishedDTag ? keys.map((pk) => `30063:${pk}:${v.publishedDTag}`) : [];
             entries.push({
                 source: 'verdict',
                 localId: v.id,
@@ -285,8 +284,8 @@ export async function loadLocalLedger({ pubkeys = [] } = {}) {
         // Phase 15: integrity findings (30064).
         for (const f of await IntegrityModel.list() || []) {
             if (!f || !f.publishedAt || !f.publishedEventId) continue;
-            const addrs = (f.publishedPubkey && f.publishedDTag)
-                ? [`30064:${f.publishedPubkey}:${f.publishedDTag}`] : [];
+            const keys = [...new Set([f.publishedPubkey, ...pubkeys].filter(Boolean))];
+            const addrs = f.publishedDTag ? keys.map((pk) => `30064:${pk}:${f.publishedDTag}`) : [];
             entries.push({
                 source: 'integrity',
                 localId: f.id,
@@ -301,6 +300,78 @@ export async function loadLocalLedger({ pubkeys = [] } = {}) {
     return entries;
 }
 
+function eventTagValue(ev, name) {
+    if (!ev || !Array.isArray(ev.tags)) return null;
+    for (const t of ev.tags) {
+        if (Array.isArray(t) && t[0] === name && typeof t[1] === 'string' && t[1]) return t[1];
+    }
+    return null;
+}
+
+function normalizedArticleUrlOfItem(it) {
+    if (!it || it.kind !== 30023) return null;
+    const ev = it.event;
+    if (ev && Array.isArray(ev.tags)) {
+        // Synthetic case briefs / entity pages are kind 30023 with L labels; skip.
+        for (const t of ev.tags) {
+            if (Array.isArray(t) && t[0] === 'L' && (t[1] === 'xray/case-brief' || t[1] === 'xray/entity-page')) {
+                return null;
+            }
+        }
+    }
+    const raw = it.url || eventTagValue(ev, 'r') || eventTagValue(ev, 'url') || eventTagValue(ev, 'i');
+    if (!raw) return null;
+    try { return Utils.normalizeUrl(raw); } catch (_) { return raw; }
+}
+
+function buildRelayPresenceIndex(relayItems) {
+    const idx = {
+        articleUrls: new Set(),
+        claimIds: new Set(),
+        entityIds: new Set(),
+        entityPubkeys: new Set(),
+        assessDTags: new Set(),
+        linkDTags: new Set(),
+        predDTags: new Set(),
+        resDTags: new Set(),
+        verdictDTags: new Set(),
+        integrityDTags: new Set()
+    };
+    for (const it of (Array.isArray(relayItems) ? relayItems : [])) {
+        if (!it || !it.event) continue;
+        const ev = it.event;
+        const k = ev.kind;
+        const d = eventTagValue(ev, 'd');
+        if (k === 30023) {
+            const norm = normalizedArticleUrlOfItem(it);
+            if (norm) idx.articleUrls.add(norm);
+        } else if (k === 30040 && d) {
+            idx.claimIds.add(d);
+        } else if (k === 30071 && d) {
+            idx.entityIds.add(d);
+        } else if (k === 0 && ev.pubkey) {
+            idx.entityPubkeys.add(ev.pubkey);
+        } else if (k === 30078 && d && eventTagValue(ev, 'L') === 'xray/entity-sync') {
+            idx.entityIds.add(d);
+        } else if (k === 30054 && d) {
+            idx.assessDTags.add(d);
+        } else if (k === 30055 && d) {
+            idx.linkDTags.add(d);
+        } else if (k === 30058 && d) {
+            idx.predDTags.add(d);
+        } else if (k === 30059 && d) {
+            idx.resDTags.add(d);
+        } else if (k === 30063 && d) {
+            idx.verdictDTags.add(d);
+        } else if (k === 30064 && d) {
+            idx.integrityDTags.add(d);
+        }
+    }
+    return idx;
+}
+
+const isForeignIncorporated = (r) => Boolean(r && typeof r.suggested_by === 'string' && r.suggested_by.startsWith('nostr:'));
+
 /**
  * Every local record that was never published — ITEMIZED. Each entry:
  * `{ type, id, label, url, created, record }` — enough for the portal
@@ -308,35 +379,70 @@ export async function loadLocalLedger({ pubkeys = [] } = {}) {
  * the source article in the reader; the reader's Publish re-runs the
  * selectors, which IS the re-sign path for never-published artifacts).
  * Display-only, like everything else here.
+ *
+ * Excludes foreign entities, foreign incorporated artifacts, legacy NAC
+ * inline article claims, and (when `items` from relays are provided)
+ * local records already confirmed present on the relays despite missing
+ * a local publish stamp.
  */
-export async function listLocalArtifacts() {
+export async function listLocalArtifacts({ items: relayItems = [] } = {}) {
     const items = [];
     const push = (type, id, label, url, created, record) =>
         items.push({ type, id, label: label || '', url: url || null, created: created || 0, record });
     const unpublished = (r) => r && (!r.publishedAt || !r.publishedEventId);
+    const presence = buildRelayPresenceIndex(relayItems);
     try {
         for (const c of Object.values(await ClaimModel.getAll() || {})) {
-            if (unpublished(c)) push('claim', c.id, (c.text || '').slice(0, 120), c.source_url, c.created, c);
+            if (!unpublished(c)) continue;
+            if (isForeignIncorporated(c)) continue;
+            if (c.legacy_article_event_id) continue;
+            if (presence.claimIds.has(c.id)) continue;
+            push('claim', c.id, (c.text || '').slice(0, 120), c.source_url, c.created, c);
         }
     } catch (_) { /* listed as none */ }
     try {
         for (const a of Object.values(await AssessmentModel.getAll() || {})) {
-            if (unpublished(a)) push('assessment', a.id, (a.rationale || a.labels && a.labels.join(', ') || '').slice(0, 120), null, a.created, a);
+            if (!unpublished(a)) continue;
+            if (isForeignIncorporated(a)) continue;
+            const coord = a.claim_ref && a.claim_ref.coord;
+            if (isCoord(coord) && presence.assessDTags.size > 0) {
+                const d = 'assess:' + (await sha16(coord));
+                if (presence.assessDTags.has(d)) continue;
+            }
+            push('assessment', a.id, (a.rationale || a.labels && a.labels.join(', ') || '').slice(0, 120), null, a.created, a);
         }
     } catch (_) { /* listed as none */ }
     try {
         for (const l of Object.values(await EvidenceLinker.getAll() || {})) {
-            if (unpublished(l)) push('link', l.id, l.relationship || '', null, l.created, l);
+            if (!unpublished(l)) continue;
+            if (isForeignIncorporated(l)) continue;
+            if (isCoord(l.source_claim_id) && isCoord(l.target_claim_id) && presence.linkDTags.size > 0) {
+                let a = l.source_claim_id;
+                let b = l.target_claim_id;
+                if (isSymmetricRelationship(l.relationship) && b < a) [a, b] = [b, a];
+                const d = 'rel:' + (await sha16(`${a}|${b}|${l.relationship}`));
+                if (presence.linkDTags.has(d)) continue;
+            }
+            push('link', l.id, l.relationship || '', null, l.created, l);
         }
     } catch (_) { /* listed as none */ }
     try {
         for (const e of Object.values(await EntityModel.getAll() || {})) {
-            if (unpublished(e)) push('entity', e.id, e.name || '', null, e.created, e);
+            if (!unpublished(e)) continue;
+            if (EntityModel.isForeign(e)) continue;
+            if (presence.entityIds.has(e.id)) continue;
+            const epk = e.keypair && e.keypair.pubkey;
+            if (epk && presence.entityPubkeys.has(epk)) continue;
+            push('entity', e.id, e.name || '', null, e.created, e);
         }
     } catch (_) { /* listed as none */ }
     try {
         for (const r of (await listArticles() || [])) {
             if (r && (!r.publishedToRelay || !r.publishedEventId)) {
+                const normUrl = r.url ? Utils.normalizeUrl(r.url) : null;
+                const normCap = r.captureUrl ? Utils.normalizeUrl(r.captureUrl) : null;
+                if ((normUrl && presence.articleUrls.has(normUrl))
+                    || (normCap && presence.articleUrls.has(normCap))) continue;
                 push('article', r.urlHash, (r.article && r.article.title) || r.url, r.url, r.cachedAt, r);
             }
         }
@@ -345,12 +451,18 @@ export async function listLocalArtifacts() {
         // Verdicts/findings: only CHAIN HEADS list — a superseded
         // ruling never publishes by design, so it is not "local only".
         for (const v of await VerdictModel.list() || []) {
-            if (v && !v.superseded_by && unpublished(v)) push('verdict', v.id, v.verdict || '', null, v.created, v);
+            if (v && !v.superseded_by && unpublished(v)) {
+                if (v.publishedDTag && presence.verdictDTags.has(v.publishedDTag)) continue;
+                push('verdict', v.id, v.verdict || '', null, v.created, v);
+            }
         }
     } catch (_) { /* listed as none */ }
     try {
         for (const f of await IntegrityModel.list() || []) {
-            if (f && !f.superseded_by && unpublished(f)) push('integrity', f.id, f.match || '', null, f.created, f);
+            if (f && !f.superseded_by && unpublished(f)) {
+                if (f.publishedDTag && presence.integrityDTags.has(f.publishedDTag)) continue;
+                push('integrity', f.id, f.match || '', null, f.created, f);
+            }
         }
     } catch (_) { /* listed as none */ }
     try {
@@ -365,12 +477,20 @@ export async function listLocalArtifacts() {
     } catch (_) { /* listed as none */ }
     try {
         for (const p of (await listPredictions()) || []) {
-            if (unpublished(p)) push('prediction', p.id, (p.text || '').slice(0, 120), null, p.created, p);
+            if (unpublished(p)) {
+                const d = 'pred:' + String(p.id || '').slice('pred_'.length);
+                if (presence.predDTags.has(d)) continue;
+                push('prediction', p.id, (p.text || '').slice(0, 120), null, p.created, p);
+            }
         }
     } catch (_) { /* listed as none */ }
     try {
         for (const r of (await listResolutions()) || []) {
-            if (unpublished(r)) push('resolution', r.id, r.outcome || '', null, r.created, r);
+            if (unpublished(r)) {
+                const d = 'res:' + String(r.id || '').slice('res_'.length);
+                if (presence.resDTags.has(d)) continue;
+                push('resolution', r.id, r.outcome || '', null, r.created, r);
+            }
         }
     } catch (_) { /* listed as none */ }
     items.sort((a, b) => (b.created || 0) - (a.created || 0));
@@ -382,13 +502,13 @@ export async function listLocalArtifacts() {
  * over `listLocalArtifacts()` (same iteration, kept for the summary
  * line and existing callers/tests).
  */
-export async function countLocalOnly() {
+export async function countLocalOnly({ items: relayItems = [] } = {}) {
     const counts = {
         claim: 0, assessment: 0, link: 0, entity: 0, article: 0,
         auditRun: 0, prediction: 0, resolution: 0,
         verdict: 0, integrity: 0, total: 0
     };
-    const items = await listLocalArtifacts();
+    const items = await listLocalArtifacts({ items: relayItems });
     for (const it of items) {
         if (Object.prototype.hasOwnProperty.call(counts, it.type)) counts[it.type]++;
     }
@@ -413,21 +533,44 @@ export function reconcile(ledger, items) {
 
     const itemIds = new Set(list.map((i) => i.id));
     const itemAddrs = new Set();
+    const itemArticleUrls = new Set();
     for (const item of list) {
         const addr = replaceableKey(item.event);
         if (addr) itemAddrs.add(addr);
+        if (item && item.kind === 30023) {
+            const norm = normalizedArticleUrlOfItem(item);
+            if (norm) itemArticleUrls.add(norm);
+        }
     }
 
     const missing = [];
     let confirmed = 0;
     const ledgerIds = new Set();
     const ledgerAddrs = new Set();
+    const ledgerArticleUrls = new Set();
     for (const entry of entries) {
         ledgerIds.add(entry.publishedEventId);
         for (const addr of entry.addrs) ledgerAddrs.add(addr);
-        if (itemIds.has(entry.publishedEventId)) { confirmed++; entry.status = 'confirmed'; }
-        else if (entry.addrs.some((a) => itemAddrs.has(a))) { confirmed++; entry.status = 'confirmed-version'; }
-        else { entry.status = 'missing'; missing.push(entry); }
+        const normUrl = entry.source === 'article' && entry.url ? Utils.normalizeUrl(entry.url) : null;
+        const normCap = entry.source === 'article' && entry.captureUrl ? Utils.normalizeUrl(entry.captureUrl) : null;
+        if (normUrl) ledgerArticleUrls.add(normUrl);
+        if (normCap) ledgerArticleUrls.add(normCap);
+
+        if (itemIds.has(entry.publishedEventId)) {
+            confirmed++;
+            entry.status = 'confirmed';
+        } else if (entry.addrs.some((a) => itemAddrs.has(a))) {
+            confirmed++;
+            entry.status = 'confirmed-version';
+        } else if ((normUrl && itemArticleUrls.has(normUrl)) || (normCap && itemArticleUrls.has(normCap))) {
+            // Raw vs normalized URL d-tag fallback: archive-cache normalizes
+            // rec.url while the published 30023 d-tag hashed the raw URL.
+            confirmed++;
+            entry.status = 'confirmed-version';
+        } else {
+            entry.status = 'missing';
+            missing.push(entry);
+        }
     }
 
     const statusByEventId = {};
@@ -438,7 +581,10 @@ export function reconcile(ledger, items) {
             continue;
         }
         const addr = replaceableKey(item.event);
-        if (ledgerIds.has(item.id) || (addr && ledgerAddrs.has(addr))) {
+        const normArtUrl = item.kind === 30023 ? normalizedArticleUrlOfItem(item) : null;
+        if (ledgerIds.has(item.id)
+            || (addr && ledgerAddrs.has(addr))
+            || (normArtUrl && ledgerArticleUrls.has(normArtUrl))) {
             statusByEventId[item.id] = 'confirmed';
         } else {
             statusByEventId[item.id] = 'remote-only';

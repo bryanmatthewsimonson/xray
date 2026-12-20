@@ -33,6 +33,7 @@ import { renderCaseView } from './case-view.js';
 import { renderEntityDossierView } from './entity-dossier-view.js';
 import { renderEntityCorpusView } from './entity-corpus-view.js';
 import { renderRelaySyncView } from './relay-sync-view.js';
+import { mountVaultStrip, appendReconVaultNote } from './vault-strip.js';
 import { renderRagView } from './rag-view.js';
 import { detectLegacyWorkspaces } from '../shared/workspace-consolidation.js';
 import { findingsForEntity } from './forensic-data.js';
@@ -683,7 +684,7 @@ async function updateReconciliation() {
         // ITEMIZED never-published local artifacts (the "My Archive
         // shows everything" requirement) — the count stays for the
         // summary line; the list renders below it.
-        state.localArtifacts = await listLocalArtifacts();
+        state.localArtifacts = await listLocalArtifacts({ items: state.items });
         state.reconciliation.summary.localOnly = state.localArtifacts.length;
         // Annotate items so the status facet can filter on plain fields.
         for (const item of state.items) {
@@ -760,6 +761,7 @@ function renderReconPanel() {
     host.appendChild(el('div', 'xr-recon__legend',
         'Comments, linked accounts, and entity↔article links have no local publish ledger — '
         + 'they appear from relays only and are never counted as missing.'));
+    appendReconVaultNote(host);
 
     if (r.missing.length > 0) {
         const details = el('details');
@@ -1383,6 +1385,7 @@ async function wireAddMenu() {
 
 function wireChrome() {
     renderLegacyWorkspacesBanner();
+    mountVaultStrip($('#xr-vault-strip'), { onSynced: () => boot(), onOpenSync: () => navigateTo({ name: 'relay-sync' }) });
     $('#xr-rag-open').addEventListener('click', () => { navigateTo({ name: 'rag' }); });
     $('#xr-relay-sync').addEventListener('click', () => { navigateTo({ name: 'relay-sync' }); });
     $('#xr-refresh').addEventListener('click', () => { boot(); });

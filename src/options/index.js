@@ -35,6 +35,7 @@ import {
 import { EntityModel } from '../shared/entity-model.js';
 import { LocalKeyManager } from '../shared/local-key-manager.js';
 import { loadBlossomOptions, saveBlossomOptions, bindBlossomOptions } from './blossom-section.js';
+import { loadVaultOptions, bindVaultOptions, probeVaultAfterIdentityImport } from './vault-section.js';
 import { loadJevOptions, saveJevOptions, bindJevOptions } from './jev-section.js';
 import { loadOverlayOptions, saveOverlayOptions, bindOverlayOptions } from './overlay-section.js';
 import { JEV_KEY_STORAGE, JEV_MODEL_STORAGE, JEV_AUTO_TRIAGE_STORAGE } from '../shared/jev-config.js';
@@ -206,6 +207,7 @@ async function loadRelays() {
     }
     renderRelays();
     await loadBlossomOptions(browserApi);
+    await loadVaultOptions(browserApi);
 }
 
 function renderRelays() {
@@ -561,6 +563,7 @@ async function localImport() {
         flash(status, `Imported and switched to "${profile.label}".`);
         await refreshLocalKeyState();
         await refreshActiveLine();
+        probeVaultAfterIdentityImport(browserApi).catch(() => {});
     } catch (e) {
         flash(status, 'Import failed: ' + (e && e.message), false);
     }
@@ -1859,6 +1862,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         clearTranscriberKey(TRANSCRIBER_TOKEN_STORAGE, 'pref-transcriber-token',
             'transcriber-token-status', 'token'));
     bindBlossomOptions(browserApi);
+    bindVaultOptions(browserApi);
     bindJevOptions(browserApi, { flash });
     bindOverlayOptions({ flash });
     document.getElementById('clear-all').addEventListener('click', clearAll);
