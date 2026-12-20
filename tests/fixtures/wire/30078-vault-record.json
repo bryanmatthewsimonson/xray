@@ -1,0 +1,54 @@
+{
+  "builder": {
+    "fn": "EventBuilder.buildVaultEvent (payload: vault-sync.js encodeVaultRecordEvents)",
+    "module": "src/shared/event-builder.js"
+  },
+  "createdAt": 1700000000,
+  "event": {
+    "content": "Apx49jJSfaONjBkER/JCWkNAs5js5HSM9y34HgfJqplfQnfcv+ptauLY5FW439cl2VpnGzs/wxwJahzzIP50FBJUKSLFLEpJc9GXvpUy/pERPtH1544z6j0FbRZ4uoxmvLqD1i6FRJwwyr9RP/xvPFRaidocVvBDQg1VSsbwCTA4/3xwRvDq9F2m6/76nB2KOJJ6bH9T5RUZ2zGjS9j5rrYUDEvM5nOjG5VdNlqSyFKV+bp78gg95fAGax+dVa/pKIt4yp/JoLszeJfwZzdxyuSG9+ZOYU/xRXaewhiu/M+MQVqHBb163aBq1rKq5wDpWFUN57h2kz2Y45FSOPJ7WN5Je+UTf5++PRsfcyPOxF7dEUEbd2KxnvGUTFSLx/PSpfyrC8SlqdhoNyZSiZRywFHdqvJJs9kKvst71mKRr4q7kb8aaj0Mgjms4zGaxMriW03w3/dYzhrYEl3FfaqXFBEJb4s6EUgQSZP/2QRj7K7vfpDLbEzQItxsW3CQz+HC96ipQ3o4+2QbmvEh6981LjVnuKdc/auLqHpL3uIkKxyVaKU+4SbvUCCwTk4lX/aIrKg40vVhbcEkkysR2zKaHKhKZA==",
+    "created_at": 1700000000,
+    "id": "914b7e6360feafaf94f4a8ab94d7af4aa3ee59a99b455be8cb6c99885b476bc8",
+    "kind": 30078,
+    "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+    "sig": "dd998b562bf01e4cf4efa0c4f2bd75ee5ce687b795f417b5bda9d7960068c98a328f605d1c85e032d2e4c20a6fd759f7c99c10ed932d53b348a36fe338bdd8fd",
+    "tags": [
+      [
+        "d",
+        "xray-vault:s:0123456789abcdef01234567"
+      ],
+      [
+        "client",
+        "xray"
+      ],
+      [
+        "L",
+        "xray/vault"
+      ],
+      [
+        "l",
+        "v1",
+        "xray/vault"
+      ]
+    ]
+  },
+  "inputs": {
+    "dTag": "xray-vault:s:0123456789abcdef01234567",
+    "envelope": {
+      "data": {
+        "key": "page_notes",
+        "value": "{\"note_1\":{\"id\":\"note_1\",\"url\":\"https://example.com/article\",\"text\":\"Private draft note.\"}}"
+      },
+      "k": "storage:page_notes",
+      "t": "record",
+      "updatedAt": 1700000000,
+      "v": 1
+    },
+    "recordKey": "storage:page_notes",
+    "userPubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+  },
+  "kind": 30078,
+  "notes": "Personal encrypted Cloud Vault record (NIP-78 kind 30078, L=xray/vault, l=v1). Content is NIP-44 v2 ciphertext (random nonce — pinned once) of a gzip-compressed base64 chunk envelope under the TV1<->TV1 self conversation key.",
+  "rebuild": "verify-only",
+  "shape": "vault-record",
+  "signer": "TV1"
+}

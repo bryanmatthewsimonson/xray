@@ -10,6 +10,7 @@
 // droppable (docs/EPISTEMIC_AUDIT_DESIGN.md §"Local model and ledger").
 
 import { Utils } from '../utils.js';
+import { notifyVaultDirty } from '../vault-keys.js';
 
 const DB_NAME = 'xray-audits';
 const DB_VERSION = 7;
@@ -184,6 +185,7 @@ async function put(name, record) {
     const transaction = db.transaction(name, 'readwrite');
     transaction.objectStore(name).put(record);
     await tx(transaction);
+    notifyVaultDirty('audits');
     return record;
 }
 
@@ -192,6 +194,7 @@ async function remove(name, id) {
     const transaction = db.transaction(name, 'readwrite');
     transaction.objectStore(name).delete(id);
     await tx(transaction);
+    notifyVaultDirty('audits');
 }
 
 async function get(name, id) {

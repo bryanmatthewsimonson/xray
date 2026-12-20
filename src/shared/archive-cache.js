@@ -53,6 +53,7 @@
 import { Utils } from './utils.js';
 import { EventBuilder } from './event-builder.js';
 import { articleHash as canonicalArticleHash } from './audit/article-hash.js';
+import { notifyVaultDirty } from './vault-keys.js';
 
 const DB_NAME        = 'xray-archive';
 const DB_VERSION     = 3;     // v2 (Phase 9a) metadata stores; v3 (Phase 18) source documents
@@ -321,6 +322,7 @@ export async function saveArticle({ article, source = 'capture', publishedToRela
     };
     store.put(record);
     await tx(transaction);
+    notifyVaultDirty('archive');
 
     // NO eviction here. Saving one article must never delete another —
     // see the eviction note in this file's header. The source-document
@@ -383,6 +385,7 @@ export async function deleteArticle(url) {
     const transaction = db.transaction(ARTICLES_STORE, 'readwrite');
     transaction.objectStore(ARTICLES_STORE).delete(hash);
     await tx(transaction);
+    notifyVaultDirty('archive');
     return true;
 }
 
@@ -560,6 +563,7 @@ export async function putSourceDocument({ hash, bytes, mime = '', url = '' }) {
         fetchedAt: Math.floor(Date.now() / 1000)
     });
     await tx(transaction);
+    notifyVaultDirty('archive');
     return { stored: true };
 }
 

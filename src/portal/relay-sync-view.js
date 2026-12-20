@@ -215,10 +215,10 @@ export async function renderRelaySyncView(host, {
     wrap.appendChild(head);
 
     wrap.appendChild(el('p', 'xr-rsync__intro',
-        'Consolidate captures across relays and devices. Pull fetches signed events from any source relays '
-        + '(including older keys) into your local archive and journal without overwriting richer local captures. '
-        + 'Push sends signed events verbatim and optionally signs pre-journal or unpublished local items to your '
-        + 'target relay. NIP-42 AUTH challenges are answered automatically when using Local or NSecBunker signing.'));
+        'Two complementary layers keep your archive safe: Cloud Vault (Section 0) encrypts and automatically syncs '
+        + 'your ENTIRE local library — including unpublished captures, drafts, audits, extractions, briefs, notes, and '
+        + 'PDFs — privately to your own key. Public NOSTR Relay Sync (Sections 1 & 2) pulls or pushes public signed '
+        + 'NOSTR events across relays. NIP-42 AUTH challenges are answered automatically when using Local or NSecBunker signing.'));
 
     const [knownPubkeys, structuredRelays, prefs] = await Promise.all([
         collectKnownPubkeys(identities, viewers),
@@ -232,10 +232,165 @@ export async function renderRelaySyncView(host, {
     const initialTargetRelays = defaultWriteRelays.length ? defaultWriteRelays : (writeRelays.length ? writeRelays : relays);
 
     // =================================================================
+    // SECTION 0: CLOUD VAULT (FULL ENCRYPTED LIBRARY SYNC)
+    // =================================================================
+    const sendVault = (payload) => new Promise((resolve) => {
+        try {
+            chrome.runtime.sendMessage(payload, (resp) => {
+                if (chrome.runtime.lastError) {
+                    resolve({ ok: false, error: chrome.runtime.lastError.message });
+                    return;
+                }
+                resolve(resp || { ok: false, error: 'No response from service worker' });
+            });
+        } catch (err) {
+            resolve({ ok: false, error: (err && err.message) || String(err) });
+        }
+    });
+
+    const vaultCard = el('section', 'xr-rsync__card');
+    vaultCard.appendChild(el('h2', 'xr-rsync__heading', '0. Cloud Vault — Full Encrypted Library Sync (Private)'));
+    vaultCard.appendChild(el('p', 'xr-rsync__hint',
+        'Dropbox-style encrypted backup and multi-device sync for everything stored locally '
+        + '(unpublished articles, prior versions, claims, assessments, entities & keys, audits, '
+        + 'article extractions, case briefs, entity pages, page notes, and encrypted PDFs via Blossom). '
+        + 'Encrypted client-side with NIP-44 v2 + AES-256-GCM; your primary nsec and API keys never leave this browser.'));
+
+    const vaultStatusLine = el('div', 'xr-rsync__hint', 'Loading Cloud Vault status…');
+    vaultCard.appendChild(vaultStatusLine);
+    const vaultTargetsLine = el('div', 'xr-rsync__hint', '');
+    vaultCard.appendChild(vaultTargetsLine);
+
+    const vaultBtnRow = el('div', 'xr-rsync__actions');
+    const vSyncBtn = el('button', 'xr-portal__btn', '☁ Sync Vault Now');
+    vSyncBtn.type = 'button';
+    const vProbeBtn = el('button', 'xr-portal__btn xr-portal__btn--ghost', 'Check Vault on Relay');
+    vProbeBtn.type = 'button';
+    const vMergeBtn = el('button', 'xr-portal__btn xr-portal__btn--ghost', 'Merge from Vault…');
+    vMergeBtn.type = 'button';
+    const vReplaceBtn = el('button', 'xr-portal__btn xr-portal__btn--ghost', 'Full Restore…');
+    vReplaceBtn.type = 'button';
+    const vCfgBtn = el('button', 'xr-portal__btn xr-portal__btn--ghost', 'Vault Settings…');
+    vCfgBtn.type = 'button';
+    vaultBtnRow.append(vSyncBtn, vProbeBtn, vMergeBtn, vReplaceBtn, vCfgBtn);
+    vaultCard.appendChild(vaultBtnRow);
+
+    const vaultResultLine = el('div', 'xr-rsync__hint', '');
+    vaultCard.appendChild(vaultResultLine);
+
+    const fmtVaultCounts = (c) => {
+        if (!c || typeof c !== 'object') return '0 items';
+        const parts = [];
+        if (c.articles) parts.push(`${c.articles} articles`);
+        if (c.claims) parts.push(`${c.claims} claims`);
+        if (c.entities) parts.push(`${c.entities} entities`);
+        if (c.audits) parts.push(`${c.audits} audits/briefs`);
+        if (c.notes) parts.push(`${c.notes} notes`);
+        if (c.sourceDocs) parts.push(`${c.sourceDocs} PDFs/docs`);
+        return parts.length ? parts.join(' · ') : '0 items';
+    };
+
+    const refreshVaultCard = async () => {
+        const st = await sendVault({ type: 'xray:vault:status' });
+        if (!st || !st.ok) {
+            vaultStatusLine.textContent = `Vault status unavailable: ${(st && st.error) || 'unknown error'}`;
+            return;
+        }
+        const when = st.state && st.state.lastSyncAt
+            ? new Date(st.state.lastSyncAt).toLocaleString()
+            : 'never';
+        const modeLabel = st.config && st.config.enabled
+            ? (st.config.autoSync ? `Enabled (auto-sync every ${st.config.intervalMinutes || 15}m)` : 'Enabled (manual)')
+            : 'Off (click Vault Settings… to enable auto-sync)';
+        vaultStatusLine.textContent = `Status: ${modeLabel} · Last sync: ${when} · Snapshot: ${fmtVaultCounts(st.state && st.state.counts)}`;
+        const rText = (st.effectiveRelays && st.effectiveRelays.length) ? st.effectiveRelays.join(', ') : 'none';
+        const bText = (st.effectiveBlossomServers && st.effectiveBlossomServers.length)
+            ? st.effectiveBlossomServers.map((s) => s.url).join(', ')
+            : 'none configured';
+        vaultTargetsLine.textContent = `Vault relays: ${rText}  |  Blossom: ${bText}`;
+    };
+
+    const setVaultBusy = (busy) => {
+        vSyncBtn.disabled = busy;
+        vProbeBtn.disabled = busy;
+        vMergeBtn.disabled = busy;
+        vReplaceBtn.disabled = busy;
+    };
+
+    vSyncBtn.addEventListener('click', async () => {
+        setVaultBusy(true);
+        vaultResultLine.textContent = 'Syncing encrypted Cloud Vault (pull + push)…';
+        const res = await sendVault({ type: 'xray:vault:sync' });
+        setVaultBusy(false);
+        if (!res.ok) {
+            vaultResultLine.textContent = `Vault sync error: ${res.error || 'some items failed'}`;
+        } else {
+            const p = res.pushed || {};
+            const ap = (res.pulled && res.pulled.applied) || {};
+            const pulledN = (ap.storageWritten || 0) + (ap.idbAdded || 0) + (ap.idbUpdated || 0);
+            vaultResultLine.textContent = `Synced: uploaded ${p.uploadedRecords || 0} record(s), ${p.uploadedBlobs || 0} encrypted PDF(s); pulled ${pulledN} update(s), ${ap.sourceDocsRestored || 0} PDF(s).`;
+            if (pulledN > 0 && typeof callbacks.onSynced === 'function') callbacks.onSynced();
+        }
+        await refreshVaultCard();
+    });
+
+    vProbeBtn.addEventListener('click', async () => {
+        setVaultBusy(true);
+        vaultResultLine.textContent = 'Checking configured relays for encrypted Cloud Vault…';
+        const res = await sendVault({ type: 'xray:vault:probe', includeFullPreview: true });
+        setVaultBusy(false);
+        if (!res.ok) {
+            vaultResultLine.textContent = `Check failed: ${res.error || 'unknown error'}`;
+        } else if (!res.found) {
+            vaultResultLine.textContent = 'No encrypted Cloud Vault found on the configured relays yet.';
+        } else {
+            vaultResultLine.textContent = `Remote Vault found: ${fmtVaultCounts(res.summary)} (${res.recordCount} encrypted records).`;
+        }
+    });
+
+    const handleVaultRestore = async (mode) => {
+        setVaultBusy(true);
+        vaultResultLine.textContent = 'Previewing remote Cloud Vault…';
+        const preview = await sendVault({ type: 'xray:vault:restore', mode, dryRun: true });
+        if (!preview.ok || !preview.found) {
+            setVaultBusy(false);
+            vaultResultLine.textContent = preview.ok ? 'No Cloud Vault found on your configured relays.' : `Preview failed: ${preview.error}`;
+            return;
+        }
+        const promptMsg = mode === 'replace'
+            ? `Replace your local X-Ray library with the remote Cloud Vault (${fmtVaultCounts(preview.counts)})? Your primary nsec and API keys are preserved.`
+            : `Merge remote Cloud Vault (${fmtVaultCounts(preview.counts)}) into this machine without deleting local work?`;
+        if (!confirm(promptMsg)) {
+            setVaultBusy(false);
+            vaultResultLine.textContent = 'Cancelled.';
+            return;
+        }
+        vaultResultLine.textContent = mode === 'replace' ? 'Restoring full library from Cloud Vault…' : 'Merging Cloud Vault…';
+        const res = await sendVault({ type: 'xray:vault:restore', mode, dryRun: false });
+        setVaultBusy(false);
+        if (!res.ok) {
+            vaultResultLine.textContent = `Restore finished with errors: ${res.error || 'some blobs failed'}`;
+        } else {
+            vaultResultLine.textContent = `Vault ${mode === 'replace' ? 'restored' : 'merged'}: ${fmtVaultCounts(res.counts)}.`;
+            if (typeof callbacks.onSynced === 'function') callbacks.onSynced();
+        }
+        await refreshVaultCard();
+    };
+
+    vMergeBtn.addEventListener('click', () => handleVaultRestore('merge'));
+    vReplaceBtn.addEventListener('click', () => handleVaultRestore('replace'));
+    vCfgBtn.addEventListener('click', () => {
+        try { chrome.runtime.openOptionsPage(); } catch (_) { /* non-extension context */ }
+    });
+
+    wrap.appendChild(vaultCard);
+    refreshVaultCard().catch(() => {});
+
+    // =================================================================
     // SECTION 1: PULL FROM REMOTE RELAYS → LOCAL
     // =================================================================
     const pullCard = el('section', 'xr-rsync__card');
-    pullCard.appendChild(el('h2', 'xr-rsync__heading', '1. Pull from Remote Relays → Local Machine'));
+    pullCard.appendChild(el('h2', 'xr-rsync__heading', '1. Pull Public NOSTR Events from Remote Relays → Local Machine'));
 
     // Source relays input + one-click presets
     pullCard.appendChild(el('label', 'xr-rsync__label', 'Source relays (one wss:// URL per line)'));

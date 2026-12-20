@@ -41,6 +41,7 @@
     "type": "module"
   },
   "permissions": [
+    "alarms",
     "storage",
     "unlimitedStorage",
     "notifications",
