@@ -44,6 +44,7 @@
 
 import { Utils } from './utils.js';
 import { replaceableKey } from './nostr-events.js';
+import { notifyVaultDirty } from './vault-keys.js';
 
 const DB_NAME = 'xray-events';
 const DB_VERSION = 2;
@@ -324,6 +325,7 @@ export async function recordSigned(signedEvent, { ledger = null, articleUrl = nu
     };
     store.put(record);
     await tx(transaction);
+    notifyVaultDirty('events');
     return record;
 }
 
@@ -370,6 +372,7 @@ export async function recordFlushAttempt(eventId, results) {
     };
     store.put(record);
     await tx(transaction);
+    notifyVaultDirty('events');
     return record;
 }
 
@@ -421,6 +424,7 @@ export async function recordPublished(signedEvent, results, { articleUrl = null 
     };
     store.put(record);
     await tx(transaction);
+    notifyVaultDirty('events');
     return record;
 }
 
@@ -494,6 +498,7 @@ export async function recordPulledEvents(records) {
         }
     }
     await tx(transaction);
+    if (out.added > 0 || out.updated > 0) notifyVaultDirty('events');
     return out;
 }
 

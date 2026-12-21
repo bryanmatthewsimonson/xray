@@ -108,6 +108,77 @@
         <button class="xr-opt__btn xr-opt__btn--primary" id="blossom-save" type="button">Save media archiving</button>
         <span class="xr-opt__status" id="blossom-save-status"></span>
       </div>
+
+      <hr style="margin: 24px 0" />
+      <h2>Cloud Vault (Encrypted Sync)</h2>
+      <p class="xr-opt__hint">
+        Seamless, Dropbox-style automatic sync for your <strong>entire</strong> local X-Ray
+        library — including unpublished captures, drafts, prior versions, claims, assessments,
+        entities &amp; entity keys, audits, article extractions, case briefs, entity pages,
+        hypotheses, page notes, and non-secret settings. Everything is gzip-compressed and
+        encrypted client-side to your own local primary key (<strong>NIP-44 v2</strong> in
+        standard <code>kind: 30078</code> events) before leaving this browser. Original
+        PDFs/EPUBs are encrypted with <strong>AES-256-GCM</strong> and stored on your Blossom
+        server. Your primary <code>nsec</code> and third-party API keys are
+        <strong>never</strong> uploaded.
+      </p>
+      <div id="vault-status-card" class="xr-opt__banner" style="margin-bottom:14px" aria-live="polite">
+        Loading Cloud Vault status…
+      </div>
+      <label class="xr-opt__field xr-opt__field--inline">
+        <input type="checkbox" id="pref-vault-enabled" />
+        <span>Enable encrypted Cloud Vault sync</span>
+      </label>
+      <label class="xr-opt__field xr-opt__field--inline">
+        <input type="checkbox" id="pref-vault-autosync" checked />
+        <span>Sync automatically in the background as I capture and edit</span>
+      </label>
+      <label class="xr-opt__field">
+        <span class="xr-opt__label">Background pull &amp; check interval</span>
+        <select id="pref-vault-interval">
+          <option value="5">Every 5 minutes</option>
+          <option value="15" selected>Every 15 minutes (recommended)</option>
+          <option value="30">Every 30 minutes</option>
+          <option value="60">Every 60 minutes</option>
+        </select>
+      </label>
+      <label class="xr-opt__field">
+        <span class="xr-opt__label">Vault Relay URL(s) — optional override (one per line)</span>
+        <textarea id="pref-vault-relays" rows="2" spellcheck="false"
+                  placeholder="Leave blank to use your enabled Write relays above, or enter e.g. wss://relay.example.com"></textarea>
+        <span class="xr-opt__hint">
+          A private relay you control (with NIP-42 auth or pubkey allowlist) is ideal for
+          fast, reliable, unbounded personal library storage.
+        </span>
+      </label>
+      <label class="xr-opt__field xr-opt__field--inline">
+        <input type="checkbox" id="pref-vault-source-docs" checked />
+        <span>Include original PDFs, EPUBs, and figures (AES-256-GCM encrypted via Blossom)</span>
+      </label>
+      <label class="xr-opt__field">
+        <span class="xr-opt__label">Vault Blossom Server URL(s) — optional override (one per line)</span>
+        <textarea id="pref-vault-blossom" rows="2" spellcheck="false"
+                  placeholder="Leave blank to inherit your enabled Blossom servers above, or enter e.g. https://blossom.example.com"></textarea>
+        <span class="xr-opt__hint">
+          Files are encrypted with random per-document AES-256-GCM keys before upload, so even
+          a Blossom server sees only opaque ciphertext blobs.
+        </span>
+      </label>
+      <label class="xr-opt__field xr-opt__field--inline">
+        <input type="checkbox" id="pref-vault-settings" checked />
+        <span>Sync non-secret settings (relays, feature flags, Blossom servers, model choices)</span>
+      </label>
+      <div class="xr-opt__actions" style="flex-wrap:wrap">
+        <button class="xr-opt__btn xr-opt__btn--primary" id="vault-save" type="button">Save Vault settings</button>
+        <button class="xr-opt__btn" id="vault-probe" type="button" title="Check relays for an existing encrypted Cloud Vault and preview item counts">Check Vault on relay</button>
+        <button class="xr-opt__btn" id="vault-sync-now" type="button" title="Pull remote updates and push local changes now">Sync now</button>
+        <button class="xr-opt__btn" id="vault-force-push" type="button" title="Re-upload your entire local library to the configured Vault relays and Blossom server">Full upload</button>
+        <button class="xr-opt__btn" id="vault-restore-merge" type="button" title="Preview and safely merge remote Vault items into this machine">Merge from Vault…</button>
+        <button class="xr-opt__btn xr-opt__btn--danger" id="vault-restore-replace" type="button" title="Preview and replace this machine's local library with the remote Vault">Full restore…</button>
+      </div>
+      <div style="margin-top:8px">
+        <span class="xr-opt__status" id="vault-action-status" aria-live="polite"></span>
+      </div>
     </section>
 
     <!-- ====== SIGNING ====== -->
@@ -192,6 +263,7 @@
           <button class="xr-opt__btn" id="local-export-copy">Copy</button>
         </div>
         <span class="xr-opt__status" id="local-status"></span>
+        <div id="local-vault-detected" class="xr-opt__banner" style="display:none; margin-top:10px" aria-live="polite"></div>
         <p class="xr-opt__hint" style="margin-top:10px">
           This is the single root identity for your archive: your captures,
           primary-signed entity records (<code>kind 30071</code>), encrypted

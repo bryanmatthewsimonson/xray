@@ -31,6 +31,8 @@ import { respondLlmJob, fromExtensionPage } from './llm-jobs.js';
 import { respondBlossom } from './blossom-handlers.js';
 import { respondJev } from './jev-handlers.js';
 import { respondRag } from './rag-handlers.js';
+import { respondVault, initVaultBackground } from './vault-handlers.js';
+initVaultBackground();
 import { respondLlmModels } from './llm-models.js';
 import { handleOverlayMessage } from './overlay.js';
 import { putSessionArticle } from '../shared/session-articles.js';
@@ -1369,6 +1371,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message.type === 'xray:rag:config' || message.type === 'xray:rag:embed' || message.type === 'xray:rag:rerank' || message.type === 'xray:rag:detect') {
         return respondRag(message.type.slice(9), message, sendResponse, sender);
     }
+    if (message.type === 'xray:vault:status' || message.type === 'xray:vault:saveConfig' || message.type === 'xray:vault:probe' || message.type === 'xray:vault:sync' || message.type === 'xray:vault:restore' || message.type === 'xray:vault:notifyDirty') { return respondVault(message.type.slice(11), message, sendResponse, sender); }
 
     // Inline & YouTube overlay + Circle Sync + Doorbell handlers.
     if (message.type === 'xray:overlay:lookup'

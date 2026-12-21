@@ -460,3 +460,192 @@ test('listLocalArtifacts itemizes never-published records with labels + urls', a
     const counts = await countLocalOnly();
     assert.equal(counts.total, items.length);
 });
+
+// ------------------------------------------------------------------
+// Phase 3 reconciliation bug fixes (2026-12-19)
+// ------------------------------------------------------------------
+
+test('listLocalArtifacts skips foreign entities, foreign incorporated claims, and legacy NAC inline claims', async () => {
+    const { listLocalArtifacts } = await import('../src/portal/reconcile.js');
+    _stateStore.clear();
+    await Storage.set('entities', {
+        entity_foreign00000001: {
+            id: 'entity_foreign00000001',
+            name: 'Adopted Foreign Entity',
+            type: 'person',
+            foreign_pubkey: PK_B,
+            created: 100
+        },
+        entity_owned0000000002: {
+            id: 'entity_owned0000000002',
+            name: 'My Own Draft Entity',
+            type: 'person',
+            keyName: 'entity:entity_owned0000000002',
+            created: 110
+        }
+    });
+    await Storage.set('article_claims', {
+        claim_foreign_inc0001: {
+            id: 'claim_foreign_inc0001',
+            text: 'Incorporated foreign claim',
+            source_url: 'https://example.com/foreign',
+            suggested_by: `nostr:${PK_B}`,
+            created: 100
+        },
+        claim_legacy_nac00001: {
+            id: 'claim_legacy_nac00001',
+            text: 'Legacy NAC inline article claim',
+            source_url: 'https://example.com/nac',
+            legacy_article_event_id: EV('7'),
+            publishedAt: null,
+            publishedEventId: null,
+            created: 105
+        },
+        claim_own_draft000001: {
+            id: 'claim_own_draft000001',
+            text: 'Genuine local draft claim',
+            source_url: 'https://example.com/draft',
+            created: 120
+        }
+    });
+
+    const artifacts = await listLocalArtifacts();
+    const entityIds = artifacts.filter((a) => a.type === 'entity').map((a) => a.id);
+    const claimIds = artifacts.filter((a) => a.type === 'claim').map((a) => a.id);
+
+    assert.deepEqual(entityIds, ['entity_owned0000000002'], 'foreign entity never counted as unpublished');
+    assert.deepEqual(claimIds, ['claim_own_draft000001'], 'foreign incorporated and legacy NAC claims never counted as unpublished');
+});
+
+test('listLocalArtifacts excludes unstamped local items that already exist on relays', async () => {
+    const { listLocalArtifacts, countLocalOnly } = await import('../src/portal/reconcile.js');
+    _stateStore.clear();
+    await Storage.set('article_claims', {
+        claim_on_relay_unstamped: {
+            id: 'claim_on_relay_unstamped',
+            text: 'Present on relay but unstamped locally',
+            source_url: 'https://example.com/a',
+            created: 100
+        },
+        claim_truly_local_only: {
+            id: 'claim_truly_local_only',
+            text: 'Truly never published',
+            source_url: 'https://example.com/b',
+            created: 110
+        }
+    });
+    await saveArticle({
+        article: { url: 'https://example.com/synced-article?utm_source=feed', title: 'Synced Article' },
+        publishedToRelay: false,
+        publishedEventId: null
+    });
+
+    const relayItems = [
+        item(EV('1'), 30040, PK_A, { d: 'claim_on_relay_unstamped' }),
+        {
+            id: EV('2'),
+            kind: 30023,
+            url: 'https://example.com/synced-article',
+            event: {
+                id: EV('2'),
+                kind: 30023,
+                pubkey: PK_A,
+                created_at: 1000,
+                tags: [['d', '0000000000000001'], ['r', 'https://example.com/synced-article?utm_medium=social']],
+                content: ''
+            },
+            relays: ['wss://relay.example']
+        }
+    ];
+
+    const artifacts = await listLocalArtifacts({ items: relayItems });
+    const claimIds = artifacts.filter((a) => a.type === 'claim').map((a) => a.id);
+    const articleUrls = artifacts.filter((a) => a.type === 'article').map((a) => a.url);
+
+    assert.deepEqual(claimIds, ['claim_truly_local_only']);
+    assert.ok(!articleUrls.includes('https://example.com/synced-article'),
+        'unstamped local article present on relays is not flagged as never published');
+
+    const counts = await countLocalOnly({ items: relayItems });
+    assert.equal(counts.claim, 1);
+});
+
+test('reconcile matches 30023 articles by normalized URL when raw vs normalized d-tags differ', () => {
+    const ledger = [{
+        source: 'article',
+        localId: 'normhash00000001',
+        url: 'https://example.com/story',
+        captureUrl: 'https://example.com/story?utm_source=newsletter',
+        label: 'The Story',
+        publishedEventId: EV('1'),
+        addrs: [`30023:${PK_A}:normhash00000001`]
+    }];
+    // Relay holds a republished 30023 whose d-tag hashed the raw URL with tracking params.
+    const items = [{
+        id: EV('9'),
+        kind: 30023,
+        url: 'https://example.com/story?utm_source=newsletter',
+        event: {
+            id: EV('9'),
+            kind: 30023,
+            pubkey: PK_A,
+            created_at: 2000,
+            tags: [['d', 'rawhash999999999'], ['r', 'https://example.com/story?utm_source=newsletter']],
+            content: ''
+        },
+        relays: ['wss://relay.example']
+    }];
+    const r = reconcile(ledger, items);
+    assert.deepEqual(r.summary, { ledgerPublished: 1, confirmed: 1, missing: 0, remoteOnly: 0 });
+    assert.equal(ledger[0].status, 'confirmed-version');
+    assert.equal(r.statusByEventId[EV('9')], 'confirmed');
+});
+
+test('loadLocalLedger unions active identity pubkeys for migrated 30062/30063/30064 records', async () => {
+    _stateStore.clear();
+    const { ForensicModel } = await import('../src/shared/forensic-model.js');
+    const { TruthAdjudicationModel, VerdictModel } = await import('../src/shared/truth-adjudication-model.js');
+    const { IntegrityModel } = await import('../src/shared/integrity-model.js');
+    const { ClaimModel } = await import('../src/shared/claim-model.js');
+
+    const finding = await ForensicModel.create({
+        subject_ref: { entity_id: 'entity_x', label: 'Subject' },
+        maneuver: 'omission',
+        role: 'official',
+        anchors: [{ quote: 'verbatim quote', source_ref: { url: 'https://example.com/f' } }],
+        counter_note: 'counter'
+    });
+    await ForensicModel.markPublished(finding.id, EV('a'), PK_B, 'finding_dtag_16ch');
+
+    const claim = await ClaimModel.create({ text: 'Claim text.', source_url: 'https://example.com/v', about: ['entity_x'] });
+    const prop = await TruthAdjudicationModel.create({
+        claim_id: claim.id, proposition_class: 'event-fact',
+        resolution_criteria: { criteria: 'Record.' }, subject_role: 'enacted'
+    });
+    const verdict = await VerdictModel.create({
+        proposition_id: prop.id, verdict: 'insufficient-evidence', caveats: ['thin']
+    });
+    await VerdictModel.markPublished(verdict.id, EV('b'), PK_B, 'verdict_mig_16ch');
+
+    const wordClaim = await ClaimModel.create({ text: 'I promise to vote no.', source_url: 'https://example.com/w', about: ['entity_x'] });
+    const wordProp = await TruthAdjudicationModel.create({
+        claim_id: wordClaim.id, proposition_class: 'stated-commitment',
+        resolution_criteria: { criteria: 'Recording.' }, subject_role: 'stated'
+    });
+    const integ = await IntegrityModel.create({
+        word_proposition_id: wordProp.id, deed_proposition_ids: [prop.id],
+        match: 'broken', evidence_for: [{ quote: 'Roll-call.' }], caveats: ['one']
+    });
+    await IntegrityModel.markPublished(integ.id, EV('c'), PK_B, 'integ_mig_16char');
+
+    // Active resolved identity is PK_A while records remember old PK_B.
+    const ledger = await loadLocalLedger({ pubkeys: [PK_A] });
+    const fEntry = ledger.find((e) => e.source === 'finding');
+    const vEntry = ledger.find((e) => e.source === 'verdict');
+    const iEntry = ledger.find((e) => e.source === 'integrity');
+
+    assert.ok(fEntry.addrs.includes(`30062:${PK_A}:finding_dtag_16ch`) && fEntry.addrs.includes(`30062:${PK_B}:finding_dtag_16ch`));
+    assert.ok(vEntry.addrs.includes(`30063:${PK_A}:verdict_mig_16ch`) && vEntry.addrs.includes(`30063:${PK_B}:verdict_mig_16ch`));
+    assert.ok(iEntry.addrs.includes(`30064:${PK_A}:integ_mig_16char`) && iEntry.addrs.includes(`30064:${PK_B}:integ_mig_16char`));
+});
+
