@@ -789,6 +789,26 @@ export const EventBuilder = {
     };
   },
 
+  // Build kind 30078 encrypted personal Cloud Vault record event (NIP-78).
+  // `dTag` is an opaque hash/slot identifier (`xray-vault:manifest`,
+  // `xray-vault:s:<hash>`, `xray-vault:r:<hash>`, `xray-vault:b:<hash>`,
+  // or `:p<i>` for chunks) so relays never learn URLs, titles, or store names.
+  buildVaultEvent: (dTag, encryptedContent, userPubkey, { createdAt } = {}) => {
+    if (!dTag || typeof dTag !== 'string') throw new Error('buildVaultEvent: dTag required');
+    return {
+      kind: 30078,
+      pubkey: userPubkey || '',
+      created_at: Number.isFinite(createdAt) ? Math.floor(createdAt) : Math.floor(Date.now() / 1000),
+      tags: [
+        ['d', dTag],
+        ['client', 'xray'],
+        ['L', 'xray/vault'],
+        ['l', 'v1', 'xray/vault']
+      ],
+      content: typeof encryptedContent === 'string' ? encryptedContent : ''
+    };
+  },
+
   // Build a NIP-42 client authentication event (kind 22242). Ephemeral
   // relay-handshake frame — sent via `["AUTH", signedEvent]`, never
   // broadcast as `["EVENT", ...]` and never journaled.

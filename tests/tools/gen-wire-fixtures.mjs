@@ -81,6 +81,7 @@ const ES = await import('../../src/shared/entity-sync.js');
 const PA = await import('../../src/shared/identity/platform-account.js');
 const BL = await import('../../src/shared/blossom.js');
 const AT = await import('../../src/shared/atom-builders.js');
+const VS = await import('../../src/shared/vault-sync.js');
 
 export const GENERATOR = 'tests/tools/gen-wire-fixtures.mjs';
 export const FIXTURE_DIR = join(REPO_ROOT, 'tests', 'fixtures', 'wire');
@@ -320,6 +321,49 @@ export const SPECS = [
             let ct = pinned && pinned.content;
             if (!ct || (await Crypto.nip44Decrypt(ct, convKey)) !== plaintext) ct = await Crypto.nip44Encrypt(plaintext, convKey);
             return setTime(EventBuilder.buildEntitySyncEvent(i.entityId, ct, i.entityType, i.userPubkey), createdAt);
+        },
+        async stillCurrent(pinnedEvent, fresh) { return pinnedEvent.content === fresh.content && JSON.stringify(pinnedEvent.tags) === JSON.stringify(fresh.tags); }
+    },
+    {
+        kind: 30078, shape: 'vault-record', signer: 'TV1', rebuild: 'verify-only',
+        builder: { module: 'src/shared/event-builder.js', fn: 'EventBuilder.buildVaultEvent (payload: vault-sync.js encodeVaultRecordEvents)' },
+        notes: 'Personal encrypted Cloud Vault record (NIP-78 kind 30078, L=xray/vault, l=v1). Content is NIP-44 v2 ciphertext '
+            + '(random nonce — pinned once) of a gzip-compressed base64 chunk envelope under the TV1<->TV1 self conversation key.',
+        inputs: {
+            dTag: 'xray-vault:s:0123456789abcdef01234567',
+            recordKey: 'storage:page_notes',
+            userPubkey: TV1.pubkey,
+            envelope: {
+                v: 1,
+                t: 'record',
+                k: 'storage:page_notes',
+                updatedAt: T,
+                data: {
+                    key: 'page_notes',
+                    value: JSON.stringify({
+                        note_1: { id: 'note_1', url: `${ORIGIN}/article`, text: 'Private draft note.' }
+                    })
+                }
+            }
+        },
+        async build(i, createdAt, pinned) {
+            const convKey = await syncConversationKey();
+            if (pinned && pinned.content) {
+                const dec = await VS.decodeVaultEvents([pinned], convKey);
+                const rec = dec.records.get(i.recordKey);
+                if (rec && JSON.stringify(rec.data) === JSON.stringify(i.envelope.data)) {
+                    return setTime(EventBuilder.buildVaultEvent(i.dTag, pinned.content, i.userPubkey, { createdAt }), createdAt);
+                }
+            }
+            const { events } = await VS.encodeVaultRecordEvents({
+                dTag: i.dTag,
+                envelope: i.envelope,
+                pubkey: i.userPubkey,
+                privateKey: TV1.privateKey,
+                convKey,
+                createdAt
+            });
+            return setTime(EventBuilder.buildVaultEvent(i.dTag, events[0].content, i.userPubkey, { createdAt }), createdAt);
         },
         async stillCurrent(pinnedEvent, fresh) { return pinnedEvent.content === fresh.content && JSON.stringify(pinnedEvent.tags) === JSON.stringify(fresh.tags); }
     },

@@ -1,13 +1,13 @@
 {
-  "//": "Bundle-size budget (scripts/check-bundle-budget.mjs). Ceilings = size measured + 5% per bundle, rounded up to the next KiB; total = measured sum + 3%. Updated 2026-12-19 for Phase 2 Attributed Quotes (kind 30073) + Portal Quotes tab + Reader Atoms panel.",
+  "//": "Bundle-size budget (scripts/check-bundle-budget.mjs). Ceilings = size measured + 5% per bundle, rounded up to the next KiB; total = measured sum + 3%. Updated 2026-12-19 for Encrypted Cloud Vault sync + Quotes/Questions.",
   "bundles": {
     "dist/api-interceptor.bundle.js": {
       "measured": 5104,
       "ceiling": 6144
     },
     "dist/background.bundle.js": {
-      "measured": 1238639,
-      "ceiling": 1301504
+      "measured": 1380761,
+      "ceiling": 1449984
     },
     "dist/content.bundle.js": {
       "measured": 509683,
@@ -34,8 +34,8 @@
       "ceiling": 2475008
     },
     "dist/portal.bundle.js": {
-      "measured": 1883275,
-      "ceiling": 1978368
+      "measured": 2002575,
+      "ceiling": 2103296
     },
     "dist/reader.bundle.js": {
       "measured": 1625630,
@@ -47,7 +47,7 @@
     }
   },
   "total": {
-    "measured": 10496456,
-    "ceiling": 10811392
+    "measured": 10757878,
+    "ceiling": 11080704
   }
 }

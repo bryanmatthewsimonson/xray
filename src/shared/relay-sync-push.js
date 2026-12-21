@@ -34,7 +34,7 @@ import { EvidenceLinker } from './evidence-linker.js';
 import { ForensicModel } from './forensic-model.js';
 import { TruthAdjudicationModel, VerdictModel } from './truth-adjudication-model.js';
 import { IntegrityModel } from './integrity-model.js';
-import { listArticles, saveArticle } from './archive-cache.js';
+import { listArticles, saveArticle, getArticle } from './archive-cache.js';
 import { archivedDraftIsCanonical, archivedDraftSource } from './archive-draft.js';
 import { makeClaimRefCanonicalizer } from './claim-ref.js';
 import { claimWireInfo } from './assessment-publish.js';
@@ -1010,6 +1010,131 @@ async function buildSignedEntitySyncItem(item, syncKey, convKey) {
     return null;
 }
 
+/**
+ * Keep local publish ledgers in sync when Bucket 1 single-pubkey migration
+ * re-signs an older event onto `userPubkey`. Covers every ledgered kind so
+ * Portal reconciliation immediately confirms migrated items instead of
+ * flagging stale old event IDs or old pubkeys.
+ */
+async function syncMigratedLocalLedger(signedMig, oldEvent, articleUrl, userPubkey) {
+    if (!signedMig || !signedMig.id) return;
+    const tagVal = (ev, name) => {
+        if (!ev || !Array.isArray(ev.tags)) return null;
+        for (const t of ev.tags) {
+            if (Array.isArray(t) && t[0] === name && typeof t[1] === 'string' && t[1]) return t[1];
+        }
+        return null;
+    };
+    const k = signedMig.kind;
+    const dTag = tagVal(signedMig, 'd');
+    const oldId = oldEvent && oldEvent.id;
+
+    if (k === 30040) {
+        if (dTag) await ClaimModel.markPublished(dTag, signedMig.id, userPubkey);
+        return;
+    }
+    if (k === 30073) {
+        if (dTag) await QuoteModel.markPublished(dTag, signedMig.id, userPubkey);
+        return;
+    }
+    if (k === 30072) {
+        if (dTag) await QuestionModel.markPublished(dTag, signedMig.id, userPubkey);
+        return;
+    }
+    if (k === 30071) {
+        if (dTag) await EntityModel.markPublished(dTag, signedMig.id);
+        return;
+    }
+    if (k === 30023) {
+        const urlCandidate = articleUrl || tagVal(signedMig, 'r') || tagVal(signedMig, 'url') || tagVal(oldEvent, 'r');
+        let rec = urlCandidate ? await getArticle(urlCandidate).catch(() => null) : null;
+        if (!rec && oldId) {
+            const all = await listArticles().catch(() => []);
+            rec = all.find((r) => r && r.publishedEventId === oldId) || null;
+        }
+        if (rec && rec.article) {
+            await saveArticle({
+                article: rec.article,
+                source: rec.source || 'capture',
+                publishedToRelay: true,
+                publishedEventId: signedMig.id
+            });
+        }
+        return;
+    }
+    if (k === 30054 && oldId) {
+        const all = await AssessmentModel.getAll().catch(() => ({}));
+        for (const a of Object.values(all || {})) {
+            if (a && a.publishedEventId === oldId) await AssessmentModel.markPublished(a.id, signedMig.id);
+        }
+        return;
+    }
+    if (k === 30055 && oldId) {
+        const all = await EvidenceLinker.getAll().catch(() => ({}));
+        for (const l of Object.values(all || {})) {
+            if (l && l.publishedEventId === oldId) await EvidenceLinker.markPublished(l.id, signedMig.id);
+        }
+        return;
+    }
+    if (k === 30062) {
+        const all = await ForensicModel.getAll().catch(() => ({}));
+        for (const f of Object.values(all || {})) {
+            if (f && ((oldId && f.publishedEventId === oldId) || (dTag && f.publishedDTag === dTag))) {
+                await ForensicModel.markPublished(f.id, signedMig.id, userPubkey, dTag || f.publishedDTag);
+            }
+        }
+        return;
+    }
+    if (k === 30063) {
+        const all = await VerdictModel.list().catch(() => []);
+        for (const v of (all || [])) {
+            if (v && ((oldId && v.publishedEventId === oldId) || (dTag && v.publishedDTag === dTag))) {
+                await VerdictModel.markPublished(v.id, signedMig.id, userPubkey, dTag || v.publishedDTag);
+            }
+        }
+        return;
+    }
+    if (k === 30064) {
+        const all = await IntegrityModel.list().catch(() => []);
+        for (const f of (all || [])) {
+            if (f && ((oldId && f.publishedEventId === oldId) || (dTag && f.publishedDTag === dTag))) {
+                await IntegrityModel.markPublished(f.id, signedMig.id, userPubkey, dTag || f.publishedDTag);
+            }
+        }
+        return;
+    }
+    if (k === 30058) {
+        const all = await listPredictions().catch(() => []);
+        for (const p of (all || [])) {
+            const pd = 'pred:' + String(p && p.id || '').slice('pred_'.length);
+            if (p && ((oldId && p.publishedEventId === oldId) || (dTag && pd === dTag))) {
+                await PredictionModel.markPublished(p.id, signedMig.id, userPubkey);
+            }
+        }
+        return;
+    }
+    if (k === 30059) {
+        const all = await listResolutions().catch(() => []);
+        for (const r of (all || [])) {
+            const rd = 'res:' + String(r && r.id || '').slice('res_'.length);
+            if (r && ((oldId && r.publishedEventId === oldId) || (dTag && rd === dTag))) {
+                await ResolutionModel.markPublished(r.id, signedMig.id, userPubkey);
+            }
+        }
+        return;
+    }
+    if ((k === 30056 || k === 30057) && oldId) {
+        const runs = await listRuns().catch(() => []);
+        for (const run of (runs || [])) {
+            for (const [eventKey, mark] of Object.entries((run && run.events) || {})) {
+                if (mark && mark.publishedEventId === oldId) {
+                    await AuditRunModel.markEventPublished(run.id, eventKey, signedMig.id, userPubkey);
+                }
+            }
+        }
+    }
+}
+
 async function sleep(ms) {
     if (ms > 0) await new Promise((r) => setTimeout(r, ms));
 }
@@ -1322,11 +1447,7 @@ export async function executeRelayPush(plan, {
                     summary.processed++;
                     if (res.status === 'confirmed') {
                         summary.confirmed++;
-                        // Keep local claim ledger in sync when a claim migrates to activePubkey.
-                        if (signedMig.kind === 30040) {
-                            const dTag = ((signedMig.tags || []).find((t) => Array.isArray(t) && t[0] === 'd') || [])[1];
-                            if (dTag) await ClaimModel.markPublished(dTag, signedMig.id, userPubkey).catch(() => {});
-                        }
+                        await syncMigratedLocalLedger(signedMig, item.event, item.articleUrl, userPubkey).catch(() => {});
                     } else if (res.status === 'assumed') summary.assumed++;
                     else recordFailure(item, res.error, res.retryable, signedMig);
                     emit(item.label);

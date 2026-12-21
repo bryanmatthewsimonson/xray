@@ -2104,3 +2104,59 @@ button.xr-badge--case { cursor: pointer; background: transparent; }
   color: var(--xr-text);
   resize: vertical;
 }
+
+/* ---------------- Cloud Vault status strip ---------------- */
+
+.xr-portal__vault {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 7px 16px;
+  background: var(--xr-surface);
+  border-bottom: 1px solid var(--xr-border);
+  font-size: 12.5px;
+}
+
+.xr-vault-strip__left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--xr-text);
+}
+
+.xr-vault-strip__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: var(--xr-text-dim);
+}
+
+.xr-vault-strip__dot--ok { background: var(--xr-success); }
+.xr-vault-strip__dot--pending,
+.xr-vault-strip__dot--busy { background: var(--xr-warning); }
+.xr-vault-strip__dot--error { background: var(--xr-danger); }
+
+.xr-vault-strip__text {
+  color: var(--xr-text);
+}
+
+.xr-vault-strip__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.xr-vault-strip__btn {
+  padding: 3px 9px;
+  font-size: 12px;
+}
+
+.xr-recon__vault-note {
+  margin-top: 4px;
+  color: var(--xr-text-dim);
+}

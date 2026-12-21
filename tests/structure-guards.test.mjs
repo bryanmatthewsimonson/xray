@@ -309,6 +309,8 @@ const HANDLERS_BACKGROUND = [
     'xray:jev:detect-sponsors',                              // Slice J.5 SponsorBlock + Jev sponsor detection
     'xray:jev:cleanup-scan', 'xray:jev:vision-triage',       // Slice J.6 ad/boilerplate cleanup & Vision pre-triage
     'xray:rag:config', 'xray:rag:embed', 'xray:rag:rerank', 'xray:rag:detect',  // Local Hybrid RAG (embeddings + J.7 rerank + Jev quote/question detect)
+    'xray:vault:status', 'xray:vault:saveConfig', 'xray:vault:probe',
+    'xray:vault:sync', 'xray:vault:restore', 'xray:vault:notifyDirty',   // Encrypted Cloud Vault sync
     'xray:overlay:lookup', 'xray:overlay:card', 'xray:overlay:pull',
     'xray:overlay:incorporate', 'xray:overlay:note:save', 'xray:overlay:note:delete',
     'xray:overlay:openInSidePanel', 'xray:overlay:openReader', 'xray:overlay:syncCircle'
@@ -338,7 +340,8 @@ const NON_MESSAGE_LITERALS = [
     'xray:toggle',                       // COMMAND ID — manifest.json; compared at background/index.js:1405
     'xray:llm-job',                      // local prefix — shared/llm-jobs.js:51 (#374 LLM job records)
     'xray:blossom:servers', 'xray:blossom:quality', 'xray:blossom:job',   // shared/blossom.js (Slice B.1 Blossom archiving)
-    'xray:jev:key', 'xray:jev:model', 'xray:jev:auto_triage', 'xray:jev:triage-cache'   // shared/jev-config.js (Slices J.1–J.2)
+    'xray:jev:key', 'xray:jev:model', 'xray:jev:auto_triage', 'xray:jev:triage-cache',   // shared/jev-config.js (Slices J.1–J.2)
+    'xray:vault:config', 'xray:vault:state', 'xray:vault:periodic', 'xray:vault:debounce' // shared/vault-keys.js (Cloud Vault)
 ];
 const HANDLERS = new Set([...HANDLERS_BACKGROUND, ...HANDLERS_CONTENT]);
 const LITERAL_RX = /xray:[A-Za-z0-9:_.-]+/g;
