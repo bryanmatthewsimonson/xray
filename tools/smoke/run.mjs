@@ -1,6 +1,6 @@
 // The browser smoke runner — `npm run smoke`.
 //
-//   node tools/smoke/run.mjs [--only=pages,ma6] [--advisory=ma6]
+//   node tools/smoke/run.mjs [--only=pages,library,ma6] [--advisory=ma6]
 //
 // Runs each scenario in its own PROCESS GROUP with a hard timeout: on
 // expiry the group gets SIGTERM (Playwright closes the browser if it
@@ -34,14 +34,15 @@ import { join } from 'node:path';
 import { assertBuilt, ensureOut, SMOKE_DIR, sweepProfiles, sweepSeeds } from './lib/browser.mjs';
 
 const SCENARIOS = [
-    { id: 'pages', file: 'pages.mjs',    timeoutMs: 90_000 },
+    { id: 'pages', file: 'pages.mjs',    timeoutMs: 75_000 },
+    { id: 'library', file: 'library-walk.mjs', timeoutMs: 30_000 },
     { id: 'ma6',   file: 'ma6-walk.mjs', timeoutMs: 180_000 }
 ];
 const BUDGET_MS = 300_000;
 const GRACE_MS = 5_000;
 
 const usage = (msg) => {
-    console.error(`${msg}\nusage: node tools/smoke/run.mjs [--only=pages,ma6] [--advisory=ma6]\n`
+    console.error(`${msg}\nusage: node tools/smoke/run.mjs [--only=pages,library,ma6] [--advisory=ma6]\n`
         + `known scenarios: ${SCENARIOS.map((s) => s.id).join(', ')}`);
     process.exit(2);
 };

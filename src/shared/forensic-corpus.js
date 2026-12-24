@@ -127,7 +127,7 @@ export function buildForensicCorpusUserPrompt(bundle) {
     return `${bundle}\n\nPropose behavioral findings via the tool.`;
 }
 
-const INTENT_WORDS = /\b(lying|liar|lied|deceiv|dishonest|bad faith|intends? to mislead|deliberately false)\b/i;
+export const INTENT_WORDS = /\b(lying|liar|lied|deceiv|dishonest|bad faith|intends? to mislead|deliberately false)\b/i;
 
 /**
  * The firewall. Grounds every anchor against the subject's STORED

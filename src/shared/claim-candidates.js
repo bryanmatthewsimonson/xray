@@ -16,8 +16,19 @@
 
 import { ClaimModel } from './claim-model.js';
 import { AssessmentModel } from './assessment-model.js';
-import { EntityModel } from './entity-model.js';
+import { EntityModel, canonicalIdOf } from './entity-model.js';
 import { makeClaimRefCanonicalizer } from './claim-ref.js';
+
+// Resolve only the claim's own attribution and subjects. Project membership
+// and people merely mentioned elsewhere in the article aren't evidence.
+export function claimContext(claim, entities) {
+    const entity = id => entities[canonicalIdOf(id, entities)];
+    return {
+        speakerId: entity(claim.source)?.id || '',
+        subjects: (claim.about || []).map(entity)
+            .filter(e => e?.name && e.type !== 'case').map(e => e.name)
+    };
+}
 
 /**
  * The one search haystack for a candidate — every picker filters over
@@ -69,7 +80,8 @@ export async function collectClaimCandidates({ exclude = [], extra = [] } = {}) 
     for (const c of Object.values(allClaims)) {
         pool.push({
             ref: c.id, text: c.text, quote: c.quote || '',
-            speaker: speakerOf(c.source),
+            anchor: c.anchor, articleHash: c.article_hash, created: c.created, isKey: c.is_key,
+            speaker: speakerOf(c.source), ...claimContext(c, entities),
             url: c.source_url, url_raw: c.source_url,
             origin: 'local', author_pubkey: null
         });
@@ -78,7 +90,7 @@ export async function collectClaimCandidates({ exclude = [], extra = [] } = {}) 
         const r = a.claim_ref || {};
         if (r.coord && !r.claim_id) {
             pool.push({
-                ref: r.coord, text: r.text, quote: '',
+                ref: r.coord, text: r.text, quote: '', eventId: r.event_id,
                 speaker: '',
                 url: r.url, url_raw: r.url_raw || r.url,
                 origin: 'assessed', author_pubkey: r.author_pubkey || null

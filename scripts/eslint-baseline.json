@@ -37,9 +37,6 @@
     "src/shared/article-pass.js": {
       "no-unused-vars": 1
     },
-    "src/shared/assess-modal.js": {
-      "no-unused-vars": 1
-    },
     "src/shared/audit/assemble.js": {
       "no-unused-vars": 1
     },

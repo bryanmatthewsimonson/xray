@@ -15,7 +15,7 @@
 // chrome.storage.local keys holding captured or authored CONTENT (and
 // its publish stamps), plus the per-entity key registry and the
 // portal's pasted viewer npubs. Extend when a new content store ships.
-export const WORKSPACE_CONTENT_KEYS = Object.freeze([
+export const WORKSPACE_CONTENT_KEYS = /* @__PURE__ */ Object.freeze([
     'entities',                 // entity records (keypairs joined from local_keys)
     'local_keys',               // per-entity keys + the xray:user sync key
     'article_claims',           // claims + their publish stamps
@@ -42,6 +42,9 @@ export const WORKSPACE_CONTENT_KEYS = Object.freeze([
     'case_hypotheses',          // Phase 26 hypothesis records
     'hypothesis_edges',         // Phase 26 claim→hypothesis edges
     'page_notes',               // Inline overlay local personal notes
+    'archive_bookmarks',        // Retain legacy Library bookmarks for private restore
+    'library_entries',          // Private project membership, crux history and retained Library entries
+    'library_comparisons',      // Private pins and cross-source comparison drafts
     'published_mentions'        // E4 mention-note idempotence ledger —
                                 // publish stamps for the archive's corpus
 ]);
@@ -57,8 +60,9 @@ export const WORKSPACE_DATABASES = Object.freeze([
 // Derived, rebuildable relay caches: never backed up, but cleared by
 // archive reset (2026-07-19 incident — an unscoped cache resurfaced
 // the previous project's entire corpus).
-export const DERIVED_CACHE_DATABASES = Object.freeze([
+export const DERIVED_CACHE_DATABASES = /* @__PURE__ */ Object.freeze([
     'xray-portal',              // portal event cache (portal-cache.js)
+    'xray-library',             // Research Library publications and cover thumbnails
     'xray-network',             // Phase 25 network cache
     'xray-context-index',       // Circle Sync URL/hash/coord context index
     'xray-rag-index'            // Local Hybrid RAG chunk + embedding index

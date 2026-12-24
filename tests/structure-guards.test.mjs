@@ -238,7 +238,7 @@ test('rule 2: bundle reach — nostr-client.js only in allowlisted bundles, neve
 // (`/\/p\//` reads as a line comment, `/"/g` as a string); every extra
 // hit was verified by eye as a real `document.`/`window.` reference.
 const DOM_RX = /(?<![\w$.])(document|window)\s*[.[]|(?<![\w$.])globalThis\s*\.\s*(document|window)\b|(?<![\w$.])(document|window)\s*(?:\?\.|instanceof|===|!==|==|!=)|typeof\s+(document|window)\b/g;
-const SURFACES = ['content', 'background', 'options', 'sidepanel', 'reader', 'portal', 'network', 'overlay'];
+const SURFACES = ['content', 'background', 'options', 'sidepanel', 'reader', 'portal', 'library', 'network', 'overlay'];
 const DOM_ALLOW = {
     'src/shared/content-detector.js':            { maxCount: 31, allowedBundles: ['content'] },          // URL+DOM detection (:9-10, :60-62, :100-151)
     'src/shared/content-extractor.js':           { maxCount: 52, allowedBundles: SURFACES },             // LATENT: DOM readers (:145-:1431) bundled into the worker via event-builder.js:13 — split them out
@@ -246,8 +246,6 @@ const DOM_ALLOW = {
     'src/shared/forensic-modal.js':              { maxCount: 13, allowedBundles: ['reader'] },           // modal → shared/ui/ (ARCH-8)
     'src/shared/platforms/facebook.js':          { maxCount: 11, allowedBundles: ['content'] },
     'src/shared/platforms/twitter.js':           { maxCount: 11, allowedBundles: ['content'] },
-    'src/shared/assess-modal.js':                { maxCount: 10, allowedBundles: ['sidepanel', 'reader'] }, // modal → shared/ui/
-    'src/shared/adjudicate-modal.js':            { maxCount: 9,  allowedBundles: ['reader'] },           // modal → shared/ui/
     'src/shared/platforms/substack.js':          { maxCount: 8,  allowedBundles: ['content'] },
     'src/shared/integrity-modal.js':             { maxCount: 7,  allowedBundles: ['reader'] },           // modal → shared/ui/
     'src/shared/platforms/instagram.js':         { maxCount: 7,  allowedBundles: ['content'] },
@@ -255,10 +253,8 @@ const DOM_ALLOW = {
     'src/shared/platforms/tiktok.js':            { maxCount: 5,  allowedBundles: ['content'] },
     'src/shared/api-hook-buffer.js':             { maxCount: 4,  allowedBundles: ['content'] },          // postMessage bridge (:35-77)
     'src/shared/platforms/comment-extractor.js': { maxCount: 3,  allowedBundles: ['content'] },
-    'src/shared/metadata/anchor-capture.js':     { maxCount: 2,  allowedBundles: ['sidepanel', 'reader'] }, // typeof-guarded (:199)
-    'src/shared/quote-grounding.js':             { maxCount: 1,  allowedBundles: ['background', 'options', 'sidepanel', 'reader', 'portal'] }, // FALSE POSITIVE: local `const window` at :234 — rename it and drop this entry
     'src/shared/screenshot.js':                  { maxCount: 1,  allowedBundles: ['content', 'background'] }, // :63 devicePixelRatio, documented dual-context split
-    'src/shared/smoke-anchors.js':               { maxCount: 1,  allowedBundles: ['options', 'sidepanel', 'reader', 'portal', 'network', 'overlay'] }, // :29 try/catch no-op
+    'src/shared/smoke-anchors.js':               { maxCount: 1,  allowedBundles: ['options', 'sidepanel', 'reader', 'portal', 'library', 'network', 'overlay'] }, // :29 try/catch no-op
     'src/shared/utils.js':                       { maxCount: 2,  allowedBundles: SURFACES }              // :45 the `typeof document` worker guard + :53 escapeHtml's guarded createElement
 };
 
@@ -287,6 +283,7 @@ test('rule 3: DOM globals in src/shared — per-module count ceilings and bundle
 // Rule 4 — ARCH-3. The closed registry. Handlers are pinned as constants
 // AND re-derived from the dispatch chains, so a drift either way fails.
 const HANDLERS_BACKGROUND = [
+    'xray:library:publish',
     'xray:openEntities', 'xray:openPortal', 'xray:openNetwork', 'xray:openCaptureTips', 'xray:pdf:open',
     'xray:reader:open', 'xray:capture:getPubkey', 'xray:capture:publish', 'xray:llm:extract',
     'xray:audit:module', 'xray:llm:config', 'xray:llm:models', 'xray:lens:read', 'xray:vision:describe', 'xray:vision:config',
@@ -334,7 +331,7 @@ const NON_MESSAGE_LITERALS = [
     'xray:transcriber:port', 'xray:transcriber:token', 'xray:transcriber:engine',       // transcriber-client.js:23,24,31
     'xray:transcriber:assemblyai:key', 'xray:transcriber:deepgram:key',               // transcriber-client.js:32,33
     'xray:user',                         // portal/identity.js:34; sidepanel/index.js:51; backup.js:47,62,129
-    'xray:open-capture', 'xray:transcribe-capture', 'xray:open-entities', 'xray:open-portal',   // MENU_IDS background/index.js:76-83
+    'xray:open-capture', 'xray:transcribe-capture', 'xray:open-entities', 'xray:open-portal', 'xray:open-library',   // MENU_IDS background/index.js
     'xray:open-network', 'xray:open-pdf', 'xray:open-settings', 'xray:capture-tips', 'xray:separator-1', // :168
     'xray:platform-account:v1',          // KDF domain — shared/identity/platform-account.js:52
     'xray:toggle',                       // COMMAND ID — manifest.json; compared at background/index.js:1405
@@ -412,7 +409,7 @@ test('rule 4: message registry — two listeners, closed literal set, every send
 const LINE_CEILINGS = {
     'src/content/index.js': 282,   'src/background/index.js': 1888, 'src/options/index.js': 1983,
     'src/sidepanel/index.js': 2245, 'src/reader/index.js': 8263,    'src/portal/index.js': 1500,
-    'src/network/index.js': 836
+    'src/network/index.js': 836, 'src/library/index.js': 4
 };
 
 test('rule 5: surface ceilings — every surface index.js at or below today\'s line count', () => {

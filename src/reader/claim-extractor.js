@@ -806,8 +806,8 @@ export async function renderClaimsBar(claims) {
             </div>
             <div class="xr-claims__text" data-action="locate" title="Show this claim's passage in the article">${escapeHtml(c.text)}</div>
             ${quoteLine}
-            ${renderAssessmentBadges(assessment)}
-            ${adjudication ? renderAdjudicationBadges(adjudication.propositions, adjudication.activeVerdictByPropId) : ''}
+            ${renderAssessmentBadges(assessment, globalThis.document)}
+            ${adjudication ? renderAdjudicationBadges(adjudication.propositions, adjudication.activeVerdictByPropId, globalThis.document) : ''}
             ${aboutLine}
             ${sourceLine}
             ${linksBlock}
@@ -927,7 +927,7 @@ export function openOthersClaimsModal({ url, relays }) {
                 btn.addEventListener('click', async () => {
                     const ref = lastSeenForeignClaims()[Number(btn.dataset.fidx)];
                     if (!ref) return;
-                    const result = await openAssessModal({
+                    const result = await openAssessModal({ doc: document,
                         claimRef: { coord: ref.coord, url: ref.url, text: ref.text, event_id: ref.event_id, about_pubkeys: ref.about_pubkeys },
                         claimText: ref.text
                         // no anchorContext: the article DOM isn't this page's
@@ -1063,7 +1063,7 @@ function renderForeignClaim(event, assessMap, canon) {
         const aboutPubkeys = tags.filter((t) => t[0] === 'p' && t[3] === 'about').map((t) => t[1]);
         const idx = foreignClaimRefs.push({ coord, url, text, event_id: event.id || null, about_pubkeys: aboutPubkeys }) - 1;
         const existing = assessMap && canon ? assessMap.get(canon(coord)) : null;
-        badges = renderAssessmentBadges(existing);
+        badges = renderAssessmentBadges(existing, globalThis.document);
         assessBlock = `<button type="button" class="xr-claims__btn" data-action="assess-foreign" data-fidx="${idx}"
                           title="${existing ? 'Edit your assessment' : 'Assess this claim'}">${existing ? '⚖✓' : '⚖'}</button>`;
     }

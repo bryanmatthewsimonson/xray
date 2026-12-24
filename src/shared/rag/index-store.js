@@ -157,6 +157,33 @@ export async function loadVectorsForModel(embedModel) {
     return { vectors, fingerprints };
 }
 
+// Compare can reuse a precomputed claim embedding. Never index, contact
+// a provider or load the corpus of article paragraphs for this lookup.
+export async function cachedClaimVectors(claimId) {
+    const db = await openRagDb();
+    const tx = db.transaction([RAG_CHUNKS_STORE, RAG_VECTORS_STORE], 'readonly');
+    const chunks = tx.objectStore(RAG_CHUNKS_STORE);
+    const vectors = tx.objectStore(RAG_VECTORS_STORE);
+    const id = 'claim:' + claimId + '#0';
+    const [seed, models] = await Promise.all([
+        req(chunks.get(id)), req(vectors.index('byChunkId').getAll(id))
+    ]);
+    const model = models.filter(m => m.fingerprint && m.fingerprint === seed?.fingerprint)
+        .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    if (!model) return [];
+    const prefix = model.embedModel + ':claim';
+    const [claims, cached] = await Promise.all([
+        req(chunks.index('byKind').getAll('claim')),
+        req(vectors.getAll(IDBKeyRange.bound(prefix + ':', prefix + ';', false, true)))
+    ]);
+    const byId = new Map(claims.map(c => [c.chunkId, c]));
+    return cached.flatMap(v => {
+        const chunk = byId.get(v.chunkId);
+        return chunk && v.embedModel === model.embedModel && v.fingerprint === chunk.fingerprint
+            ? [{ chunk, vector: v.vector }] : [];
+    });
+}
+
 /**
  * Persist a batch of computed embedding vectors for one `embedModel`.
  *

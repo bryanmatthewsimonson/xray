@@ -14,6 +14,7 @@
       <div class="xr-opt__quick">
         <button class="xr-opt__btn" id="qa-toggle-capture" title="Capture the active tab and open it in the reader">Capture Page</button>
         <button class="xr-opt__btn" id="qa-open-entities" title="Open the entity browser sidepanel">Entity Browser</button>
+        <button class="xr-opt__btn" id="qa-open-library">Research Library</button>
         <button class="xr-opt__btn" id="qa-open-portal" title="Open My Archive — everything you've published to NOSTR">My Archive</button>
         <button class="xr-opt__btn" id="qa-open-network" title="Open the Network page — follow researchers and read their published work" hidden>Network</button>
         <button class="xr-opt__btn" id="qa-capture-tips" title="Capture guide on GitHub">Capture tips</button>
@@ -426,9 +427,10 @@
         records, and the signed-event journal. Restoring it on a fresh
         install brings the whole extension back. It contains private
         keys — treat the file like an nsec and never send it to anyone.
-        The <strong>shareable copy</strong> is the file to give a
-        colleague: the same content with every private key left out —
-        they bring it in with Import &amp; merge. (Their X-Ray must be
+        The <strong>shareable copy</strong> omits private keys, Library
+        bookmarks, private project notes, questions, pins and comparisons. It still
+        includes captures and page notes. A colleague can use Import
+        &amp; merge to open it. (Their X-Ray must be
         from 2026-08-10 or later — older versions don't know this file
         kind and their Restore button would treat it as a full backup.)
         API credentials (the LLM key, TypeSafe Jev key, cloud transcription keys,
@@ -487,7 +489,8 @@
         <span>Publish assessments &amp; claim links to relays</span>
       </label>
       <p class="xr-opt__hint" style="margin-top:-8px">
-        Off by default. When on, the reader's Publish batch also emits your
+        Off by default. Turn this on to publish individual claim connections
+        from Compare in Research Library. The reader's Publish batch also emits your
         judgments — kind-30054 assessments (stance + labels + rationale),
         kind-30055 claim links, and a one-time kind-1985 label mirror per
         labeled assessment — signed by your publishing identity and
@@ -1013,12 +1016,15 @@
         <span>Enable "Analyze corpus" on the case dashboard (LLM brief + proposals)</span>
       </label>
       <p class="xr-opt__hint" style="margin-top:-8px">
-        Off by default. Requires LLM assist <strong>and</strong> an Anthropic
-        API key (same key field above). When on, a case's portal dashboard
+        Off by default. Requires LLM assist <strong>and</strong> a key for the
+        selected provider. Research Library’s <strong>Investigate</strong>
+        sends the claims and verified quotations shown in the preview, with
+        their attribution, when you choose <strong>Run investigation</strong>.
+        A case's portal dashboard also
         gains an <strong>Analyze corpus</strong> button that reads every member
         article — a summary, the positions present, the cruxes of disagreement,
         the claims the brief turns on, and reviewable cross-article proposals.
-        <strong>A run sends every member article's text to Anthropic</strong>
+        <strong>Analyze corpus sends every member article's text to the selected provider</strong>
         (one call per article, then one synthesis call), so it costs
         proportionally more than a single-article pass. The brief is stored
         locally and exportable; it carries no verdict or score. Proposals only

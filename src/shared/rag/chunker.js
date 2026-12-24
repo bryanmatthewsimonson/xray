@@ -528,17 +528,21 @@ export function chunkArticleRecord(rec, { entitiesById = {}, sponsorSegments = n
     return { doc, chunks };
 }
 
-/**
- * Index an authored `kind 30040` claim record as a single high-signal chunk.
- */
-export function chunkClaimRecord(claim, { entitiesById = {}, articleByUrl = {} } = {}) {
-    if (!claim || !claim.id) return null;
+export function claimChunkText(claim) {
     const textParts = [];
     if (claim.text) textParts.push(String(claim.text).trim());
     if (claim.quote && String(claim.quote).trim() !== String(claim.text || '').trim()) {
         textParts.push(`Quote: "${String(claim.quote).trim()}"`);
     }
-    const text = textParts.join('\n').trim();
+    return textParts.join('\n').trim();
+}
+
+/**
+ * Index an authored `kind 30040` claim record as a single high-signal chunk.
+ */
+export function chunkClaimRecord(claim, { entitiesById = {}, articleByUrl = {} } = {}) {
+    if (!claim || !claim.id) return null;
+    const text = claimChunkText(claim);
     if (!text) return null;
 
     const url = Utils.normalizeUrl(claim.source_url || '');

@@ -597,7 +597,7 @@ async function paintNetworkClaims(entity, events, byRelay) {
         btn.addEventListener('click', async () => {
             const ref = netClaimRefs[Number(btn.dataset.nidx)];
             if (!ref) return;
-            const result = await openAssessModal({
+            const result = await openAssessModal({ doc: document,
                 claimRef:  { coord: ref.coord, url: ref.url, text: ref.text, event_id: ref.event_id, about_pubkeys: ref.about_pubkeys },
                 claimText: ref.text
             });
@@ -656,7 +656,7 @@ function renderNetworkClaimRow(c, ev, assessMap, canon) {
             .filter((t) => t[0] === 'p' && t[3] === 'about').map((t) => t[1]);
         const idx = netClaimRefs.push({ coord, url: c.url, text: c.text, event_id: ev.id || null, about_pubkeys: aboutPubkeys }) - 1;
         const existing = assessMap && canon ? assessMap.get(canon(coord)) : null;
-        badges = renderAssessmentBadges(existing);
+        badges = renderAssessmentBadges(existing, globalThis.document);
         assessBtn = `<button type="button" class="xr-side__net-assess" data-action="assess-net" data-nidx="${idx}"
                         title="${existing ? 'Edit your assessment' : 'Assess this claim'}">${existing ? '⚖✓' : '⚖ Assess'}</button>`;
     }
@@ -838,7 +838,7 @@ async function renderLocalClaims(entity) {
                           title="${a ? 'Edit your assessment' : 'Assess this claim'}">${a ? '⚖✓' : '⚖ Assess'}</button>
                 </div>
                 <div class="xr-side__net-claim-text">${escapeHtml(c.text)}</div>
-                ${renderAssessmentBadges(a)}
+                ${renderAssessmentBadges(a, globalThis.document)}
                 <a class="xr-side__net-src" href="${escapeHtml(c.source_url)}" target="_blank" rel="noopener">${escapeHtml(hostOf(c.source_url))}</a>
               </article>`;
         }).join('');
@@ -846,7 +846,7 @@ async function renderLocalClaims(entity) {
             btn.addEventListener('click', async () => {
                 const claim = claims[Number(btn.dataset.lidx)];
                 if (!claim) return;
-                const result = await openAssessModal({ claimRef: { claim_id: claim.id }, claimText: claim.text });
+                const result = await openAssessModal({ doc: document, claimRef: { claim_id: claim.id }, claimText: claim.text });
                 if (result) {
                     renderLocalClaims(entity);
                     renderInconsistencies(entity);
@@ -2154,6 +2154,9 @@ async function init() {
 
     // Header buttons.
     $('#xr-new-entity').addEventListener('click', openCreateModal);
+    $('#xr-open-library').addEventListener('click', () => {
+        chrome.tabs.create({ url: chrome.runtime.getURL('src/library/index.html') });
+    });
     $('#xr-open-portal').addEventListener('click', () => {
         chrome.runtime.sendMessage({ type: 'xray:openPortal' });
     });

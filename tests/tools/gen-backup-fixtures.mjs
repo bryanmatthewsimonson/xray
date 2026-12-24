@@ -307,6 +307,15 @@ async function contentTemplates() {
         page_notes: {
             pn_0000000000000001: { id: 'pn_0000000000000001', url: A_URL, anchor: null, quote: 'budget approval', seconds: null, endSeconds: null, text: 'Fixture personal note.', created: T * 1000, updated: T * 1000 }
         },
+        library_comparisons: {
+            pin_1: { id: 'pin_1', type: 'pin', sourceId: flushedArticleAddress, kind: 'Passage', quote: 'budget approval', created: T * 1000 }
+        },
+        library_entries: {
+            entry_1: { id: 'entry_1', projectId: orgId, type: 'question', text: 'What changed?', created: T }
+        },
+        archive_bookmarks: {
+            [flushedArticleAddress]: { id: flushedArticleAddress, created: T }
+        },
         published_mentions: {
             [`${orgId}|${flushedArticleAddress}`]: { id: `${orgId}|${flushedArticleAddress}`, entity_id: orgId, address: flushedArticleAddress, at: T }
         }

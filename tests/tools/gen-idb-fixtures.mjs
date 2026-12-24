@@ -67,6 +67,13 @@ const IDX = (name, keyPath = name) => ({ name, keyPath, unique: false });
 const STORE = (keyPath, indexes = []) => ({ keyPath, autoIncrement: false, indexes });
 
 const LADDERS = {
+    'xray-library': {
+        1: {
+            publications: STORE('address', [IDX('author', 'event.pubkey')]),
+            covers: STORE('url', [IDX('usedAt')]),
+            checks: STORE('key')
+        }
+    },
     'xray-archive': {
         // ecfec1b — Phase 7. (The file header's `lru` store was never minted.)
         1: { articles: STORE('urlHash', [IDX('lastAccessed'), IDX('publishedToRelay'), IDX('cachedAt')]) },
@@ -123,6 +130,9 @@ const RUNG_COMMITS = {
 // landed later without a version bump (so a real install at that rung
 // never wrote it). Carried into producedBy.note.
 const RUNG_NOTES = {
+    'xray-library': {
+        1: 'Independent library cache introduced after the base revision. Signed publications, a cover retry and a per-author relay check.'
+    },
     'xray-archive': {
         1: 'articles rows are the ecfec1b literal: no articleHash/priorVersions (811929e, no bump) and no captureUrl (e775c44, no bump).',
         2: 'articles rows byte-identical to v1 (7e614c2 changed no row); the five metadata stores were minted with no writer or reader in any commit — carried with ZERO rows, as every real install has them.',
@@ -505,6 +515,11 @@ async function portalRows() {
 }
 
 const ROW_BUILDERS = {
+    'xray-library': async () => ({
+        publications: (await cacheEvents(TV1)).map(({ event, addr }) => ({ address: addr || event.id, event })),
+        covers: [{ url: FIXTURE_ORIGIN + '/cover.jpg', blob: null, usedAt: T * 1000, retryAfter: (T + 300) * 1000 }],
+        checks: [{ key: [TV1.pubkey, FIXTURE_RELAY], time: T }]
+    }),
     'xray-archive': archiveRows,
     'xray-audits': auditRows,
     'xray-events': (version) => (version >= 2 ? eventRowsV2() : eventRowsV1()),
@@ -560,7 +575,7 @@ export async function buildFixture(db, version) {
         version,
         producedBy: {
             generator: GENERATOR,
-            commitOfRung: RUNG_COMMITS[db][version],
+            ...(db === 'xray-library' ? { baseRevision: '6fbdd98' } : { commitOfRung: RUNG_COMMITS[db][version] }),
             note: RUNG_NOTES[db][version]
         },
         schema: dumpedSchema,

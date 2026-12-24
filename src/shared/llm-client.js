@@ -20,6 +20,7 @@
 import { Utils } from './utils.js';
 import { loadFlags, isEnabled } from './metadata/feature-flags.js';
 import { createSseParser, createMessageAssembler } from './llm-stream.js';
+import { investigationPayload } from './llm-investigation.js';
 import {
     buildOpenAiRequest, createOpenAiAssembler,
     buildGeminiRequest, createGeminiAssembler
@@ -1210,17 +1211,20 @@ export async function runClaimLinksPass(req = {}) {
     const claims = Array.isArray(req.claims) ? req.claims : [];
     if (claims.length < 2) return { ok: false, error: 'Fewer than two claims — nothing to link.' };
 
-    const model = await readModel();
-    const tool = buildClaimLinksTool();
-    const payload = {
-        model,
-        max_tokens: outputBudget(MAX_CLAIM_LINKS_OUTPUT_TOKENS, model),
+    const model = gate.model;
+    let body;
+    if (req.investigation === true) {
+        try { body = investigationPayload(req, gate); }
+        catch (error) { return { ok: false, error: error.message }; }
+    } else body = {
         system: buildClaimLinksSystemPrompt({ caseName: req.caseName || '', scopeQuestion: req.scopeQuestion || '' }),
-        tools: [tool],
+        tools: [buildClaimLinksTool()],
         messages: [{ role: 'user', content: buildClaimLinksUserPrompt({
             claims, existing: Array.isArray(req.existing) ? req.existing : []
         }) }]
     };
+    const [tool] = body.tools;
+    const payload = { model, max_tokens: outputBudget(MAX_CLAIM_LINKS_OUTPUT_TOKENS, model), ...body };
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), CORPUS_REDUCE_TIMEOUT_MS);

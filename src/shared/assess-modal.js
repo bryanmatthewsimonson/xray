@@ -7,13 +7,9 @@
 // AssessmentModel (create or update — the modal looks up any existing
 // assessment for the claim itself).
 //
-// UI-in-shared exception: unlike the rest of src/shared/ this module
-// renders DOM, because it is the one judgment surface used by BOTH
-// extension pages (the reader's claims bar / others'-claims modal and
-// the side panel's network rows). It injects its own <style> element
-// (xr-assess-* classes only) so neither surface's stylesheet needs to
-// carry — or drift from — the modal styles. It must NOT be imported
-// by the content script.
+// The Reader, Library and side panel supply their own Document.
+// Each receives one copy of the xr-assess-* styles. Keep this out
+// of the content script.
 //
 // Span anchoring is capability-gated: pass `anchorContext.container`
 // (the reader's article body element) to enable the per-label
@@ -44,9 +40,9 @@ const STANCE_ICONS = {
  * Returns '' for null. Pure HTML string; callers drop it into any
  * claim row (styles ride the injected sheet).
  */
-export function renderAssessmentBadges(assessment) {
+export function renderAssessmentBadges(assessment, doc) {
     if (!assessment) return '';
-    ensureStyles();
+    ensureStyles(doc);
     const bits = [];
     if (assessment.publishedAt) {
         bits.push(`<span class="xr-assess-badge xr-assess-badge--pub" title="Published ${new Date(assessment.publishedAt * 1000).toLocaleString()}">🌐</span>`);
@@ -90,6 +86,7 @@ export async function assessmentsByCanonicalRef() {
  * assessment itself (by either ref representation).
  *
  * @param {{
+ *   doc: Document,
  *   claimRef: { claim_id?: string, coord?: string, url?: string,
  *               text?: string, event_id?: string },
  *   claimText?: string,            // display fallback when ref has no text
@@ -98,8 +95,8 @@ export async function assessmentsByCanonicalRef() {
  * @returns {Promise<object | {deleted: true} | null>} the saved record,
  *   a deletion marker, or null on cancel.
  */
-export async function openAssessModal({ claimRef, claimText = '', anchorContext = null }) {
-    ensureStyles();
+export async function openAssessModal({ doc, claimRef, claimText = '', anchorContext = null }) {
+    ensureStyles(doc);
     const refValue = claimRef.claim_id || claimRef.coord;
     const existing = await AssessmentModel.getByClaimRef(refValue);
 
@@ -114,10 +111,12 @@ export async function openAssessModal({ claimRef, claimText = '', anchorContext 
     const displayText = claimText || (claimRef.text || '') || (existing && existing.claim_ref.text) || '';
 
     return new Promise((resolve) => {
-        const host = document.createElement('div');
+        const host = doc.createElement('div');
         host.className = 'xr-assess';
-        host.innerHTML = buildHtml(displayText, state, !!existing, !!(anchorContext && anchorContext.container));
-        document.body.appendChild(host);
+        host.innerHTML = buildHtml(!!existing);
+        host.querySelector('.xr-assess__claim').textContent = displayText || '(claim)';
+        host.querySelector('.xr-assess__rationale').value = state.rationale || '';
+        doc.body.appendChild(host);
 
         const $ = (sel) => host.querySelector(sel);
         const card = $('.xr-assess__card');
@@ -127,8 +126,8 @@ export async function openAssessModal({ claimRef, claimText = '', anchorContext 
         let markedRange = null;        // last cloned non-collapsed selection
 
         const close = (result) => {
-            document.removeEventListener('keydown', onKey);
-            document.removeEventListener('mouseup', onMouseUp);
+            doc.removeEventListener('keydown', onKey);
+            doc.removeEventListener('mouseup', onMouseUp);
             if (host.parentNode) host.parentNode.removeChild(host);
             resolve(result);
         };
@@ -143,7 +142,7 @@ export async function openAssessModal({ claimRef, claimText = '', anchorContext 
         // article container (cloned — button clicks clear live selections).
         const onMouseUp = () => {
             if (!markingLabel || !anchorContext) return;
-            const sel = window.getSelection();
+            const sel = doc.getSelection();
             if (!sel || sel.rangeCount === 0) return;
             const range = sel.getRangeAt(0);
             if (range.collapsed) return;
@@ -236,33 +235,38 @@ export async function openAssessModal({ claimRef, claimText = '', anchorContext 
         // ---- selected-labels detail rows ---------------------------
         function renderSelected() {
             const wrap = $('.xr-assess__selected');
-            if (state.labels.size === 0) { wrap.innerHTML = ''; return; }
-            const canAnchor = !!(anchorContext && anchorContext.container);
-            wrap.innerHTML = [...state.labels.entries()].map(([label, entry]) => `
-              <div class="xr-assess__sel-row" data-label="${escapeHtml(label)}">
-                <span class="xr-assess__sel-name${isStandardLabel(label) ? '' : ' xr-assess__sel-name--custom'}">${escapeHtml(label)}</span>
-                <input type="text" class="xr-assess__sel-note" placeholder="note (optional)"
-                       value="${escapeHtml(entry.note)}" />
-                ${canAnchor ? `<button type="button" class="xr-assess__sel-mark" title="${entry.anchor ? 'Re-mark the offending span' : 'Mark the offending span in the article'}">📍${entry.anchor ? '✓' : ''}</button>` : ''}
-                ${entry.anchor ? `<button type="button" class="xr-assess__sel-clear" title="Clear the span">✕📍</button>` : ''}
-                <button type="button" class="xr-assess__sel-remove" title="Remove label">✕</button>
-              </div>`).join('');
-            wrap.querySelectorAll('.xr-assess__sel-row').forEach((row) => {
-                const label = row.dataset.label;
-                row.querySelector('.xr-assess__sel-note').addEventListener('input', (ev) => {
-                    const entry = state.labels.get(label);
-                    if (entry) entry.note = ev.target.value;
-                });
+            wrap.replaceChildren();
+            for (const [label, entry] of state.labels) {
+                const row = doc.createElement('div');
+                row.className = 'xr-assess__sel-row';
+                row.dataset.label = label;
+                row.innerHTML = `<span class="xr-assess__sel-name"></span>
+                    <input type="text" class="xr-assess__sel-note" placeholder="note (optional)" />
+                    <button type="button" class="xr-assess__sel-mark"></button>
+                    <button type="button" class="xr-assess__sel-clear" title="Clear the span">✕📍</button>
+                    <button type="button" class="xr-assess__sel-remove" title="Remove label">✕</button>`;
+                const name = row.querySelector('.xr-assess__sel-name');
+                name.textContent = label;
+                name.classList.toggle('xr-assess__sel-name--custom', !isStandardLabel(label));
+                const note = row.querySelector('.xr-assess__sel-note');
+                note.setAttribute('aria-label', 'Note for ' + label);
+                note.value = entry.note || '';
+                note.addEventListener('input', () => { entry.note = note.value; });
                 const mark = row.querySelector('.xr-assess__sel-mark');
-                if (mark) mark.addEventListener('click', () => enterMarkMode(label));
+                if (anchorContext?.container) {
+                    mark.title = entry.anchor ? 'Re-mark the span in the article' : 'Mark a span in the article';
+                    mark.textContent = entry.anchor ? '📍✓' : '📍';
+                    mark.addEventListener('click', () => enterMarkMode(label));
+                } else mark.remove();
                 const clear = row.querySelector('.xr-assess__sel-clear');
-                if (clear) clear.addEventListener('click', () => {
-                    const entry = state.labels.get(label);
-                    if (entry) entry.anchor = null;
+                if (entry.anchor) clear.addEventListener('click', () => {
+                    entry.anchor = null;
                     renderSelected();
                 });
+                else clear.remove();
                 row.querySelector('.xr-assess__sel-remove').addEventListener('click', () => toggleLabel(label));
-            });
+                wrap.append(row);
+            }
         }
 
         // ---- footer ------------------------------------------------
@@ -300,11 +304,12 @@ export async function openAssessModal({ claimRef, claimText = '', anchorContext 
             }
         });
 
-        document.addEventListener('keydown', onKey);
-        document.addEventListener('mouseup', onMouseUp);
+        doc.addEventListener('keydown', onKey);
+        doc.addEventListener('mouseup', onMouseUp);
         syncStance();
         syncPicker();
         renderSelected();
+        card.focus({ preventScroll: true });
     });
 }
 
@@ -312,7 +317,7 @@ export async function openAssessModal({ claimRef, claimText = '', anchorContext 
 // Markup + styles
 // ------------------------------------------------------------------
 
-function buildHtml(claimText, state, isExisting, canAnchor) {
+function buildHtml(isExisting) {
     const stanceBtns = STANCE_VALUES.map((v) => `
         <button type="button" class="xr-assess__stance-btn" data-stance="${v}"
                 title="${escapeHtml(STANCE_LABELS[String(v)])}">
@@ -329,14 +334,14 @@ function buildHtml(claimText, state, isExisting, canAnchor) {
 
     return `
       <div class="xr-assess__backdrop"></div>
-      <div class="xr-assess__card">
+      <div class="xr-assess__card" role="dialog" aria-labelledby="xr-assess-title" tabindex="-1">
         <header class="xr-assess__head">
-          <h2 class="xr-assess__title">${isExisting ? 'Edit assessment' : 'Assess claim'}</h2>
+          <h2 id="xr-assess-title" class="xr-assess__title">${isExisting ? 'Edit assessment' : 'Assess claim'}</h2>
           <button type="button" class="xr-assess__close" aria-label="Cancel">✕</button>
         </header>
         <div class="xr-assess__body">
           <div class="xr-assess__err" hidden></div>
-          <blockquote class="xr-assess__claim">${escapeHtml(claimText || '(claim)')}</blockquote>
+          <blockquote class="xr-assess__claim"></blockquote>
 
           <div class="xr-assess__field">
             <span class="xr-assess__field-label">Stance <em>(optional — click again to clear)</em></span>
@@ -353,12 +358,11 @@ function buildHtml(claimText, state, isExisting, canAnchor) {
           </div>
 
           <div class="xr-assess__selected"></div>
-          ${canAnchor ? '' : ''}
 
           <label class="xr-assess__field">
             <span class="xr-assess__field-label">Rationale <em>(optional, markdown)</em></span>
             <textarea class="xr-assess__rationale" rows="3"
-                      placeholder="Why do you judge it this way?">${escapeHtml(state.rationale)}</textarea>
+                      placeholder="Why do you judge it this way?"></textarea>
           </label>
         </div>
         <footer class="xr-assess__foot">
@@ -375,11 +379,9 @@ function buildHtml(claimText, state, isExisting, canAnchor) {
       </div>`;
 }
 
-let stylesInjected = false;
-function ensureStyles() {
-    if (stylesInjected || typeof document === 'undefined') return;
-    stylesInjected = true;
-    const style = document.createElement('style');
+function ensureStyles(doc) {
+    if (!doc || doc.getElementById('xr-assess-styles')) return;
+    const style = doc.createElement('style');
     style.id = 'xr-assess-styles';
     style.textContent = `
 .xr-assess { position: fixed; inset: 0; z-index: 10010; }
@@ -489,7 +491,7 @@ function ensureStyles() {
 .xr-assess-badge--warn { border-color: var(--xr-danger, #f87171); }
 .xr-assess-badge--pub { border-color: var(--xr-success, #34d399); padding: 1px 5px; }
 `;
-    document.head.appendChild(style);
+    doc.head.appendChild(style);
 }
 
 function escapeHtml(s) {

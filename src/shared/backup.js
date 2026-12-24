@@ -23,7 +23,7 @@
 //     newer schemas can carry rows whose keyPaths/indexes this code
 //     cannot see, and planting them silently strands data.
 //   - `shareable`    — true on a "shareable copy": the SAME format
-//     minus every private key. Restore refuses shareable files (a
+//     minus private keys and personal Library records. Restore refuses shareable files (a
 //     replace-all from a key-free file would erase the local
 //     identities); Import & merge is their path in.
 //
@@ -159,6 +159,10 @@ function isExcludedStorageKey(key) {
 export const IDENTITY_STORAGE_KEYS = Object.freeze([
     'local_primary_identity', 'identity_profiles', 'local_keys'
 ]);
+
+// Private comparisons, project membership and retained data from retired
+// Library features follow the owner during recovery only.
+const PERSONAL_STORAGE_KEYS = new Set([...IDENTITY_STORAGE_KEYS, 'library_entries', 'archive_bookmarks', 'library_comparisons']);
 
 // Stores whose rows carry raw bytes; skipped when includeSourceBytes=false.
 const BYTE_STORES = { 'xray-archive': ['source_documents'] };
@@ -443,7 +447,7 @@ async function collectDbVersions() {
  * @param {boolean} [opts.includeSourceBytes=true] include raw source-document
  *   bytes (PDF payloads etc.). Off → those stores are recorded as omitted.
  * @param {boolean} [opts.shareable=false] build a "shareable copy": the
- *   same file minus every private key (IDENTITY_STORAGE_KEYS) — the
+ *   same file minus private keys and personal Library records — the
  *   export the sharing/merge docs point at. Credentials are excluded
  *   from every export regardless. The file is stamped `shareable` and
  *   restore refuses it (merge is its path in).
@@ -457,7 +461,7 @@ export async function collectBackup({ includeSourceBytes = true, shareable = fal
     let storage = await collectStorage();
     if (shareable) {
         storage = Object.fromEntries(Object.entries(storage)
-            .filter(([k]) => !IDENTITY_STORAGE_KEYS.includes(k)));
+            .filter(([k]) => !PERSONAL_STORAGE_KEYS.has(k)));
     }
     return {
         format: BACKUP_FORMAT,

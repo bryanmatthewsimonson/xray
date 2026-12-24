@@ -16,10 +16,9 @@
 // something is un-adjudicable is the point — but no ruling can be
 // authored on it here or anywhere.
 //
-// UI-in-shared exception: renders DOM like assess-modal.js /
-// forensic-modal.js (the one adjudication surface, usable from the
-// reader today and the portal later). Injects its own <style>
-// (xr-adjudicate-* only). Must NOT be imported by the content script.
+// The Reader and Library supply their own Document. Each receives
+// one copy of the xr-adjudicate-* styles. Keep this out of the
+// content script.
 
 import { TruthAdjudicationModel, VerdictModel, verdictVariance } from './truth-adjudication-model.js';
 import { collectClaimCandidates, candidateHay, matchesCandidateQuery } from './claim-candidates.js';
@@ -84,10 +83,10 @@ export function adjudicationBadgeData(propositions, activeVerdictByPropId) {
 }
 
 /** Compact badge strip for a claim's propositions/verdicts. Pure HTML string. */
-export function renderAdjudicationBadges(propositions, activeVerdictByPropId) {
+export function renderAdjudicationBadges(propositions, activeVerdictByPropId, doc) {
     const data = adjudicationBadgeData(propositions, activeVerdictByPropId);
     if (data.length === 0) return '';
-    ensureStyles();
+    ensureStyles(doc);
     const bits = data.map((d) => {
         const state = d.adjudicable
             ? (d.state
@@ -149,7 +148,7 @@ export function linesToList(value) {
 /**
  * Open the adjudicate modal for one claim.
  *
- * @param {{ claimId: string, claimText?: string,
+ * @param {{ doc: Document, claimId: string, claimText?: string,
  *           relays?: string[], claimPubkey?: string|null }} opts
  *   `relays` + `claimPubkey` (the claim's publishedPubkey) enable the
  *   "Others' rulings" fetch — foreign 30063s on this proposition,
@@ -205,8 +204,8 @@ export function candidateTitle(cand) {
     return label;
 }
 
-export async function openAdjudicateModal({ claimId, claimText = '', relays = [], claimPubkey = null }) {
-    ensureStyles();
+export async function openAdjudicateModal({ doc, claimId, claimText = '', relays = [], claimPubkey = null }) {
+    ensureStyles(doc);
     const existingProps = await TruthAdjudicationModel.getByClaim(claimId);
     const byClass = new Map(existingProps.map((p) => [p.proposition_class, p]));
 
@@ -228,14 +227,15 @@ export async function openAdjudicateModal({ claimId, claimText = '', relays = []
     };
 
     return new Promise((resolve) => {
-        const host = document.createElement('div');
+        const host = doc.createElement('div');
         host.className = 'xr-adjudicate';
-        host.innerHTML = buildHtml(claimText);
-        document.body.appendChild(host);
+        host.innerHTML = buildHtml();
+        host.querySelector('.xr-adjudicate__claim').textContent = claimText || '(claim)';
+        doc.body.appendChild(host);
         const $ = (sel) => host.querySelector(sel);
 
         const close = (result) => {
-            document.removeEventListener('keydown', onKey);
+            doc.removeEventListener('keydown', onKey);
             if (host.parentNode) host.parentNode.removeChild(host);
             resolve(result);
         };
@@ -300,9 +300,10 @@ export async function openAdjudicateModal({ claimId, claimText = '', relays = []
                 const chain = $('.xr-adjudicate__chain');
                 if (state.activeVerdict) {
                     chain.hidden = false;
-                    chain.innerHTML = `Active ruling: <strong>${escapeHtml(VERDICT_STATE_LABELS[state.activeVerdict.verdict] || state.activeVerdict.verdict)}</strong>`
-                        + ` (${new Date((state.activeVerdict.created || 0) * 1000).toLocaleDateString()})`
-                        + ' — saving a new ruling <strong>supersedes</strong> it; the old ruling is kept, never edited.';
+                    const current = doc.createElement('strong');
+                    current.textContent = VERDICT_STATE_LABELS[state.activeVerdict.verdict] || state.activeVerdict.verdict;
+                    const when = new Date((state.activeVerdict.created || 0) * 1000).toLocaleDateString();
+                    chain.replaceChildren('Active ruling · ', current, ' (' + when + '). Saving a new ruling keeps the earlier one in the decision history.');
                     $('[data-action="save"]').textContent = 'Save superseding ruling';
                 } else {
                     chain.hidden = true;
@@ -360,28 +361,44 @@ export async function openAdjudicateModal({ claimId, claimText = '', relays = []
             for (const side of ['For', 'Against']) {
                 const list = state[`evidence${side}`];
                 const wrap = $(`.xr-adjudicate__ev-${side.toLowerCase()}`);
-                wrap.innerHTML = list.map((e, i) => {
+                wrap.replaceChildren();
+                list.forEach((e, i) => {
                     const cand = e.candidate || {};
-                    return `
-                  <div class="xr-adjudicate__ev-row" data-side="${side}" data-i="${i}">
-                    <span class="xr-adjudicate__ev-origin" title="${escapeHtml(cand.origin || 'local')}">${ORIGIN_ICONS[cand.origin] || '📋'}</span>
-                    <span class="xr-adjudicate__ev-label" title="${escapeHtml(candidateTitle(cand))}">${escapeHtml(candidateLabel(cand))}</span>
-                    <span class="xr-adjudicate__ev-host">${escapeHtml(hostOf(cand.url))}</span>
-                    <select class="xr-adjudicate__ev-tier">
-                      <option value="">tier —</option>
-                      ${EVIDENCE_TIERS.map((t) => `<option value="${t}" ${e.tier === t ? 'selected' : ''}>${escapeHtml(EVIDENCE_TIER_LABELS[t])}</option>`).join('')}
-                    </select>
-                    <button type="button" class="xr-adjudicate__ev-del" title="Remove">✕</button>
-                    <input type="text" class="xr-adjudicate__ev-note" placeholder="why this ${side === 'For' ? 'supports' : 'contradicts'} (optional)"
-                           value="${escapeHtml(e.note || '')}" />
-                  </div>`;
-                }).join('');
-                wrap.querySelectorAll('.xr-adjudicate__ev-row').forEach((row) => {
-                    const i = Number(row.dataset.i);
-                    row.querySelector('.xr-adjudicate__ev-tier').addEventListener('change', (ev) => {
+                    const row = doc.createElement('div');
+                    row.className = 'xr-adjudicate__ev-row';
+                    row.dataset.side = side;
+                    row.dataset.i = i;
+                    row.innerHTML = `<span class="xr-adjudicate__ev-origin"></span>
+                        <span class="xr-adjudicate__ev-label"></span>
+                        <span class="xr-adjudicate__ev-host"></span>
+                        <select class="xr-adjudicate__ev-tier" aria-label="Evidence tier">
+                          <option value="">tier —</option>
+                        </select>
+                        <button type="button" class="xr-adjudicate__ev-del" title="Remove">✕</button>
+                        <input type="text" class="xr-adjudicate__ev-note" />`;
+                    const origin = row.querySelector('.xr-adjudicate__ev-origin');
+                    origin.title = cand.origin || 'local';
+                    origin.textContent = ORIGIN_ICONS[cand.origin] || '📋';
+                    const label = row.querySelector('.xr-adjudicate__ev-label');
+                    label.title = candidateTitle(cand);
+                    label.textContent = candidateLabel(cand);
+                    row.querySelector('.xr-adjudicate__ev-host').textContent = hostOf(cand.url);
+                    const tier = row.querySelector('.xr-adjudicate__ev-tier');
+                    for (const t of EVIDENCE_TIERS) {
+                        const option = doc.createElement('option');
+                        option.value = t;
+                        option.textContent = EVIDENCE_TIER_LABELS[t];
+                        tier.append(option);
+                    }
+                    tier.value = e.tier || '';
+                    const note = row.querySelector('.xr-adjudicate__ev-note');
+                    note.placeholder = side === 'For' ? 'Why this supports the claim (optional)' : 'Why this contradicts the claim (optional)';
+                    note.value = e.note || '';
+                    wrap.append(row);
+                    tier.addEventListener('change', (ev) => {
                         list[i].tier = ev.target.value || null;
                     });
-                    row.querySelector('.xr-adjudicate__ev-note').addEventListener('input', (ev) => {
+                    note.addEventListener('input', (ev) => {
                         list[i].note = ev.target.value;
                     });
                     row.querySelector('.xr-adjudicate__ev-del').addEventListener('click', () => {
@@ -397,19 +414,28 @@ export async function openAdjudicateModal({ claimId, claimText = '', relays = []
         let pickerSide = null;
         function renderPicker() {
             const listEl = $('.xr-adjudicate__picker-list');
-            listEl.innerHTML = candidates.length === 0
-                ? '<div class="xr-adjudicate__picker-empty">No captured claims or quotes yet — capture the evidence as a claim/quote first (select its text in the source article), then come back.</div>'
-                : candidates.map((c, idx) => `
-                    <button type="button" class="xr-adjudicate__picker-item" data-idx="${idx}"
-                            title="${escapeHtml(candidateTitle(c))}"
-                            data-hay="${escapeHtml(candidateHay(c))}">
-                      <span title="${escapeHtml(c.origin)}">${ORIGIN_ICONS[c.origin] || '📋'}</span>
-                      <span class="xr-adjudicate__picker-text">${escapeHtml(candidateLabel(c))}</span>
-                      <span class="xr-adjudicate__ev-host">${escapeHtml(hostOf(c.url))}</span>
-                    </button>`).join('');
-            listEl.querySelectorAll('.xr-adjudicate__picker-item').forEach((btn) => {
+            listEl.replaceChildren();
+            if (!candidates.length) {
+                const message = doc.createElement('div');
+                message.className = 'xr-adjudicate__picker-empty';
+                message.textContent = 'Capture another claim or quote in a source to use it as evidence.';
+                listEl.append(message);
+                return;
+            }
+            candidates.forEach((cand, idx) => {
+                const btn = doc.createElement('button');
+                btn.type = 'button';
+                btn.className = 'xr-adjudicate__picker-item';
+                btn.dataset.idx = idx;
+                btn.dataset.hay = candidateHay(cand);
+                btn.title = candidateTitle(cand);
+                btn.innerHTML = '<span></span><span class="xr-adjudicate__picker-text"></span><span class="xr-adjudicate__ev-host"></span>';
+                btn.firstElementChild.title = cand.origin || 'local';
+                btn.firstElementChild.textContent = ORIGIN_ICONS[cand.origin] || '📋';
+                btn.querySelector('.xr-adjudicate__picker-text').textContent = candidateLabel(cand);
+                btn.querySelector('.xr-adjudicate__ev-host').textContent = hostOf(cand.url);
+                listEl.append(btn);
                 btn.addEventListener('click', () => {
-                    const cand = candidates[Number(btn.dataset.idx)];
                     if (!cand || !pickerSide) return;
                     state[`evidence${pickerSide}`].push({
                         claim_ref: cand.ref, tier: null, note: '', candidate: cand
@@ -486,13 +512,13 @@ export async function openAdjudicateModal({ claimId, claimText = '', relays = []
                 }
                 const variance = verdictVariance(rulings);
                 const summary = Object.entries(variance.by_state)
-                    .map(([s, n]) => `${escapeHtml(s)}: ${n}`).join(' · ');
-                const head = document.createElement('div');
+                    .map(([s, n]) => `${s}: ${n}`).join(' · ');
+                const head = doc.createElement('div');
                 head.className = 'xr-adjudicate__others-summary';
-                head.innerHTML = `${variance.total} ruling(s)${variance.unanimous ? ' — unanimous' : ' — disagreement is data'} · ${summary}`;
+                head.textContent = `${variance.total} ruling(s)${variance.unanimous ? ' — unanimous' : ' — disagreement is data'} · ${summary}`;
                 wrap.appendChild(head);
                 for (const r of rulings.slice(0, 10)) {
-                    const row = document.createElement('div');
+                    const row = doc.createElement('div');
                     row.className = 'xr-adjudicate__others-row';
                     row.textContent = `${r.verdict} · ${r.standardOfProof} · ${r.caveats.length} caveat(s)`
                         + (r.exposure ? ' · disclosed interest' : '')
@@ -556,8 +582,9 @@ export async function openAdjudicateModal({ claimId, claimText = '', relays = []
             }
         });
 
-        document.addEventListener('keydown', onKey);
+        doc.addEventListener('keydown', onKey);
         if (state.cls) selectClass(state.cls);
+        $('.xr-adjudicate__card').focus({ preventScroll: true });
     });
 }
 
@@ -565,7 +592,7 @@ export async function openAdjudicateModal({ claimId, claimText = '', relays = []
 // Markup + styles
 // ------------------------------------------------------------------
 
-function buildHtml(claimText) {
+function buildHtml() {
     const classBtns = PROPOSITION_CLASSES.map((c) => `
         <button type="button" class="xr-adjudicate__class-btn${isTruthAdjudicable(c) ? '' : ' xr-adjudicate__class-btn--firewalled'}"
                 data-cls="${c}" title="${isTruthAdjudicable(c) ? escapeHtml(PROPOSITION_CLASS_LABELS[c]) : 'Recordable, but never adjudicable as true/false (the §3.1 firewall)'}">
@@ -589,14 +616,14 @@ function buildHtml(claimText) {
 
     return `
       <div class="xr-adjudicate__backdrop"></div>
-      <div class="xr-adjudicate__card">
+      <div class="xr-adjudicate__card" role="dialog" aria-labelledby="xr-adjudicate-title" tabindex="-1">
         <header class="xr-adjudicate__head">
-          <h2 class="xr-adjudicate__title">Adjudicate claim</h2>
+          <h2 class="xr-adjudicate__title" id="xr-adjudicate-title">Adjudicate claim</h2>
           <button type="button" class="xr-adjudicate__close" aria-label="Cancel">✕</button>
         </header>
         <div class="xr-adjudicate__body">
           <div class="xr-adjudicate__err" hidden></div>
-          <blockquote class="xr-adjudicate__claim">${escapeHtml(claimText || '(claim)')}</blockquote>
+          <blockquote class="xr-adjudicate__claim"></blockquote>
 
           <div class="xr-adjudicate__field">
             <span class="xr-adjudicate__field-label">Proposition class <em>(one proposition per class per claim)</em></span>
@@ -697,11 +724,9 @@ function buildHtml(claimText) {
       </div>`;
 }
 
-let stylesInjected = false;
-function ensureStyles() {
-    if (stylesInjected || typeof document === 'undefined') return;
-    stylesInjected = true;
-    const style = document.createElement('style');
+function ensureStyles(doc) {
+    if (!doc || doc.getElementById('xr-adjudicate-styles')) return;
+    const style = doc.createElement('style');
     style.id = 'xr-adjudicate-styles';
     style.textContent = `
 .xr-adjudicate { position: fixed; inset: 0; z-index: 10010; }
@@ -824,7 +849,7 @@ function ensureStyles() {
 .xr-adjudicate-badge--contested { border-color: var(--xr-warning, #fbbf24); }
 .xr-adjudicate-badge--firewalled { border-style: dashed; }
 `;
-    document.head.appendChild(style);
+    doc.head.appendChild(style);
 }
 
 function escapeHtml(s) {

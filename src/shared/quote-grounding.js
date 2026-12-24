@@ -231,8 +231,8 @@ export function createGroundingIndex(articleText) {
         const slack = Math.max(2, Math.ceil(w * 0.25));
         let best = null;
         for (const cand of candidates.slice(0, MAX_FUZZY_CANDIDATES)) {
-            const window = tokens.slice(cand.startTok, cand.startTok + w + slack);
-            const aligned = lcsAlign(qTokens, window.map((t) => t.t));
+            const candidateTokens = tokens.slice(cand.startTok, cand.startTok + w + slack);
+            const aligned = lcsAlign(qTokens, candidateTokens.map((t) => t.t));
             if (aligned.length === 0) continue;
             const firstW = aligned[0][1];
             const lastW = aligned[aligned.length - 1][1];

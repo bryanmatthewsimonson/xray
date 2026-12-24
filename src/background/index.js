@@ -47,6 +47,7 @@ import { Signer } from '../shared/signer.js';
 import { loadFlags, isEnabled } from '../shared/metadata/feature-flags.js';
 import { publishConfirmed, IDENTITY_KINDS } from '../shared/confirmed-publish.js';
 import { gatePublish } from '../shared/publish-gate.js';
+import { respondCompare } from './compare-handlers.js';
 import { getTranscribeConfig, getTranscriberPort, pingTranscriber, startTranscription, getJobStatus, draftClaimCandidates } from '../shared/transcriber-client.js';
 import { startDirectTranscription, getDirectJobStatus, resolveTranscribeRoute, DIRECT_ENGINE_ID } from '../shared/direct-transcribe.js';
 import { transcribeDirectDeepgram, DEEPGRAM_ENGINE_ID } from '../shared/direct-transcribe-deepgram.js';
@@ -96,6 +97,7 @@ const MENU_IDS = {
     TRANSCRIBE_CAPTURE: 'xray:transcribe-capture',
     OPEN_ENTITIES: 'xray:open-entities',
     OPEN_PORTAL: 'xray:open-portal',
+    OPEN_LIBRARY: 'xray:open-library',
     OPEN_NETWORK: 'xray:open-network',
     OPEN_PDF: 'xray:open-pdf',
     OPEN_SETTINGS: 'xray:open-settings',
@@ -156,22 +158,14 @@ async function registerContextMenus() {
             });
             refreshTranscribeMenuTitle();
         }
-        chrome.contextMenus.create({
-            id: MENU_IDS.OPEN_ENTITIES,
-            title: 'Open Entity Browser',
-            contexts: ['action']
-        });
-        chrome.contextMenus.create({
-            id: MENU_IDS.OPEN_PORTAL,
-            title: 'Open My Archive',
-            contexts: ['action']
-        });
-        if (networkOn) {
-            chrome.contextMenus.create({
-                id: MENU_IDS.OPEN_NETWORK,
-                title: 'Open Network',
-                contexts: ['action']
-            });
+        const pages = [
+            [MENU_IDS.OPEN_ENTITIES, 'Open Entity Browser'],
+            [MENU_IDS.OPEN_LIBRARY, 'Open Research Library'],
+            [MENU_IDS.OPEN_PORTAL, 'Open My Archive']
+        ];
+        if (networkOn) pages.push([MENU_IDS.OPEN_NETWORK, 'Open Network']);
+        for (const [id, title] of pages) {
+            chrome.contextMenus.create({ id, title, contexts: ['action'] });
         }
         chrome.contextMenus.create({
             id: MENU_IDS.OPEN_PDF,
@@ -400,6 +394,10 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
         openEntityBrowser();
         return;
     }
+    if (info.menuItemId === MENU_IDS.OPEN_LIBRARY) {
+        chrome.tabs.create({ url: chrome.runtime.getURL('src/library/index.html') });
+        return;
+    }
     if (info.menuItemId === MENU_IDS.OPEN_PORTAL) {
         openPortal();
         return;
@@ -464,6 +462,7 @@ chrome.action?.onClicked.addListener(captureActiveTab);
 // Message routing between popup / content / worker
 // ------------------------------------------------------------------
 
+const publishThroughPool = NostrClient.publishToRelays;
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (!message || !message.type) {
         sendResponse({ ok: false, error: 'missing message type' });
@@ -630,6 +629,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return true;
     }
 
+    if (message.type === 'xray:library:publish') return respondCompare(message, sender, sendResponse, publishThroughPool);
     // Reader page → worker: sign + publish a capture event.
     //
     // Orchestrates:
@@ -1855,7 +1855,7 @@ async function handleCapturePublish(id, unsignedEvent, { ledger = null, articleU
                 }
                 return pc.result;
             }
-            : NostrClient.publishToRelays;
+            : publishThroughPool;
         const gated = await gatePublish({
             signedEvent: signed.event,
             relays,

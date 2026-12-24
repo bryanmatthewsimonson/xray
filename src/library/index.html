@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>X-Ray — Research Library</title>
+  <link rel="stylesheet" href="browse.css" />
+  <link rel="stylesheet" href="research.css" />
+  <link rel="stylesheet" href="case.css" />
+</head>
+<body>
+  <div id="xr-browse">
+    <aside class="shelf-side">
+      <div class="shelf-brand"><img src="../../icons/icon-48.png" alt="" width="33" height="33">X-Ray
+        <button type="button" id="shelf-menu" aria-controls="shelf-nav" aria-expanded="false">Library</button>
+      </div>
+      <div id="shelf-nav">
+        <nav aria-label="Library">
+          <h2>Library</h2>
+          <button data-shelf="published" aria-current="page">Published by me</button>
+          <button data-shelf="local">On this device</button>
+        </nav>
+        <nav id="shelf-projects" aria-label="Projects"></nav>
+        <button type="button" id="shelf-identity" title="Signing settings"></button>
+      </div>
+    </aside>
+    <main class="shelf-main">
+      <div id="shelf-feed">
+        <div class="shelf-top">
+          <label class="shelf-search"><input type="search" autocomplete="off" id="shelf-query" aria-label="Search library" placeholder="Search your publications"></label>
+          <button id="shelf-refresh" title="Refresh library" aria-label="Refresh library"></button>
+          <button id="shelf-compare" class="compare-open">Compare claims</button>
+          <div id="shelf-project" hidden></div>
+          <button id="shelf-add">Add</button>
+        </div>
+        <p id="shelf-project-label" hidden>Research project</p>
+        <h1 id="shelf-title">Published by me</h1>
+        <div id="shelf-brief"></div>
+        <div id="shelf-sources">
+          <div class="shelf-bar">
+            <div id="shelf-tabs">
+              <button id="shelf-articles" aria-pressed="true">Articles <span id="shelf-count"></span></button>
+              <button id="shelf-all" aria-pressed="false">All publications</button>
+            </div>
+            <span id="shelf-total" role="status"></span>
+            <div class="shelf-options">
+              <select id="shelf-order" aria-label="Sort by date">
+                <option value="newest">Newest first</option>
+                <option value="oldest">Oldest first</option>
+              </select>
+              <button id="shelf-filter" aria-controls="shelf-options" aria-expanded="false" aria-label="Filters" title="Filters"></button>
+              <button id="shelf-layout"></button>
+            </div>
+          </div>
+          <div id="shelf-options" hidden>
+            <select id="shelf-outlet" aria-label="Source"></select>
+            <select id="shelf-year" aria-label="Year"></select>
+            <select id="shelf-kind" aria-label="Publication type" hidden></select>
+            <select id="shelf-owner" aria-label="Publishing identity" hidden></select>
+            <button id="shelf-clear">Clear filters</button>
+            <label id="shelf-covers-label"><input type="checkbox" id="shelf-covers" checked> Download missing covers</label>
+            <label id="shelf-images-label"><input type="checkbox" id="shelf-images" checked> Load article images from their hosts</label>
+          </div>
+          <div id="shelf-alert" role="status"></div>
+          <div id="shelf-results"></div>
+          <p class="shelf-meta" id="shelf-progress" role="status"></p>
+        </div>
+      </div>
+      <div id="shelf-reader" hidden></div>
+    </main>
+  </div>
+  <dialog id="library-dialog" aria-labelledby="dialog-title"></dialog>
+  <script src="../../dist/library.bundle.js"></script>
+</body>
+</html>

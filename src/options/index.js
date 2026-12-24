@@ -771,9 +771,10 @@ async function workspaceResetFlow() {
         'Reset your local archive?\n\n' +
         'CLEARS: entities (+ their keypairs and the entity-sync key), claims, ' +
         'evidence links, assessments, forensic findings, truth adjudications, ' +
-        'platform accounts, portal viewer npubs, the archive cache, audit ' +
+        'platform accounts, portal viewer npubs, Library bookmarks, pins, ' +
+        'comparisons, project questions and notes, the archive cache, audit ' +
         'records (audits cost money to recompute!), the signed-event ' +
-        'journal, and the portal/network relay caches (rebuildable).\n\n' +
+        'journal, and the rebuildable Library, portal and network caches.\n\n' +
         'KEEPS: settings, relays, feature flags, the LLM key, and your saved ' +
         'identities.\n\n' +
         'Close every other X-Ray tab first — an open portal tab can block ' +
@@ -1770,6 +1771,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
     document.getElementById('qa-open-entities').addEventListener('click', () => {
         browserApi.runtime.sendMessage({ type: 'xray:openEntities' });
+    });
+    document.getElementById('qa-open-library').addEventListener('click', () => {
+        browserApi.tabs.create({ url: browserApi.runtime.getURL('src/library/index.html') });
     });
     document.getElementById('qa-open-portal').addEventListener('click', () => {
         browserApi.runtime.sendMessage({ type: 'xray:openPortal' });

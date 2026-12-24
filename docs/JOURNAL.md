@@ -36,6 +36,7 @@ the entry's heading anchor in its monthly file.
 
 ## 2026-12
 
+- **2026-12-23** — [Research Library, claim comparison and case briefs](journal/2026-12.md#2026-12-23--research-library-claim-comparison-and-case-briefs) · implementation, library, reader, claims, cases, research
 - **2026-12-19** — [Encrypted Cloud Vault Sync (NIP-78 + NIP-44 v2 + AES-GCM Blossom) & Archive Reconciliation Fixes](journal/2026-12.md#2026-12-19--encrypted-cloud-vault-sync-nip-78--nip-44-v2--aes-gcm-blossom--archive-reconciliation-fixes) · sync, vault, nostr, blossom, encryption, portal, reconcile, bug
 - **2026-12-19** — [Local RAG Phase 4: Contextual Chunk Enrichment + Structured Data Points & Contested Definitions](journal/2026-12.md#2026-12-19--local-rag-phase-4-contextual-chunk-enrichment--structured-data-points--contested-definitions) · implementation, rag, llm, lmstudio, facts, definitions, portal
 - **2026-12-19** — [Local RAG Phase 3: Captured & Normalized Questions (`kind 30072`) + Automatic FAQ Clustering](journal/2026-12.md#2026-12-19--local-rag-phase-3-captured--normalized-questions-kind-30072--automatic-faq-clustering) · implementation, wire-format, questions, faq, jev, llm, rag, sync, portal, reader
