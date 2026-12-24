@@ -1,5 +1,5 @@
 {
-  "//": "Bundle-size budget (scripts/check-bundle-budget.mjs). Ceilings = size measured + 5% per bundle, rounded up to the next KiB; total = measured sum + 3%. Updated 2026-12-19 for Encrypted Cloud Vault sync + Quotes/Questions.",
+  "//": "Bundle-size budget (scripts/check-bundle-budget.mjs). Ceilings = size measured + 5% per bundle, rounded up to the next KiB; total = measured sum + 3%. Added the standalone Research Library bundle. Other bundle ceilings unchanged.",
   "bundles": {
     "dist/api-interceptor.bundle.js": {
       "measured": 5104,
@@ -12,6 +12,10 @@
     "dist/content.bundle.js": {
       "measured": 509683,
       "ceiling": 535552
+    },
+    "dist/library.bundle.js": {
+      "measured": 950338,
+      "ceiling": 998400
     },
     "dist/network.bundle.js": {
       "measured": 549420,
@@ -47,7 +51,7 @@
     }
   },
   "total": {
-    "measured": 10757878,
-    "ceiling": 11080704
+    "measured": 11708216,
+    "ceiling": 12059648
   }
 }

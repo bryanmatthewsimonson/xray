@@ -22,7 +22,7 @@ import { dirname, join } from 'node:path';
 export const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const FIXTURE_DIR = join(REPO_ROOT, 'tests', 'fixtures', 'idb');
 
-// The five IndexedDB-owning modules. The PATH is the only literal here:
+// The IndexedDB-owning modules. The PATH is the only literal here:
 // the database name and version are read from each file's source text
 // (readDbConstants), so a DB_VERSION bump — or a DB_NAME change — is
 // observed by the test rather than hard-coded in it.
@@ -30,6 +30,7 @@ export const DB_MODULES = Object.freeze([
     'src/shared/archive-cache.js',
     'src/shared/audit/audit-cache.js',
     'src/shared/event-journal.js',
+    'src/library/database.js',
     'src/portal/portal-cache.js',
     'src/network/network-cache.js'
 ]);

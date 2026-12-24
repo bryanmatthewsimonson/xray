@@ -146,7 +146,7 @@ function cssEscape(str) {
 }
 
 // ------------------------------------------------------------------
-// DOM-bound helpers (content-script only)
+// DOM-bound helpers use the selected range's own document.
 // ------------------------------------------------------------------
 
 /**
@@ -155,7 +155,7 @@ function cssEscape(str) {
  * empty or collapsed. Thin wrapper over `captureFromRange`.
  *
  * @param {Selection} selection
- * @param {Element} [root=document.body]
+ * @param {Element} [root] Defaults to the selected range's document body.
  * @returns {ReturnType<typeof buildSelectors> | null}
  */
 export function captureFromSelection(selection, root) {
@@ -181,7 +181,7 @@ export function captureFromSelection(selection, root) {
  * its rendered text so they don't leak page chrome.
  *
  * @param {Range} range
- * @param {Element} [root=document.body]
+ * @param {Element} [root] Defaults to the range's document body.
  * @returns {ReturnType<typeof buildSelectors> | null}
  */
 export function captureFromRange(range, root) {
@@ -196,7 +196,7 @@ export function captureFromRange(range, root) {
 function captureWith(exact, range, root) {
   if (!exact) return null;
 
-  const rootEl = root || (typeof document !== 'undefined' ? document.body : null);
+  const rootEl = root || range.startContainer?.ownerDocument?.body;
   if (!rootEl) {
     // No DOM — return TextQuoteSelector only, with no prefix/suffix.
     return buildSelectors({ exact });

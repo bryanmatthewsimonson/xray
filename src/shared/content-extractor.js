@@ -708,7 +708,7 @@ export const ContentExtractor = {
 
   // Extract featured image. `root` is the document read: the capture
   // passes its prepared clone; the default is the live page.
-  extractFeaturedImage: (root = document) => {
+  extractFeaturedImage: (root = document, baseUrl = window.location.href) => {
     const selectors = [
       'meta[property="og:image"]',
       'meta[name="twitter:image"]',
@@ -722,7 +722,7 @@ export const ContentExtractor = {
         const src = element.getAttribute('content') || element.getAttribute('src');
         if (src) {
           try {
-            return new URL(src, window.location.href).href;
+            return new URL(src, baseUrl).href;
           } catch (e) {
             continue;
           }

@@ -691,6 +691,8 @@ const JOB_CONSUMERS = Object.freeze({
     'src/shared/article-pass.js': ['corpus-map'],
     'src/shared/entity-page.js': ['corpus-map'],
     'src/portal/links-block.js': ['corpus-links'],
+    'src/library/investigation-model.js': ['corpus-links'],
+    'src/library/case-analysis.js': ['corpus-reduce'],
     'src/portal/hypothesis-block.js': ['hypothesis-edges'],
     'src/portal/forensic-corpus-block.js': ['forensic-corpus'],
     'src/sidepanel/entity-audit.js': ['entity-audit'],

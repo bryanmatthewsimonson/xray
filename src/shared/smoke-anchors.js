@@ -17,7 +17,7 @@
 // Provenance: INTERPRETATION (2026-09-07) — an agent convention under
 // RESET_PLAN R0; the maintainer has not ruled on it.
 
-export const SMOKE_ANCHORS = Object.freeze({
+export const SMOKE_ANCHORS = /* @__PURE__ */ Object.freeze({
     // The portal library (src/portal/index.js): the Cases type tab and a
     // case row's dashboard button — the MA.6 walk's route in.
     casesTab: 'library-cases-tab',

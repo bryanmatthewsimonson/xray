@@ -143,9 +143,11 @@ export function extractWebArticle({ html, url }) {
 
     let meta = { byline: '', publishedTime: '', siteName: '', description: '' };
     let lang = '';
+    let featuredImage = '';
     try {
         const doc = new DOMParser().parseFromString(String(html || ''), 'text/html');
         meta = pickDocMeta(doc);
+        featuredImage = ContentExtractor.extractFeaturedImage(doc, url);
         lang = (doc.documentElement && doc.documentElement.getAttribute('lang')) || '';
     } catch (_) { /* meta stays empty — never fabricated */ }
 
@@ -159,6 +161,7 @@ export function extractWebArticle({ html, url }) {
         title: extracted.title || url,
         byline: meta.byline,
         siteName,
+        ...(featuredImage ? { featuredImage } : {}),
         ...(meta.publishedTime ? { publishedTime: meta.publishedTime } : {}),
         ...(lang ? { lang } : {}),
         excerpt: (meta.description || text).replace(/\s+/g, ' ').trim().slice(0, 200),

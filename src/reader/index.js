@@ -3203,7 +3203,7 @@ async function refreshClaimsBar() {
         if (linkBtn) linkBtn.addEventListener('click', () => openLinkClaim(id, claims));
         if (assessBtn) assessBtn.addEventListener('click', async () => {
             const claim = claims.find((c) => c.id === id);
-            const result = await openAssessModal({
+            const result = await openAssessModal({ doc: document,
                 claimRef:  { claim_id: id },
                 claimText: claim ? claim.text : '',
                 anchorContext: { container: $('.xr-article__body') }
@@ -3215,7 +3215,7 @@ async function refreshClaimsBar() {
         });
         if (adjBtn) adjBtn.addEventListener('click', async () => {
             const claim = claims.find((c) => c.id === id);
-            const result = await openAdjudicateModal({
+            const result = await openAdjudicateModal({ doc: document,
                 claimId:     id,
                 claimText:   claim ? claim.text : '',
                 relays:      await getConfiguredRelays(),
@@ -4910,7 +4910,7 @@ function wireLensActions(body) {
         btn.addEventListener('click', async () => {
             const claim = await ClaimModel.get(btn.dataset.claim);
             if (!claim) { toast('Claim not found — it may have been deleted.', 'error'); return; }
-            const result = await openAdjudicateModal({
+            const result = await openAdjudicateModal({ doc: document,
                 claimId:     claim.id,
                 claimText:   claim.text || '',
                 relays:      await getConfiguredRelays(),

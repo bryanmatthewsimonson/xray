@@ -216,10 +216,11 @@ test('I4 every fixture covers exactly the live object stores of every covered DB
     }
 });
 
-test('I5 storage key coverage: every content key present; identity keys in full, absent in shareable', () => {
+const personalKeys = [...IDENTITY_STORAGE_KEYS, 'library_entries', 'archive_bookmarks', 'library_comparisons'];
+test('I5 storage key coverage: personal records in full backups, absent in shareable', () => {
     for (const file of STAMPED_FILES) {
         for (const key of WORKSPACE_CONTENT_KEYS) {
-            if (file === 'shareable-v1.json' && IDENTITY_STORAGE_KEYS.includes(key)) continue;
+            if (file === 'shareable-v1.json' && personalKeys.includes(key)) continue;
             assert.ok(key in fixtures[file].storage, `${file}: content key ${key} present — new content key needs a regenerated fixture`);
             const decoded = JSON.parse(fixtures[file].storage[key]);
             assert.ok(decoded && typeof decoded === 'object' && !Array.isArray(decoded) && Object.keys(decoded).length >= 1,
@@ -227,7 +228,7 @@ test('I5 storage key coverage: every content key present; identity keys in full,
         }
         assert.ok('preferences' in fixtures[file].storage && 'xray:flags' in fixtures[file].storage, `${file}: install config rides`);
     }
-    for (const key of IDENTITY_STORAGE_KEYS) {
+    for (const key of personalKeys) {
         assert.ok(key in FULL.storage, `full-v1 carries ${key}`);
         assert.ok(key in BYTES_OMITTED.storage, `bytes-omitted-v1 carries ${key}`);
         assert.ok(!(key in SHAREABLE.storage), `shareable-v1 lacks ${key}`);
@@ -331,8 +332,8 @@ test('I12a applyBackup(shareable-v1) is refused and storage is untouched', async
     assert.equal(JSON.stringify(sortKeysDeep(Object.fromEntries(_stateStore))), before);
 });
 
-test('I12b shareable-v1 is full-v1 minus the identity keys, with identical databases', () => {
-    const expected = Object.fromEntries(Object.entries(FULL.storage).filter(([k]) => !IDENTITY_STORAGE_KEYS.includes(k)));
+test('I12b shareable-v1 omits only identity keys and personal Library records, with identical databases', () => {
+    const expected = Object.fromEntries(Object.entries(FULL.storage).filter(([k]) => !personalKeys.includes(k)));
     assert.deepEqual(SHAREABLE.storage, expected);
     assert.deepEqual(SHAREABLE.databases, FULL.databases);
     assert.deepEqual(SHAREABLE.dbVersions, FULL.dbVersions);
@@ -346,7 +347,7 @@ test('I12c mergeBackup(shareable-v1) into an EMPTY workspace lands every content
     assert.deepEqual(summary.errors, []);
     const C = await collectBackup();
     const contentKeys = Object.keys(SHAREABLE.storage).filter((k) => WORKSPACE_CONTENT_KEYS.includes(k));
-    assert.ok(contentKeys.length >= WORKSPACE_CONTENT_KEYS.length - 1, 'every content key but local_keys rides in the shareable copy');
+    assert.deepEqual(contentKeys.sort(), WORKSPACE_CONTENT_KEYS.filter(k => !personalKeys.includes(k)).sort());
     for (const k of contentKeys) assert.equal(C.storage[k], SHAREABLE.storage[k], `${k} landed verbatim`);
     assert.equal(summary.storage.keysAdded, contentKeys.length);
     for (const k of IDENTITY_STORAGE_KEYS) assert.ok(!(k in C.storage), `${k} absent after merge`);
@@ -405,6 +406,7 @@ test('I13 a live credential survives applyBackup(full-v1) untouched and is absen
     assert.equal(canon(C), canon(FULL), 'and the export is otherwise unchanged');
     const S = await collectBackup({ shareable: true });
     assert.ok(!(credKey in S.storage));
+    for (const key of personalKeys) assert.ok(!(key in S.storage), `${key} absent from shareable re-export`);
     _stateStore.delete(credKey);
 });
 

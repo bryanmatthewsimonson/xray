@@ -29,6 +29,7 @@ They are placeholders — a human with a browser fills them in.
 4. [The reader](#4-the-reader)
 5. [The judgment vocabulary](#5-the-judgment-vocabulary) — the heart of the guide
 6. [Publishing](#6-publishing)
+   - [Research Library](#research-library)
 7. [The portal ("My Archive")](#7-the-portal-my-archive)
 8. [The side panel](#8-the-side-panel)
 9. [Cases (the investigation workspace)](#9-cases-the-investigation-workspace)
@@ -228,8 +229,9 @@ tools, all under **Settings → Advanced**:
   companion token) are never included in any export — set those again
   by hand on a new machine.
 - **Shareable copy** (**Download shareable copy (no keys)**) is the
-  file to give a colleague: the same content with every private key
-  left out. They bring it in with **Import & merge…** — current X-Ray
+  file to give a colleague. It omits private keys, Library bookmarks,
+  private project notes, questions, pins and comparison drafts. It still includes captures
+  and page notes. They bring it in with **Import & merge…** — current X-Ray
   *refuses* to Restore a shareable copy, because a replace-all from a
   key-free file would erase the recipient's own identities. That
   refusal only exists in X-Ray from 2026-08-10 onward, so make sure
@@ -861,6 +863,223 @@ re-publish only re-emits what actually changed. Editing the body derives
 a new content hash — a republish becomes a *new* addressable event rather
 than silently replacing the old one; the portal's reconcile view absorbs
 this.
+
+---
+
+## Research Library
+
+Right-click X-Ray and choose **Open Research Library**. You can also open
+**Research Library** in Settings or **Library** in the side panel. It opens
+in its own tab. **My Archive** remains available separately.
+
+**Published by me** starts with articles signed by your publishing identity,
+including material you captured from other authors. The byline credits the
+original author. **All publications** also shows claims, commentary and other
+records. Use the filters to choose a source, year or publishing identity.
+With a browser signer, the Library can identify past publishing keys from
+local publication history. Refresh checks your read relays for more work.
+
+Open a headline to read that edition. **On this device** shows local
+captures, which may contain unpublished edits.
+
+**Research** opens alongside the article on wide screens. On a small
+screen, tap **Research** in the reading toolbar. Search the captured
+material or filter it by type. Choose **Show passage** to jump to the
+source text, or click highlighted wording to find its record. If X-Ray
+cannot locate a passage uniquely or it belongs to another edition, the
+record remains visible without a jump. Audits are separate and tied to
+the edition reviewed.
+
+On a claim card for the current edition, **Assess** records your stance,
+labels and rationale. Use the pin beside a selected label to mark an
+exact span in the article. **Adjudicate** lets you define the proposition,
+state what would settle it, weigh the evidence and record a ruling with
+caveats. Interpretations and stated values stay outside factual rulings.
+Use **Edit assessment** or **Review ruling** to revisit the work.
+
+These controls share the Reader’s records. Saving here does not publish
+to Nostr. You can assess a signed claim directly. If it exists only as a
+publication, adjudication asks before adding a local copy. That copy
+remains even if you cancel the ruling.
+
+For diarized videos, the Library shows the names assigned with the Reader’s
+**Speakers** control, including names carried by a published transcript.
+Unidentified voices keep their numbers. If the published video and the
+local transcript differ, choose **Read local diarized transcript** to
+switch editions. Select words from one turn to carry the speaker and,
+when the saved timing matches, the turn’s start and end times into Compare.
+
+### Compare claims
+
+If you already know which two articles or videos to compare, choose
+**Pin source** on a Library card or inside a source. Search for the other
+edition in the second column, or choose **Browse Library** and pin it
+from there. **Pinned sources** brings you back while this tab stays open.
+
+- **Read text** lets you read either or both editions side by side.
+  Return to **Claims** to search each list separately. Choosing a claim on
+  one side ranks the other list for related assertions.
+- **Investigate** checks the selected claims or, on an unselected side,
+  the filtered list. **Compare selected claims** opens the pair for
+  review. Pinning sources only sets the scope. No relationship exists
+  until you explicitly link or publish two claims.
+- **Change** replaces one edition. **Clear pins** returns to corpus search.
+
+#### Find a comparison across the corpus
+
+Choose **Compare claim** on a claim in **Research** or **All publications**.
+You can also start with **Compare claims** in the Library or an article.
+A project is optional.
+
+1. Select claim A. **Suggested** immediately looks across **All claims**
+   for a second assertion from another source. This includes local claims,
+   your published claims and claims you’ve assessed from other people.
+   Matches outside the current project are labelled. Choose the project
+   in the scope menu to narrow the list. This leaves membership unchanged.
+   - **Suggested** explains each match. It uses wording in claims and
+     quotations, named subjects, speakers, existing links and compatible
+     claim embeddings already on this device. New leads from different
+     sources appear first. No model call or relay request is needed.
+   - **Differences** highlights cues such as a negation, changed figures,
+     opposing terms or a shift from “will” to “might”. Check dates,
+     definitions and the original words before deciding whether the
+     statements conflict. These English wording checks can miss paraphrases.
+   - **Same speaker** orders other statements by source publication date.
+     This date may differ from the date of the statement. Undated sources
+     follow. Check the attribution, especially when two people share a
+     name. Generic labels such as “Speaker 1” cannot identify a person
+     across videos.
+   - **Browse** includes claims with no suggested match. Search the claim,
+     quotation, speaker, title or URL in any word order. Typing in
+     **Differences** or **Same speaker** filters that view.
+2. If a claim is missing, select the original words in the article and
+   choose **Compare passage**, or choose **Use as claim** on a captured
+   quotation. Write one precise assertion beneath the quotation or choose
+   **Use exact words**. Both sides need a claim before you can link them.
+   **View in context** returns to the selected edition when available.
+3. Check the speaker, time and scope of each assertion. **Contradicts**
+   and **Same assertion** work in either direction. **Supports**,
+   **Updates** and **Depends on** run from A to B. For **Updates**, put
+   the later account in A. For **Depends on**, ask whether A could still
+   be true if B were false. Use **Swap claims** to change direction.
+4. Choose how to keep the comparison.
+   - **Keep private draft** lets you return to the pair with the relationship
+     undecided. It stores the selections and private reasoning separately
+     from publishable records. Reopen it in **Compare claims**. Full recovery
+     backups include drafts. Shareable copies omit them.
+   - **Link claims** adds the claims and relationship to X-Ray on this
+     device. They are eligible for later sync or publication through
+     X-Ray’s normal controls. Private reasoning stays out of the link.
+   - **Review for Nostr** lets you publish just this pair. You can go
+     directly to review without first creating a local link.
+
+### Investigate claims with verbatim evidence
+
+Choose **Investigate** from the pinned sources, the suggestions for a
+captured claim or a selected pair. Suggested results come first in a
+corpus investigation. Later batches can include claims with little
+wording in common. Narrow the scope or search first to focus the review.
+
+X-Ray checks passages locally against the retained editions. A quotation
+must resolve unambiguously and match the original words. When a claim has
+no separate quotation, its own wording must appear verbatim. X-Ray shows
+how many claims qualified and why others were skipped. An unavailable
+edition or a missing quote can leave a batch without enough evidence.
+
+To use a model, enable **LLM assist** and **Case synthesis** in Settings
+and configure the selected provider’s key. Check the provider, model and
+outgoing data before choosing **Run investigation**. Each run covers
+one batch of up to 24 claims. The provider receives claim IDs, assertions,
+verbatim passages, source titles, speaker names and available source
+dates. Private reasoning and article bodies stay out of the request.
+Calls may incur charges. An identical batch can reuse the local job
+until expiry or **Dismiss results**.
+
+Look for possible shifts in definitions, certainty or scope, a shared
+upstream source, later disclosures and new explanations. Each lead
+includes a competing interpretation and a follow-up check. X-Ray verifies
+the cited words and claim IDs. The interpretation still requires human
+review. Choose **View passage** to inspect the context and **Back to
+investigation** to return. **Compare these claims** opens the pair.
+You choose the relationship and whether to link or publish it.
+
+### Publish a comparison
+
+Check the two assertions, quotations, direction, signing key and relays.
+The optional **Public explanation** starts empty. Inspect the outgoing
+events and tags before choosing **Publish to Nostr**. Research Library
+reuses published claims, signs any missing claims and checks that both
+are retrievable before it sends the relationship. It never publishes an
+article from Compare. If one step fails, choose **Review again** to check
+what was confirmed before retrying.
+
+Enable **Settings → Advanced → Publish assessments & claim links to
+relays**. That switch also enables the Reader’s batch publication of
+judgments. Compare uses Local or NSecBunker signing. NIP-07 requires a
+captured browser tab. Enable read and write relays so X-Ray can check
+current versions and look up the signed events after publication. Relay
+confirmation and successful lookup are reported separately. Other
+people’s X-Ray results depend on their relays and trust settings.
+Public copies can persist.
+
+### Projects
+
+**Projects** show your existing X-Ray cases. Choose **New project** to
+start with a name and an optional case question.
+This uses X-Ray’s local primary identity. Project sources include tagged
+articles and sources linked through claims. **Add sources** lets you
+choose several editions from your Library. Local copies get a case tag.
+Published editions are pinned privately. **Import links** brings new
+articles into the project. These actions stay local. Open **Compare
+claims** in a project to start with one of its claims, then explore
+the full corpus or limit the second claim to the same project.
+
+#### Work from a case brief
+
+1. Projects open on **Sources**. Use the tabs above the list to switch
+   sections, or focus a tab and use the arrow keys. **Set question** lets
+   you confirm or revise a project description as the case question.
+   **Edit question** keeps the description and other case fields intact.
+2. **Overview** shows the brief, source coverage and recent activity.
+   Select a recent judgment to return to the claim, or resume a tracked
+   question. Reading and tracking work locally. **Analyze corpus** needs
+   LLM assist, Case synthesis and a configured model key. Review the
+   provider, source list, cached extracts and call count before you
+   choose **Run analysis**. The analysis covers
+   the whole project even when a search hides some sources.
+3. **Positions** groups the accounts. In **Evidence**, search the
+   brief’s citations or switch to **Captured claims** to search quoted
+   claims across the project, even before running analysis. Select a
+   title to read the passage in context. Back returns to the same tab.
+   In **Gaps**, **Research this gap** starts a question with the missing
+   evidence filled in as its resolution test.
+4. **Cruxes** lists questions whose answers could change your conclusion.
+   Expand one to see competing interpretations and what would settle it.
+   **Compare these claims** opens a pair when both quotes identify
+   distinct claims from different sources. **Track question** keeps the
+   crux and its evidence through future analyses.
+5. In **Tracking**, **Add a crux** accepts your own question and resolution
+   test. **Start investigating** marks work in progress. **Analyze this
+   question** runs a separate, reviewed analysis against the same project.
+   It preserves the main brief. You can track follow-up cruxes from here.
+6. **Resolve…** requires your answer and at least one uniquely located
+   passage from the current evidence or a captured project claim.
+   **Closed** lists completed decisions. **Reopen question** keeps earlier
+   answers, citations and dates. Review warnings after the corpus, claims
+   or case question change. A closure records your judgment.
+
+Tracking, follow-ups and resolution history stay private to the workspace.
+These research questions are separate from questions quoted in a source.
+Running analysis shares the selected question and analysis inputs with
+your configured provider. Nothing is published to Nostr by this workflow.
+
+The Library downloads missing publisher covers or video thumbnails as
+cards come into view. It keeps up to 1,024 thumbnails on this device and
+shows a text-only card if there is no usable image. Turn off **Download
+missing covers** in **Filters** to use only cached covers. Article images
+load by default as you read. The host can see the request. Use **Hide
+images** in an article or disable **Load article images from their hosts**
+in Filters. The Library remembers your choice across sessions.
 
 ---
 

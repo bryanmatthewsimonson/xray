@@ -60,7 +60,7 @@ export function transcriptLangValue(lang, kind, role) {
 
 const HTTP_URL_RE = /^https?:\/\//i;
 
-function parseArticleMetadataHeader(content) {
+export function parseArticleMetadataHeader(content) {
   const text = typeof content === 'string' ? content : '';
   const m = text.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n\r?\n?/);
   if (!m) return { matchedLength: 0, url: '', title: '', byline: '', siteName: '' };
@@ -1271,6 +1271,14 @@ export const EventBuilder = {
       })(),
       language: tags['lang'] || null,
       keywords: (tagArrays['t'] || []).map(v => v[0]),
+      ...(tagArrays['responds-to'] && {
+        respondsTo: tagArrays['responds-to'].flatMap(([target, relationship, relayHint]) => {
+          try {
+            const tag = buildRespondsToTag(target, relationship, relayHint);
+            return [{ target: tag[1], relationship, ...(relayHint && { relayHint }) }];
+          } catch { return []; }
+        })
+      }),
       wordCount: parseInt(tags['word_count']) || 0,
       section: tags['section'] || null,
       description: description || null,
@@ -1369,7 +1377,9 @@ export const EventBuilder = {
         format:        format || '',
         turn_count:    parseInt(turns, 10) || 0,
         speaker_count: parseInt(speakers, 10) || 0,
-        speakers:      null   // names live in the content body
+        speakers:      format === 'diarized'
+          ? [...new Set(Array.from(markdown.matchAll(/\*\*(Speaker \d+):\*\*/g), m => m[1]))]
+          : null
       };
     }
 

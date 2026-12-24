@@ -74,10 +74,13 @@ const archive = await import('../src/shared/archive-cache.js');
 const audits = await import('../src/shared/audit/audit-cache.js');
 const journal = await import('../src/shared/event-journal.js');
 const portal = await import('../src/portal/portal-cache.js');
+const library = await import('../src/library/database.js');
+const thumbnails = await import('../src/library/thumbnails.js');
 const network = await import('../src/network/network-cache.js');
 const generator = await import('./tools/gen-idb-fixtures.mjs');
 
 const OPENERS = {
+    'xray-library': library.openLibrary,
     'xray-archive': archive.openArchiveDb,
     'xray-audits': audits.openAuditDb,
     'xray-events': journal.openEventJournalDb,
@@ -85,6 +88,7 @@ const OPENERS = {
     'xray-network': network.openNetworkDb
 };
 const RESETS = {
+    'xray-library': library._resetForTests,
     'xray-archive': archive._resetForTests,
     'xray-audits': audits._resetForTests,
     'xray-events': journal._resetForTests,
@@ -92,8 +96,8 @@ const RESETS = {
     'xray-network': network._resetForTests
 };
 
-function clearDb(dbName) {
-    RESETS[dbName]();
+async function clearDb(dbName) {
+    await RESETS[dbName]();
     return new Promise((resolve, reject) => {
         const req = globalThis.indexedDB.deleteDatabase(dbName);
         req.onsuccess = () => resolve();
@@ -118,17 +122,17 @@ const dTagOf = (event) => (((event.tags || []).find((t) => t[0] === 'd')) || [])
 // ---------------------------------------------------------------------------
 // Sanity — the scanner sees the modules and the loader sees the files
 
-test('sanity: the DB_VERSION scanner reads five modules and the fixture dir loads self-describing rungs', () => {
-    assert.equal(modules.length, 5);
+test('sanity: the DB_VERSION scanner reads six modules and the fixture dir loads self-describing rungs', () => {
+    assert.equal(modules.length, 6);
     assert.deepEqual(modules.map((m) => m.db).sort(),
-        ['xray-archive', 'xray-audits', 'xray-events', 'xray-network', 'xray-portal']);
+        ['xray-archive', 'xray-audits', 'xray-events', 'xray-library', 'xray-network', 'xray-portal']);
     for (const m of modules) assert.ok(Number.isInteger(m.version) && m.version >= 1, `${m.module} DB_VERSION`);
 
     assert.ok(fixtures.length >= 5, 'at least one fixture per database');
     for (const fx of fixtures) {
         assert.equal(fx.file, fixtureFileName(fx.db, fx.version), `${fx.file}: name matches its db/version`);
         assert.equal(fx.producedBy.generator, generator.GENERATOR);
-        assert.match(fx.producedBy.commitOfRung, /^[0-9a-f]{7,40}$/);
+        assert.match(fx.db === 'xray-library' ? fx.producedBy.baseRevision : fx.producedBy.commitOfRung, /^[0-9a-f]{7,40}$/);
         assert.ok(typeof fx.producedBy.note === 'string' && fx.producedBy.note.length > 0);
         assert.ok(Object.keys(fx.schema).length > 0, `${fx.file}: schema block`);
         assert.deepEqual(Object.keys(fx.stores).sort(), Object.keys(fx.schema).sort(),
@@ -167,6 +171,14 @@ test('CI rule: the current-version fixture schema EQUALS the schema the module m
 // Per-fixture: seed RAW at N, upgrade through the module, read every row
 
 const READERS = {
+    'xray-library': async (fx, db) => {
+        for (const row of fx.stores.publications) {
+            const entries = await library.cachedPublications(db, [row.event.pubkey]);
+            assert.ok(entries.some(e => e.id === row.event.id));
+        }
+        for (const row of fx.stores.covers) assert.deepEqual(await thumbnails.getCover(db, row.url, row.usedAt), row);
+        for (const row of fx.stores.checks) assert.equal(await library.lastCheck(db, row.key), row.time);
+    },
     'xray-archive': async (fx, db) => {
         for (const store of ['annotations', 'factchecks', 'ratings', 'helpfulness', 'trust_graph']) {
             if (!(store in fx.stores)) continue;
