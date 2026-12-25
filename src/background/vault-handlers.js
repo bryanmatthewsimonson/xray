@@ -38,7 +38,7 @@ import {
     isVaultDirtySuppressed
 } from '../shared/vault-keys.js';
 import {
-    isForbiddenVaultKey,
+    isSyncableVaultKey,
     getVaultConfig,
     saveVaultConfig,
     getVaultState,
@@ -613,7 +613,7 @@ export function initVaultBackground() {
             if (area !== 'local' || !changes) return;
             if (_inFlightSync || isVaultDirtySuppressed()) return;
             const changedKeys = Object.keys(changes);
-            const hasSyncableChange = changedKeys.some((k) => !isForbiddenVaultKey(k));
+            const hasSyncableChange = changedKeys.some((k) => isSyncableVaultKey(k));
             if (hasSyncableChange) {
                 scheduleDebouncedPush('storage');
             }

@@ -97,6 +97,8 @@
         return out;
     }
 
+    const MAX_CAPTURE_CHARS = 768 * 1024; // ~1.5 MiB UTF-16 cap — skip giant bodies before postMessage clone
+
     // --- fetch wrapper ---
     window.fetch = async function patchedFetch(input, init) {
         const url = typeof input === 'string' ? input
@@ -108,8 +110,13 @@
         const response = await originalFetch.call(this, input, init);
         try {
             if (matchesAnyPattern(url, reqHeaders)) {
+                const lenHdr = response.headers && response.headers.get && response.headers.get('content-length');
+                if (lenHdr && /^\d+$/.test(lenHdr) && Number(lenHdr) > MAX_CAPTURE_CHARS) {
+                    return response;
+                }
                 // .clone() so the page can still read the body itself.
                 response.clone().text().then((body) => {
+                    if (!body || body.length > MAX_CAPTURE_CHARS) return;
                     try { console.log('[X-Ray api-interceptor] captured fetch:', url, '(' + body.length + ' bytes)'); } catch (_) {}
                     send({
                         type:    'xr:apihook:event',
@@ -152,6 +159,7 @@
                 // for arraybuffer/blob the field throws. Catch and skip.
                 let body = '';
                 try { body = xhr.responseText || ''; } catch (_) { return; }
+                if (!body || body.length > MAX_CAPTURE_CHARS) return;
                 send({
                     type:    'xr:apihook:event',
                     source:  'xhr',

@@ -661,6 +661,9 @@ export function startOverlay(env = {}) {
         if (urlTimer) { clearInterval(urlTimer); urlTimer = null; }
         removeMarkers();
         removeChip();
+        items = [];
+        summary = null;
+        lastLiveSample = '';
         if (styleEl && styleEl.parentNode) styleEl.parentNode.removeChild(styleEl);
         styleEl = null;
     }
@@ -672,7 +675,7 @@ export function startOverlay(env = {}) {
     try { doc.addEventListener('yt-navigate-finish', onYtNavigate); } catch (_) { /* ignore */ }
 
     urlTimer = setInterval(() => {
-        if (dead || suspended) return;
+        if (dead || suspended || (doc && doc.hidden)) return;
         const href = (win && win.location && win.location.href) || '';
         if (noHash(href) !== noHash(currentUrl)) {
             apply().catch((err) => Utils.error('overlay: relookup failed', err));

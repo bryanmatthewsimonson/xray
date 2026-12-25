@@ -264,6 +264,32 @@ function getAllRows(db, storeName) {
     });
 }
 
+function getAllStoreKeys(db, storeName) {
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction(storeName, 'readonly');
+        const req = tx.objectStore(storeName).getAllKeys();
+        req.onsuccess = () => resolve(req.result || []);
+        req.onerror = () => reject(req.error || new Error(`getAllKeys ${storeName} failed`));
+    });
+}
+
+function getStoreRow(db, storeName, key) {
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction(storeName, 'readonly');
+        const req = tx.objectStore(storeName).get(key);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error || new Error(`get ${storeName} failed`));
+    });
+}
+
+async function forEachStoreRow(db, storeName, fn) {
+    const keys = await getAllStoreKeys(db, storeName);
+    for (const key of keys) {
+        const row = await getStoreRow(db, storeName, key);
+        if (row !== undefined) await fn(row, key);
+    }
+}
+
 /**
  * Dump one database: { storeName: [rows...] } for every object store.
  * Stores listed in skipStores are recorded as `null` (present but omitted)
@@ -473,6 +499,79 @@ export async function collectBackup({ includeSourceBytes = true, shareable = fal
         storage,
         databases
     };
+}
+
+/**
+ * Streaming variant of `collectBackup` that emits `xray-backup/1` JSON
+ * directly into Blob chunks, reading and serializing one IndexedDB row
+ * at a time so large archives/PDFs never materialize simultaneously as
+ * one giant JS object + one monolithic JSON string on the V8 heap.
+ */
+export async function collectBackupBlob({ includeSourceBytes = true, shareable = false } = {}) {
+    let storage = await collectStorage();
+    if (shareable) {
+        storage = Object.fromEntries(Object.entries(storage)
+            .filter(([k]) => !PERSONAL_STORAGE_KEYS.has(k)));
+    }
+    const header = {
+        format: BACKUP_FORMAT,
+        exportedAt: new Date().toISOString(),
+        xrayVersion: extensionVersion(),
+        dbVersions: await collectDbVersions(),
+        includesSourceBytes: !!includeSourceBytes,
+        ...(shareable ? { shareable: true } : {}),
+        storage
+    };
+    const parts = [];
+    let buf = '';
+    const FLUSH_CHARS = 262144;
+    const pushStr = (s) => {
+        if (!s) return;
+        if (s.length >= FLUSH_CHARS) {
+            if (buf) { parts.push(new Blob([buf])); buf = ''; }
+            parts.push(new Blob([s]));
+            return;
+        }
+        buf += s;
+        if (buf.length >= FLUSH_CHARS) {
+            parts.push(new Blob([buf]));
+            buf = '';
+        }
+    };
+
+    const headerJson = JSON.stringify(header);
+    pushStr(headerJson.slice(0, -1));
+    pushStr(',"databases":{');
+
+    for (let d = 0; d < WORKSPACE_DATABASES.length; d += 1) {
+        const name = WORKSPACE_DATABASES[d];
+        if (d > 0) pushStr(',');
+        pushStr(`${JSON.stringify(name)}:{`);
+        const skipStores = includeSourceBytes ? [] : (BYTE_STORES[name] || []);
+        const db = await openCovered(name);
+        const stores = Array.from(db.objectStoreNames);
+        for (let s = 0; s < stores.length; s += 1) {
+            const store = stores[s];
+            if (s > 0) pushStr(',');
+            pushStr(`${JSON.stringify(store)}:`);
+            if (skipStores.includes(store)) {
+                pushStr('null');
+                continue;
+            }
+            pushStr('[');
+            let first = true;
+            await forEachStoreRow(db, store, (row) => {
+                if (!first) pushStr(',');
+                first = false;
+                pushStr(JSON.stringify(toSerializable(row)));
+            });
+            pushStr(']');
+        }
+        pushStr('}');
+    }
+    pushStr('}}');
+    if (buf) { parts.push(new Blob([buf])); buf = ''; }
+    return new Blob(parts, { type: 'application/json' });
 }
 
 /**
@@ -776,29 +875,45 @@ export async function mergeBackup(backup, { warn = () => {}, onProgress = () => 
  * Returns { withBytes, withoutBytes, sourceDocCount }.
  */
 export async function estimateBackupSize() {
-    // Storage + non-byte stores: serialize once (they're text-sized).
-    const light = await collectBackup({ includeSourceBytes: false });
-    const withoutBytes = new Blob([JSON.stringify(light)]).size;
+    const storage = await collectStorage();
+    const dbVersions = await collectDbVersions();
+    const header = {
+        format: BACKUP_FORMAT,
+        exportedAt: new Date().toISOString(),
+        xrayVersion: extensionVersion(),
+        dbVersions,
+        includesSourceBytes: false,
+        storage,
+        databases: {}
+    };
+    let withoutBytes = new Blob([JSON.stringify(header)]).size;
 
-    // Source-document bytes: sum byteLength * 4/3 (base64 overhead).
     let byteTotal = 0;
     let sourceDocCount = 0;
-    for (const [dbName, stores] of Object.entries(BYTE_STORES)) {
+    for (const dbName of WORKSPACE_DATABASES) {
+        const byteStoreList = BYTE_STORES[dbName] || [];
+        let db;
+        try {
+            db = await openCovered(dbName);
+        } catch (_) {
+            continue;
+        }
+        const stores = Array.from(db.objectStoreNames);
         for (const storeName of stores) {
-            let rows = [];
+            const isByteStore = byteStoreList.includes(storeName);
             try {
-                const db = await openCovered(dbName);
-                if (Array.from(db.objectStoreNames).includes(storeName)) {
-                    rows = await getAllRows(db, storeName);
-                }
+                await forEachStoreRow(db, storeName, (row) => {
+                    if (isByteStore) {
+                        sourceDocCount += 1;
+                        const bytes = row && (row.bytes || row.data || row.buffer);
+                        if (bytes instanceof ArrayBuffer) byteTotal += bytes.byteLength;
+                        else if (ArrayBuffer.isView(bytes)) byteTotal += bytes.byteLength;
+                        else if (typeof row?.size === 'number') byteTotal += row.size;
+                    } else {
+                        withoutBytes += new Blob([JSON.stringify(toSerializable(row))]).size + 1;
+                    }
+                });
             } catch (_) { /* unreadable store → zero bytes */ }
-            for (const row of rows) {
-                sourceDocCount += 1;
-                const bytes = row && (row.bytes || row.data || row.buffer);
-                if (bytes instanceof ArrayBuffer) byteTotal += bytes.byteLength;
-                else if (ArrayBuffer.isView(bytes)) byteTotal += bytes.byteLength;
-                else if (typeof row?.size === 'number') byteTotal += row.size;
-            }
         }
     }
     return {

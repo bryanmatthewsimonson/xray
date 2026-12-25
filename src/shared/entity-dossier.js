@@ -24,7 +24,7 @@ import { AssessmentModel } from './assessment-model.js';
 import { TruthAdjudicationModel, VerdictModel, verdictVariance } from './truth-adjudication-model.js';
 import { IntegrityModel } from './integrity-model.js';
 import { makeClaimRefCanonicalizer } from './claim-ref.js';
-import { listArticles } from './archive-cache.js';
+import { listArticleSummaries } from './archive-cache.js';
 import { listPredictions, listResolutions, listRuns } from './audit/audit-cache.js';
 import { Storage } from './storage.js';
 import { Crypto } from './crypto.js';
@@ -56,7 +56,7 @@ export async function collectEntityDossierData(entityId, options = {}) {
             options.integrity    ?? IntegrityModel.list(),
             makeClaimRefCanonicalizer()
         ]);
-    const articles    = options.articles    ?? await listArticles();
+    const articles    = options.articles    ?? await listArticleSummaries();
     const predictions = options.predictions ?? await listPredictions();
     const resolutions = options.resolutions ?? await listResolutions();
     const auditRuns   = options.auditRuns   ?? await listRuns();

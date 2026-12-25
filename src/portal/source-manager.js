@@ -20,7 +20,7 @@ import {
     memberUrlSets, describeMembership, listAddableArticles,
     addArticlesToCase, removeArticleFromCase
 } from '../shared/case-membership.js';
-import { listArticles } from '../shared/archive-cache.js';
+import { listArticleSummaries } from '../shared/archive-cache.js';
 
 function hostOf(url) {
     try { return new URL(url).hostname.replace(/^www\./, ''); } catch (_) { return url || ''; }
@@ -86,7 +86,8 @@ export function mountSourceManager(host, { caseEntityId, onChanged, onRetrieve =
 
     const renderMembers = async () => {
         membersWrap.replaceChildren();
-        const [sets, articles] = await Promise.all([memberUrlSets(caseEntityId), listArticles()]);
+        const articles = await listArticleSummaries();
+        const sets = await memberUrlSets(caseEntityId, { articles });
         const { rows, counts } = describeMembership(articles, sets);
         membersHead.textContent = `Sources in this case (${counts.members})`;
         if (counts.members) {

@@ -779,16 +779,21 @@ export function unionExtractWithRecord(extract, record, index) {
  * @param {object} member   buildMemberUnits unit (text + claims)
  * @param {object} [index]  reusable grounding index over member.text
  */
-export function assertionClaimCoverage(record, member, index = null) {
+export function assertionClaimCoverage(record, member, index = null, { exactOnly = false } = {}) {
     const out = {};
     const assertions = (record && record.assertions) || [];
     if (assertions.length === 0) return out;
+    const rawClaims = (member && member.claims) || [];
+    if (rawClaims.length === 0) {
+        for (const a of assertions) out[a.key] = null;
+        return out;
+    }
     const idx = isGroundingIndex(index) ? index : createGroundingIndex((member && member.text) || '');
 
     const claimSpans = [];
-    for (const c of (member && member.claims) || []) {
+    for (const c of rawClaims) {
         if (!c || !c.id || !c.quote) continue;
-        const g = idx.ground(c.quote);
+        const g = exactOnly ? idx.locate(c.quote) : idx.ground(c.quote);
         if (g.status !== 'missing') claimSpans.push({ id: c.id, start: g.start, end: g.end });
     }
     for (const a of assertions) {

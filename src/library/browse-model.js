@@ -156,6 +156,8 @@ export function deviceRows(records) {
         const key = 'local:' + rec.urlHash;
         const text = a.markdown || a.content || a.textContent || '';
         const archived = findArchivedMediaForSource(a.mediaArchive, a.featuredImage);
+        const bodyLen = Number.isFinite(a._bodyLength) ? a._bodyLength : text.length;
+        const transcriptLen = Number.isFinite(a._transcriptLength) ? a._transcriptLength : (a.transcript?.length || 0);
         return row({
             // Keep metadata only. Captures may include entire books, transcripts and prior versions.
             key, id: key, local: true, articleHash: rec.articleHash, url: rec.url, readable: true, article: true,
@@ -167,7 +169,7 @@ export function deviceRows(records) {
             excerpt: preview(a.excerpt || a.description || text),
             covers: covers(rec.url, [archived?.url, a.featuredImage, a.youtube?.thumbnails?.at?.(-1)?.url],
                 a.youtube?.videoId || (a.platform === 'youtube' ? a.videoMeta?.videoId : '')),
-            keywords: a.keywords, size: text.length + (a.transcript?.length || 0)
+            keywords: a.keywords, size: bodyLen + transcriptLen
         });
     });
 }

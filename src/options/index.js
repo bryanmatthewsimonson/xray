@@ -26,7 +26,7 @@ import { setupModelPicker, refreshModelPicker } from './llm-models.js';
 import { importAuditJson } from '../shared/audit/import.js';
 import { articleHash as canonicalArticleHash } from '../shared/audit/article-hash.js';
 import { listRuns, listPredictions, listResolutions } from '../shared/audit/audit-cache.js';
-import { listArticles } from '../shared/archive-cache.js';
+import { listArticleSummaries } from '../shared/archive-cache.js';
 import { IdentityProfiles, workspaceBackup, resetWorkspace } from '../shared/identity-profiles.js';
 import {
     detectLegacyWorkspaces, collectLegacyWorkspaceSnapshot,
@@ -51,7 +51,7 @@ const ROTATION_WARNING =
     '• Entity keys DERIVED from the old primary cannot be re-derived from the new one (stored keys keep working — back them up first).\n' +
     '• The OwnedKeys manifest and entity profiles should be republished under the new identity.\n\n' +
     'Continue?';
-import { collectBackup, applyBackup, mergeBackup, validateBackup, estimateBackupSize } from '../shared/backup.js';
+import { collectBackupBlob, applyBackup, mergeBackup, validateBackup, estimateBackupSize } from '../shared/backup.js';
 import { describeImportRefusals } from '../shared/extraction-import.js';
 import { exportBundle } from '../shared/event-journal.js';
 
@@ -594,14 +594,17 @@ async function localExportCopy() {
 // Workspace (Advanced): backup download + fresh-workspace reset
 // ------------------------------------------------------------------
 
-function downloadJson(obj, filename) {
-    const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' });
+function downloadBlob(blob, filename) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
     a.download = filename;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+function downloadJson(obj, filename) {
+    downloadBlob(new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' }), filename);
 }
 
 async function workspaceDownloadBackup() {
@@ -829,8 +832,8 @@ async function backupDownloadFull() {
     const includeSourceBytes = document.getElementById('backup-include-bytes').checked;
     flash(status, 'Building backup…');
     try {
-        const backup = await collectBackup({ includeSourceBytes });
-        downloadJson(backup, `xray-backup-${new Date().toISOString().slice(0, 10)}.json`);
+        const blob = await collectBackupBlob({ includeSourceBytes });
+        downloadBlob(blob, `xray-backup-${new Date().toISOString().slice(0, 10)}.json`);
         flash(status, 'Backup downloaded. It contains private keys — store it like an nsec, never send it to anyone.');
     } catch (e) {
         flash(status, 'Backup failed: ' + (e && e.message), false);
@@ -845,8 +848,8 @@ async function backupDownloadShareable() {
     const includeSourceBytes = document.getElementById('backup-include-bytes').checked;
     flash(status, 'Building shareable copy…');
     try {
-        const backup = await collectBackup({ includeSourceBytes, shareable: true });
-        downloadJson(backup, `xray-shareable-${new Date().toISOString().slice(0, 10)}.json`);
+        const blob = await collectBackupBlob({ includeSourceBytes, shareable: true });
+        downloadBlob(blob, `xray-shareable-${new Date().toISOString().slice(0, 10)}.json`);
         flash(status, 'Shareable copy downloaded — no private keys or API credentials inside. '
             + 'A colleague brings it in with Import & merge.');
     } catch (e) {
@@ -885,7 +888,7 @@ async function backupRestoreFromFile(file) {
         // an earlier merge must not be misread as this restore's.
         renderBackupReport([]);
         flash(status, 'Downloading safety backup…');
-        downloadJson(await collectBackup({ includeSourceBytes: true }),
+        downloadBlob(await collectBackupBlob({ includeSourceBytes: true }),
             `xray-backup-safety-${new Date().toISOString().slice(0, 10)}.json`);
         flash(status, 'Restoring…');
         await applyBackup(parsed, { warn: (m) => warns.push(m) });
@@ -960,7 +963,7 @@ async function backupMergeFromFile(file) {
         // A fresh attempt owns the report surface.
         renderBackupReport([]);
         flash(status, 'Downloading safety backup…');
-        downloadJson(await collectBackup({ includeSourceBytes: true }),
+        downloadBlob(await collectBackupBlob({ includeSourceBytes: true }),
             `xray-backup-safety-${new Date().toISOString().slice(0, 10)}.json`);
         flash(status, 'Merging…');
         // Warn-channel drops (a store/database the current schema
@@ -1141,7 +1144,7 @@ async function importAuditFromFile(file) {
             throw new Error('not a scorer export — article.body_markdown missing');
         }
         const claimed = await canonicalArticleHash(body);
-        const records = await listArticles();
+        const records = await listArticleSummaries();
         const match = records.find((r) => r.articleHash === claimed
             || (Array.isArray(r.priorVersions) && r.priorVersions.some((v) => v.articleHash === claimed)));
         if (!match) {

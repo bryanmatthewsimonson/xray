@@ -67,6 +67,8 @@ const MAX_ITEM_IDS = 500;
 const MAX_ITEM_ID_CHARS = 240;
 const MAX_QUOTE = 4000;
 const SESSION_CACHE_TTL_MS = 5 * 60 * 1000;
+const MAX_PULL_CACHE = 40;
+const MAX_EXPANDED_AUTHORS = 100;
 const AUTO_SYNC_MIN_INTERVAL_S = 15 * 60;
 
 const BAD = Object.freeze({ ok: false, error: 'bad request' });
@@ -79,10 +81,100 @@ const DEFAULT_RELAYS = Object.freeze([
     'wss://relay.nostr.band'
 ]);
 
-// Session-scoped in-memory cache of Tier 1 / Tier 2 relay pulls + expanded strangers.
-const pullCache = new Map();        // canonicalUrl -> { networkEvents, everyoneEvents, profiles, networkChecked, everyoneChecked, relaysAnswered, relaysFailed, pulledAt, expiresAt }
+// Bounded session-scoped in-memory caches of Tier 1 / Tier 2 relay pulls +
+// expanded strangers, plus a lightweight URL-presence index so browsing
+// unannotated pages skips deserializing all 8 storage registries.
+const pullCache = new Map();        // canonicalUrl -> { ..., expiresAt }
 const expandedAuthorsByUrl = new Map(); // canonicalUrl -> Set<pubkey>
 let _syncInFlight = null;
+let _localUrlIndex = null;          // Set<canonicalUrl> | null (invalidated on storage change)
+let _localUrlWatcherBound = false;
+
+const LOCAL_INDEX_STORAGE_KEYS = new Set([
+    'article_claims',
+    'behavioral_findings',
+    'page_notes',
+    'url_aliases'
+]);
+
+function ensureLocalUrlWatcher() {
+    if (_localUrlWatcherBound) return;
+    if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.onChanged) return;
+    _localUrlWatcherBound = true;
+    chrome.storage.onChanged.addListener((changes, area) => {
+        if (area !== 'local' || !changes) return;
+        for (const k of Object.keys(changes)) {
+            if (LOCAL_INDEX_STORAGE_KEYS.has(k)) {
+                _localUrlIndex = null;
+                break;
+            }
+        }
+    });
+}
+
+async function getLocalUrlIndex(io) {
+    if (io !== defaultIo) return null;
+    if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.onChanged) return null;
+    ensureLocalUrlWatcher();
+    if (_localUrlIndex) return _localUrlIndex;
+    const urls = new Set();
+    const addUrl = (raw) => {
+        if (typeof raw !== 'string' || !raw) return;
+        for (const c of canonicalUrlCandidates(raw)) urls.add(c);
+    };
+    const [claims, findings, notes] = await Promise.all([
+        safeCall(() => io.claims.getAll(), {}),
+        safeCall(() => io.findings.getAll(), {}),
+        safeCall(() => io.notes.list ? io.notes.list() : [], [])
+    ]);
+    for (const c of Object.values(claims || {})) {
+        if (!c) continue;
+        if (c.source_url) addUrl(c.source_url);
+        if (c.url) addUrl(c.url);
+    }
+    for (const f of Object.values(findings || {})) {
+        if (!f) continue;
+        if (f.url) addUrl(f.url);
+        if (f.source_url) addUrl(f.source_url);
+        if (Array.isArray(f.anchors)) {
+            for (const a of f.anchors) {
+                if (a && a.source_ref && a.source_ref.url) addUrl(a.source_ref.url);
+            }
+        }
+    }
+    const noteArr = Array.isArray(notes) ? notes : Object.values(notes || {});
+    for (const n of noteArr) if (n && n.url) addUrl(n.url);
+    _localUrlIndex = urls;
+    return urls;
+}
+
+function setPullCache(canonicalUrl, entry) {
+    const now = Date.now();
+    for (const [k, v] of pullCache.entries()) {
+        if (!v || now > v.expiresAt) pullCache.delete(k);
+    }
+    pullCache.delete(canonicalUrl);
+    pullCache.set(canonicalUrl, entry);
+    while (pullCache.size > MAX_PULL_CACHE) {
+        const oldest = pullCache.keys().next().value;
+        pullCache.delete(oldest);
+    }
+}
+
+function addExpandedAuthor(canonicalUrl, pubkey) {
+    let set = expandedAuthorsByUrl.get(canonicalUrl);
+    if (!set) {
+        set = new Set();
+    } else {
+        expandedAuthorsByUrl.delete(canonicalUrl);
+    }
+    set.add(pubkey);
+    expandedAuthorsByUrl.set(canonicalUrl, set);
+    while (expandedAuthorsByUrl.size > MAX_EXPANDED_AUTHORS) {
+        const oldest = expandedAuthorsByUrl.keys().next().value;
+        expandedAuthorsByUrl.delete(oldest);
+    }
+}
 
 function hostOf(rawUrl) {
     try { return new URL(rawUrl).hostname.toLowerCase(); } catch (_) { return ''; }
@@ -380,42 +472,65 @@ async function assemble(url, io, { allowTier2AutoPull = false } = {}) {
     ];
     const selfPubkeys = await safeCall(() => io.selfPubkeys(), []);
 
-    // Local Mine-ring data (fast, always available)
-    const [
-        notes,
-        allClaimsObj,
-        allAssessmentsObj,
-        allLinksObj,
-        allFindingsObj,
-        allPropsObj,
-        allVerdictsObj,
-        allIntegrityObj,
-        entitiesObj,
-        localRunsGroups,
-        localExtraction,
-        localCaseBriefs
-    ] = await Promise.all([
-        safeCall(() => io.notes.forUrls(candidates), []),
-        safeCall(() => io.claims.getAll(), {}),
-        safeCall(() => io.assessments.getAll(), {}),
-        safeCall(() => io.links.getAll(), {}),
-        safeCall(() => io.findings.getAll(), {}),
-        safeCall(() => io.propositions.getAll(), {}),
-        safeCall(() => io.verdicts.getAll(), {}),
-        safeCall(() => io.integrity.getAll(), {}),
-        safeCall(() => io.entities.getAll(), {}),
-        allKnownHashes.length
-            ? Promise.all(allKnownHashes.map((h) => safeCall(() => io.auditRuns.byHash(h), [])))
-            : Promise.resolve([]),
-        (async () => {
-            for (const h of allKnownHashes) {
-                const ext = await safeCall(() => io.extraction.get(h), null);
-                if (ext) return ext;
-            }
-            return null;
-        })(),
-        allKnownHashes.length ? safeCall(() => io.caseBriefs.list(), []) : Promise.resolve([])
-    ]);
+    // Fast negative-lookup path: if this page is neither locally archived
+    // nor present in the cached URL set of local claims/findings/notes, skip
+    // deserializing all 8 full chrome.storage.local registries on every tab!
+    const localUrlIdx = await getLocalUrlIndex(io);
+    const hasLocalHit = !!article
+        || !localUrlIdx
+        || candidates.some((u) => localUrlIdx.has(u));
+
+    // Local Mine-ring data (only read full registries when this page can match)
+    let notes = [];
+    let allClaimsObj = {};
+    let allAssessmentsObj = {};
+    let allLinksObj = {};
+    let allFindingsObj = {};
+    let allPropsObj = {};
+    let allVerdictsObj = {};
+    let allIntegrityObj = {};
+    let entitiesObj = {};
+    let localRunsGroups = [];
+    let localExtraction = null;
+    let localCaseBriefs = [];
+
+    if (hasLocalHit) {
+        [
+            notes,
+            allClaimsObj,
+            allAssessmentsObj,
+            allLinksObj,
+            allFindingsObj,
+            allPropsObj,
+            allVerdictsObj,
+            allIntegrityObj,
+            entitiesObj,
+            localRunsGroups,
+            localExtraction,
+            localCaseBriefs
+        ] = await Promise.all([
+            safeCall(() => io.notes.forUrls(candidates), []),
+            safeCall(() => io.claims.getAll(), {}),
+            safeCall(() => io.assessments.getAll(), {}),
+            safeCall(() => io.links.getAll(), {}),
+            safeCall(() => io.findings.getAll(), {}),
+            safeCall(() => io.propositions.getAll(), {}),
+            safeCall(() => io.verdicts.getAll(), {}),
+            safeCall(() => io.integrity.getAll(), {}),
+            safeCall(() => io.entities.getAll(), {}),
+            allKnownHashes.length
+                ? Promise.all(allKnownHashes.map((h) => safeCall(() => io.auditRuns.byHash(h), [])))
+                : Promise.resolve([]),
+            (async () => {
+                for (const h of allKnownHashes) {
+                    const ext = await safeCall(() => io.extraction.get(h), null);
+                    if (ext) return ext;
+                }
+                return null;
+            })(),
+            allKnownHashes.length ? safeCall(() => io.caseBriefs.list(), []) : Promise.resolve([])
+        ]);
+    }
     const localRuns = localRunsGroups.flat().filter(Boolean);
 
     const candSet = new Set(candidates);
@@ -492,7 +607,7 @@ async function assemble(url, io, { allowTier2AutoPull = false } = {}) {
                         pulledAt: pulled.pulledAt,
                         expiresAt: Date.now() + SESSION_CACHE_TTL_MS
                     };
-                    pullCache.set(canonical, cached);
+                    setPullCache(canonical, cached);
                 }
             }
         }
@@ -645,7 +760,7 @@ async function handlePull(message, sender, io) {
         pulledAt: pulled.pulledAt,
         expiresAt: Date.now() + SESSION_CACHE_TTL_MS
     };
-    pullCache.set(canonical, next);
+    setPullCache(canonical, next);
 
     const { projection } = await assemble(message.url, io);
     if (sender && sender.tab) io.setBadge(sender.tab.id, toLookupSummary(projection));
@@ -671,8 +786,7 @@ async function handleIncorporate(message, io) {
     if (action === 'expand-author') {
         const pk = String(message.pubkey || '').toLowerCase();
         if (!/^[0-9a-f]{64}$/.test(pk)) return BAD;
-        if (!expandedAuthorsByUrl.has(canonical)) expandedAuthorsByUrl.set(canonical, new Set());
-        expandedAuthorsByUrl.get(canonical).add(pk);
+        addExpandedAuthor(canonical, pk);
         return { ok: true, action: 'expand-author', pubkey: pk };
     }
     if (action === 'follow') {
@@ -752,6 +866,7 @@ async function handleNoteSave(message, io) {
         if (typeof prior.url === 'string' && prior.url) saveUrl = prior.url;
     }
     const note = await io.notes.save({ ...clean, url: saveUrl });
+    _localUrlIndex = null;
     return { ok: true, note };
 }
 
@@ -761,6 +876,7 @@ async function handleNoteDelete(message, io) {
     const mine = await io.notes.forUrls(candidates);
     if (!mine.some((n) => n.id === message.id)) return BAD;
     await io.notes.remove(message.id);
+    _localUrlIndex = null;
     return { ok: true };
 }
 
@@ -889,4 +1005,5 @@ export function _resetOverlayCachesForTests() {
     pullCache.clear();
     expandedAuthorsByUrl.clear();
     _syncInFlight = null;
+    _localUrlIndex = null;
 }

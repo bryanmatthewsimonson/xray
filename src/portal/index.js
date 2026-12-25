@@ -56,7 +56,7 @@ import { SOURCE_TYPE_LABELS, isPrimarySourceType } from '../shared/truth-taxonom
 import { computeCreatorBinding } from '../shared/identity-builders.js';
 import { listRuns, listPredictions, listResolutions } from '../shared/audit/audit-cache.js';
 import { PredictionModel } from '../shared/audit/audit-model.js';
-import { listArticles as listArchiveArticles } from '../shared/archive-cache.js';
+import { listArticleSummaries as listArchiveArticles } from '../shared/archive-cache.js';
 import { openResolveForm } from './resolve-form.js';
 import { loadFlags, isEnabled } from '../shared/metadata/feature-flags.js';
 
@@ -679,12 +679,13 @@ function renderTimeline() {
 
 async function updateReconciliation() {
     try {
-        const ledger = await loadLocalLedger({ pubkeys: state.identities.map((i) => i.pubkey) });
+        const articles = await listArchiveArticles().catch(() => []);
+        const ledger = await loadLocalLedger({ pubkeys: state.identities.map((i) => i.pubkey), articles });
         state.reconciliation = reconcile(ledger, state.items);
         // ITEMIZED never-published local artifacts (the "My Archive
         // shows everything" requirement) — the count stays for the
         // summary line; the list renders below it.
-        state.localArtifacts = await listLocalArtifacts({ items: state.items });
+        state.localArtifacts = await listLocalArtifacts({ items: state.items, articles });
         state.reconciliation.summary.localOnly = state.localArtifacts.length;
         // Annotate items so the status facet can filter on plain fields.
         for (const item of state.items) {

@@ -94,6 +94,7 @@ const VAULT_FORBIDDEN_KEYS = new Set([
     'identity_profiles',
     'workspaces',
     'active_workspace',
+    'xr_signing_state',
     'xray:diagnostics',
     LLM_DISCOVERED_MODELS_STORAGE,
     VAULT_CONFIG_KEY,
@@ -106,6 +107,12 @@ export function isForbiddenVaultKey(key) {
     if (VAULT_FORBIDDEN_KEYS.has(key)) return true;
     if (isLlmJobKey(key) || isBlossomJobKey(key) || isVaultStorageKey(key)) return true;
     return false;
+}
+
+/** True ONLY for storage keys that Cloud Vault actually backs up. */
+export function isSyncableVaultKey(key) {
+    if (isForbiddenVaultKey(key)) return false;
+    return WORKSPACE_CONTENT_SET.has(key) || VAULT_SETTINGS_SET.has(key);
 }
 
 export const VAULT_CONFIG_DEFAULTS = Object.freeze({
@@ -714,6 +721,55 @@ function getAllRows(db, storeName) {
     });
 }
 
+function getAllStoreKeys(db, storeName) {
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction(storeName, 'readonly');
+        const req = tx.objectStore(storeName).getAllKeys();
+        req.onsuccess = () => resolve(req.result || []);
+        req.onerror = () => reject(req.error || new Error(`getAllKeys ${storeName} failed`));
+    });
+}
+
+function getStoreRow(db, storeName, key) {
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction(storeName, 'readonly');
+        const req = tx.objectStore(storeName).get(key);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => reject(req.error || new Error(`get ${storeName} failed`));
+    });
+}
+
+function countStoreRows(db, storeName) {
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction(storeName, 'readonly');
+        const req = tx.objectStore(storeName).count();
+        req.onsuccess = () => resolve(Number(req.result) || 0);
+        req.onerror = () => reject(req.error || new Error(`count ${storeName} failed`));
+    });
+}
+
+function putSingleSourceDoc(db, doc) {
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction(SOURCE_DOCS_STORE, 'readwrite');
+        tx.objectStore(SOURCE_DOCS_STORE).put(doc);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error || new Error('writing restored source_document failed'));
+        tx.onabort = () => reject(tx.error || new Error('writing restored source_document aborted'));
+    });
+}
+
+function deleteSourceDocKeys(db, keys) {
+    if (!keys || keys.length === 0) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction(SOURCE_DOCS_STORE, 'readwrite');
+        const store = tx.objectStore(SOURCE_DOCS_STORE);
+        for (const k of keys) store.delete(k);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error || new Error('deleting stale source_documents failed'));
+        tx.onabort = () => reject(tx.error || new Error('deleting stale source_documents aborted'));
+    });
+}
+
 function getAllSourceDocsCursor(db) {
     return new Promise((resolve, reject) => {
         const tx = db.transaction(SOURCE_DOCS_STORE, 'readonly');
@@ -728,6 +784,90 @@ function getAllSourceDocsCursor(db) {
         };
         cur.onerror = () => reject(cur.error || new Error('cursor source_documents failed'));
     });
+}
+
+function isVaultJournalEventRow(dbName, row) {
+    if (dbName !== 'xray-events' || !row || !row.event || row.event.kind !== 30078) return false;
+    const evD = getTagValue(row.event, 'd');
+    const evL = getTagValue(row.event, 'L');
+    return evL === VAULT_LABEL || Boolean(evD && evD.startsWith('xray-vault:'));
+}
+
+/**
+ * Lightweight library summary using IDB count()/getAllKeys() so we never
+ * materialize article bodies or multi-MB PDF ArrayBuffers just for counts.
+ */
+async function summarizeLocalLibraryFast({
+    syncSettings = true,
+    includeSourceDocs = true,
+    collectLiveKeys = false
+} = {}) {
+    const area = storageArea();
+    const allStorage = await areaGetAll(area);
+    const counts = {
+        articles: 0,
+        claims: 0,
+        entities: 0,
+        audits: 0,
+        notes: 0,
+        sourceDocs: 0,
+        events: 0,
+        settings: 0
+    };
+    const liveKeys = collectLiveKeys ? new Set() : null;
+    let totalRecords = 0;
+
+    for (const [k, rawVal] of Object.entries(allStorage)) {
+        if (isForbiddenVaultKey(k)) continue;
+        const isContent = WORKSPACE_CONTENT_SET.has(k);
+        const isSetting = syncSettings && VAULT_SETTINGS_SET.has(k);
+        if (!isContent && !isSetting) continue;
+        totalRecords += 1;
+        if (liveKeys) liveKeys.add(`storage:${k}`);
+        if (k === 'article_claims') counts.claims = countMapItems(rawVal);
+        else if (k === 'entities') counts.entities = countMapItems(rawVal);
+        else if (k === 'page_notes') counts.notes = countMapItems(rawVal);
+        else if (isSetting) counts.settings += 1;
+    }
+
+    const dbVersions = {};
+    for (const dbName of WORKSPACE_DATABASES) {
+        const db = await DB_OPENERS[dbName]();
+        dbVersions[dbName] = db.version;
+        const storeNames = Array.from(db.objectStoreNames);
+        for (const storeName of storeNames) {
+            if (dbName === 'xray-archive' && storeName === SOURCE_DOCS_STORE) {
+                if (!includeSourceDocs) continue;
+                if (liveKeys) {
+                    const keys = await getAllStoreKeys(db, storeName);
+                    counts.sourceDocs += keys.length;
+                    for (const h of keys) liveKeys.add(`blob:source_documents/${String(h)}`);
+                } else {
+                    counts.sourceDocs += await countStoreRows(db, storeName);
+                }
+                continue;
+            }
+            const keyPath = db.transaction(storeName, 'readonly').objectStore(storeName).keyPath;
+            if (typeof keyPath !== 'string') continue;
+            if (liveKeys) {
+                const keys = await getAllStoreKeys(db, storeName);
+                totalRecords += keys.length;
+                for (const key of keys) {
+                    liveKeys.add(`idb:${dbName}/${storeName}/${String(key)}`);
+                }
+                if (dbName === 'xray-archive' && storeName === ARTICLES_STORE) counts.articles += keys.length;
+                else if (dbName === 'xray-audits') counts.audits += keys.length;
+                else if (dbName === 'xray-events') counts.events += keys.length;
+            } else {
+                const n = await countStoreRows(db, storeName);
+                totalRecords += n;
+                if (dbName === 'xray-archive' && storeName === ARTICLES_STORE) counts.articles += n;
+                else if (dbName === 'xray-audits') counts.audits += n;
+                else if (dbName === 'xray-events') counts.events += n;
+            }
+        }
+    }
+    return { counts, dbVersions, totalRecords, liveKeys };
 }
 
 function decodeStorageJson(raw) {
@@ -859,7 +999,7 @@ export async function collectLocalVaultRecords({
 }
 
 export async function summarizeLocalLibrary() {
-    const { counts } = await collectLocalVaultRecords({ syncSettings: true, includeSourceDocs: true });
+    const { counts } = await summarizeLocalLibraryFast({ syncSettings: true, includeSourceDocs: true });
     return counts;
 }
 
@@ -1381,31 +1521,32 @@ export async function applyVaultRecords(decoded, {
             }
         }
 
-        // 3. Phase 4: Source documents (`xray-archive/source_documents`)
+        // 3. Phase 4: Source documents (`xray-archive/source_documents`).
+        //    Stream one document at a time: check presence via getAllKeys()
+        //    (never loading existing 50 MB PDF ArrayBuffers into RAM) and
+        //    persist each downloaded/decrypted document immediately so only
+        //    one blob is ever live in memory at once.
         if (includeSourceDocs && (incomingBlobs.length > 0 || mode === 'replace')) {
             onProgress({ stage: 'blobs', message: `Restoring ${incomingBlobs.length} source document(s)…` });
             const archiveDb = await openArchiveDb();
-            const existingDocs = new Map();
+            let existingKeys = [];
             try {
-                const currentDocs = await getAllSourceDocsCursor(archiveDb);
-                for (const d of currentDocs) existingDocs.set(d.hash, d);
+                existingKeys = await getAllStoreKeys(archiveDb, SOURCE_DOCS_STORE);
             } catch (_) { /* empty store */ }
+            const existingSet = new Set(existingKeys.map((k) => String(k)));
 
             if (mode === 'replace') {
-                await new Promise((resolve, reject) => {
-                    const tx = archiveDb.transaction(SOURCE_DOCS_STORE, 'readwrite');
-                    tx.objectStore(SOURCE_DOCS_STORE).clear();
-                    tx.oncomplete = () => resolve();
-                    tx.onerror = () => reject(tx.error);
-                });
+                const incomingSet = new Set(incomingBlobs.map((p) => p && p.hash).filter(Boolean));
+                const staleKeys = existingKeys.filter((k) => !incomingSet.has(String(k)));
+                if (staleKeys.length > 0) {
+                    await deleteSourceDocKeys(archiveDb, staleKeys);
+                    for (const k of staleKeys) existingSet.delete(String(k));
+                }
             }
 
-            const docsToPut = [];
             for (const ptr of incomingBlobs) {
                 if (!ptr || !ptr.hash) continue;
-                const cachedLocal = existingDocs.get(ptr.hash);
-                if (cachedLocal && cachedLocal.bytes) {
-                    if (mode === 'replace') docsToPut.push(cachedLocal);
+                if (existingSet.has(ptr.hash)) {
                     stats.sourceDocsCached += 1;
                     continue;
                 }
@@ -1440,7 +1581,7 @@ export async function applyVaultRecords(decoded, {
                         throw new Error(`Unsupported source-document storage mode: ${ptr.storage}`);
                     }
 
-                    docsToPut.push({
+                    await putSingleSourceDoc(archiveDb, {
                         hash: ptr.hash,
                         bytes: plainBuffer,
                         mime: ptr.mime || '',
@@ -1448,22 +1589,13 @@ export async function applyVaultRecords(decoded, {
                         size: plainBuffer.byteLength,
                         fetchedAt: ptr.fetchedAt || Math.floor(Date.now() / 1000)
                     });
+                    existingSet.add(ptr.hash);
                     stats.sourceDocsRestored += 1;
                 } catch (err) {
                     const msg = (err && err.message) || String(err);
                     stats.blobErrors.push({ hash: ptr.hash, url: ptr.url || '', error: msg });
                     warn(`[vault] failed to restore source document ${ptr.hash.slice(0, 12)}: ${msg}`);
                 }
-            }
-
-            if (docsToPut.length > 0) {
-                await new Promise((resolve, reject) => {
-                    const tx = archiveDb.transaction(SOURCE_DOCS_STORE, 'readwrite');
-                    const store = tx.objectStore(SOURCE_DOCS_STORE);
-                    for (const doc of docsToPut) store.put(doc);
-                    tx.oncomplete = () => resolve();
-                    tx.onerror = () => reject(tx.error || new Error('writing restored source_documents failed'));
-                });
             }
         }
 
@@ -1593,10 +1725,6 @@ export async function pushVaultChanges({
     const nowSec = Math.floor(Date.now() / 1000);
 
     onProgress({ stage: 'scan', message: 'Scanning local library…' });
-    const { records, sourceDocs, counts, dbVersions } = await collectLocalVaultRecords({
-        syncSettings: useSettings,
-        includeSourceDocs: useDocs
-    });
 
     const prevHashes = forceFull ? {} : { ...state.recordHashes };
     const nextHashes = { ...state.recordHashes };
@@ -1609,6 +1737,19 @@ export async function pushVaultChanges({
     let deletedRecords = 0;
     let skippedLargeDocs = 0;
     const errors = [];
+
+    const counts = {
+        articles: 0,
+        claims: 0,
+        entities: 0,
+        audits: 0,
+        notes: 0,
+        sourceDocs: 0,
+        events: 0,
+        settings: 0
+    };
+    const dbVersions = {};
+    const liveKeys = new Set();
 
     const publishRecordEnvelope = async (recordKey, envelope, fingerprint) => {
         const dTag = await vaultDTagForRecord(recordKey);
@@ -1645,37 +1786,123 @@ export async function pushVaultChanges({
         return allAccepted;
     };
 
-    // 1. Push changed storage + non-binary IDB records.
-    const toPush = [];
-    for (const item of records.values()) {
-        if (forceFull || prevHashes[item.recordKey] !== item.fingerprint) {
-            toPush.push(item);
+    // 1a. Stream chrome.storage.local keys — compute fingerprint and push
+    //     only changed entries without holding all payloads simultaneously.
+    const area = storageArea();
+    const allStorage = await areaGetAll(area);
+    let processedCount = 0;
+    for (const [k, rawVal] of Object.entries(allStorage)) {
+        if (isForbiddenVaultKey(k)) continue;
+        const isContent = WORKSPACE_CONTENT_SET.has(k);
+        const isSetting = useSettings && VAULT_SETTINGS_SET.has(k);
+        if (!isContent && !isSetting) continue;
+
+        if (k === 'article_claims') counts.claims = countMapItems(rawVal);
+        else if (k === 'entities') counts.entities = countMapItems(rawVal);
+        else if (k === 'page_notes') counts.notes = countMapItems(rawVal);
+        else if (isSetting) counts.settings += 1;
+
+        const recordKey = `storage:${k}`;
+        liveKeys.add(recordKey);
+        const payload = { key: k, value: rawVal };
+        const fingerprint = await fingerprintValue(payload);
+        if (forceFull || prevHashes[recordKey] !== fingerprint) {
+            processedCount += 1;
+            onProgress({ stage: 'push', current: processedCount, message: `Encrypting & syncing record #${processedCount}…` });
+            await publishRecordEnvelope(recordKey, {
+                v: VAULT_VERSION,
+                t: 'record',
+                k: recordKey,
+                updatedAt: nowSec,
+                data: payload
+            }, fingerprint);
         }
     }
 
-    for (let i = 0; i < toPush.length; i++) {
-        const item = toPush[i];
-        onProgress({ stage: 'push', current: i + 1, total: toPush.length, message: `Encrypting & syncing ${i + 1}/${toPush.length}…` });
-        const envelope = {
-            v: VAULT_VERSION,
-            t: 'record',
-            k: item.recordKey,
-            updatedAt: nowSec,
-            data: item.payload
-        };
-        await publishRecordEnvelope(item.recordKey, envelope, item.fingerprint);
+    // 1b. Stream IndexedDB stores one key at a time via getAllKeys() + get(key).
+    //     Peak heap stays O(1 record) instead of O(entire archive + all PDFs).
+    let sourceDocKeys = [];
+    let archiveDbRef = null;
+    for (const dbName of WORKSPACE_DATABASES) {
+        const db = await DB_OPENERS[dbName]();
+        dbVersions[dbName] = db.version;
+        const storeNames = Array.from(db.objectStoreNames);
+
+        for (const storeName of storeNames) {
+            if (dbName === 'xray-archive' && storeName === SOURCE_DOCS_STORE) {
+                archiveDbRef = db;
+                if (useDocs) {
+                    sourceDocKeys = await getAllStoreKeys(db, SOURCE_DOCS_STORE);
+                }
+                continue;
+            }
+
+            const keyPath = db.transaction(storeName, 'readonly').objectStore(storeName).keyPath;
+            if (typeof keyPath !== 'string') continue;
+
+            const keys = await getAllStoreKeys(db, storeName);
+            for (const key of keys) {
+                const row = await getStoreRow(db, storeName, key);
+                if (!row || row[keyPath] === undefined || row[keyPath] === null) continue;
+                if (isVaultJournalEventRow(dbName, row)) continue;
+
+                const rowId = String(row[keyPath]);
+                const recordKey = `idb:${dbName}/${storeName}/${rowId}`;
+                liveKeys.add(recordKey);
+
+                if (dbName === 'xray-archive' && storeName === ARTICLES_STORE) counts.articles += 1;
+                else if (dbName === 'xray-audits') counts.audits += 1;
+                else if (dbName === 'xray-events') counts.events += 1;
+
+                const serialRow = toSerializable(row);
+                const stableForHash = stripTransientFieldsForFingerprint(dbName, storeName, serialRow);
+                const fingerprint = await fingerprintValue(stableForHash);
+
+                if (forceFull || prevHashes[recordKey] !== fingerprint) {
+                    processedCount += 1;
+                    onProgress({ stage: 'push', current: processedCount, message: `Encrypting & syncing record #${processedCount}…` });
+                    await publishRecordEnvelope(recordKey, {
+                        v: VAULT_VERSION,
+                        t: 'record',
+                        k: recordKey,
+                        updatedAt: nowSec,
+                        data: { dbName, storeName, row: serialRow }
+                    }, fingerprint);
+                }
+            }
+        }
     }
 
-    // 2. Phase 4: Push new/changed source documents (PDFs/EPUBs/figures).
-    if (useDocs) {
-        const docList = [...sourceDocs.values()];
-        for (let i = 0; i < docList.length; i++) {
-            const doc = docList[i];
-            const recordKey = `blob:source_documents/${doc.hash}`;
-            const docFingerprint = `doc:${doc.hash}:${doc.size || 0}:${targetBlossom.length > 0 ? 'blossom' : 'inline'}`;
-            if (!forceFull && prevHashes[recordKey] === docFingerprint) continue;
+    // 2. Phase 4: Stream source documents (PDFs/EPUBs/figures) one at a time.
+    //    Because `hash` IS sha256(bytes) (immutable), an already-synced doc
+    //    whose prevHash matches `doc:<hash>:<size>:<mode>` is skipped WITHOUT
+    //    ever reading its up-to-50MB ArrayBuffer from IndexedDB.
+    if (useDocs && archiveDbRef && sourceDocKeys.length > 0) {
+        const modeTag = targetBlossom.length > 0 ? 'blossom' : 'inline';
+        for (let i = 0; i < sourceDocKeys.length; i++) {
+            const docHash = String(sourceDocKeys[i] || '');
+            if (!docHash) continue;
+            const recordKey = `blob:source_documents/${docHash}`;
+            liveKeys.add(recordKey);
+            counts.sourceDocs += 1;
 
-            onProgress({ stage: 'blobs', current: i + 1, total: docList.length, message: `Encrypting document ${i + 1}/${docList.length}…` });
+            const prevFp = prevHashes[recordKey];
+            if (!forceFull && typeof prevFp === 'string'
+                && prevFp.startsWith(`doc:${docHash}:`)
+                && prevFp.endsWith(`:${modeTag}`)) {
+                continue;
+            }
+
+            const doc = await getStoreRow(archiveDbRef, SOURCE_DOCS_STORE, docHash);
+            if (!doc || !doc.hash || !doc.bytes) {
+                counts.sourceDocs -= 1;
+                liveKeys.delete(recordKey);
+                continue;
+            }
+            const docFingerprint = `doc:${doc.hash}:${doc.size || 0}:${modeTag}`;
+            if (!forceFull && prevFp === docFingerprint) continue;
+
+            onProgress({ stage: 'blobs', current: i + 1, total: sourceDocKeys.length, message: `Encrypting document ${i + 1}/${sourceDocKeys.length}…` });
             const rawBytes = toUint8Array(doc.bytes);
 
             if (targetBlossom.length > 0 && typeof uploadEncryptedBlob === 'function') {
@@ -1760,8 +1987,6 @@ export async function pushVaultChanges({
     // 3. Emit tombstones ONLY for records previously confirmed by this device
     //    when this device is already initialized (protects against fresh-install wipe).
     if (state.initialized) {
-        const liveKeys = new Set(records.keys());
-        for (const h of sourceDocs.keys()) liveKeys.add(`blob:source_documents/${h}`);
         for (const knownKey of Object.keys(state.recordHashes)) {
             if (liveKeys.has(knownKey)) continue;
             // Never tombstone settings if syncSettings is currently disabled, or blobs if includeSourceDocs is disabled.
@@ -1961,9 +2186,12 @@ export async function pullVault({
     //     map concurrently), the post-merge local fingerprint differs from the
     //     remote one, so the following push immediately uploads the merged
     //     result for the other device to receive.
-    const afterLocal = await collectLocalVaultRecords({
+    // Count & check tombstones using lightweight key/count scans instead of
+    // re-materializing all articles and PDFs into RAM.
+    const afterSummary = await summarizeLocalLibraryFast({
         syncSettings: useSettings,
-        includeSourceDocs: useDocs
+        includeSourceDocs: useDocs,
+        collectLiveKeys: decoded.tombstones.size > 0
     });
     const nextHashes = mode === 'replace' ? {} : { ...state.recordHashes };
     const nextBlobCache = { ...state.blobCache };
@@ -1990,7 +2218,7 @@ export async function pullVault({
         }
     }
     for (const tomb of decoded.tombstones.values()) {
-        if (!afterLocal.records.has(tomb.recordKey)) delete nextHashes[tomb.recordKey];
+        if (!afterSummary.liveKeys || !afterSummary.liveKeys.has(tomb.recordKey)) delete nextHashes[tomb.recordKey];
     }
 
     const nowSec = Math.floor(Date.now() / 1000);
@@ -1998,14 +2226,14 @@ export async function pullVault({
     const hasErrors = applyStats.blobErrors.length > 0;
     const updatedState = await saveVaultState({
         ...state,
-        initialized: found || state.initialized || afterLocal.records.size > 0 || afterLocal.sourceDocs.size > 0,
+        initialized: found || state.initialized || afterSummary.totalRecords > 0 || afterSummary.counts.sourceDocs > 0,
         lastPullAt: found ? nowSec : state.lastPullAt,
         lastSyncAt: nowMs,
         lastError: hasErrors ? applyStats.blobErrors[0].error : null,
         lastErrorAt: hasErrors ? nowMs : null,
         recordHashes: nextHashes,
         blobCache: nextBlobCache,
-        counts: afterLocal.counts
+        counts: afterSummary.counts
     });
 
     return {
@@ -2015,7 +2243,7 @@ export async function pullVault({
         manifest: decoded.manifest,
         applied: applyStats,
         decodeStats: decoded.stats,
-        counts: afterLocal.counts,
+        counts: afterSummary.counts,
         state: updatedState
     };
 }

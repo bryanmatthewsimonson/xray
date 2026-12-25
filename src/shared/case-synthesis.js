@@ -17,6 +17,7 @@ import { createGroundingIndex } from './quote-grounding.js';
 import { PROPOSABLE_RELATIONSHIPS, isSymmetricRelationship } from './assessment-taxonomy.js';
 import { walk, obj, str, nullableStr, arr, en, bool } from './schema-walker.js';
 import { deriveArticleRows } from './case-dossier.js';
+import { getArticle, getArticleByHash } from './archive-cache.js';
 import { canonicalIdOf } from './entity-model.js';
 import { MAX_MEMBER_INPUT_CHARS, MAP_PROMPT_VERSION, CORPUS_PROMPT_VERSION } from './corpus-prompts.js';
 
@@ -90,8 +91,22 @@ export async function buildMemberUnits(data, { assessmentsByClaim = {} } = {}) {
     }
     const units = [];
     for (const row of rows) {
-        const rec = recByUrl.get(row.url) || null;
+        let rec = recByUrl.get(row.url) || null;
         if (!rec || !rec.article) continue;   // only archive-backed members feed the corpus
+        // Dossier collectors load lightweight article summaries so non-member
+        // articles stay out of RAM; hydrate only this case's member bodies here.
+        const a = rec.article;
+        const hasBody = (typeof a.content === 'string' && a.content.length > 0)
+            || (typeof a.markdown === 'string' && a.markdown.length > 0)
+            || (typeof a.textContent === 'string' && a.textContent.length > 0);
+        if (!hasBody && (a._bodyLength > 0 || a._transcriptLength > 0)) {
+            let full = null;
+            try {
+                full = rec.urlHash ? await getArticleByHash(rec.urlHash) : null;
+                if (!full && row.url) full = await getArticle(row.url);
+            } catch (_) { full = null; }
+            if (full && full.article) rec = full;
+        }
         const id = rec.articleHash || (`url:${await sha16(row.url)}`);
         // Key-first then oldest-first then id (the case-export order),
         // so a truncating consumer keeps the key claims and the set is

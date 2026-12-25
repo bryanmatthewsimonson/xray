@@ -16,7 +16,7 @@
 
 import { el, clear, isShown } from './dom.js';
 import { Utils } from '../shared/utils.js';
-import { listArticles } from '../shared/archive-cache.js';
+import { listArticleSummaries, listArticleKeys, getArticleByHash } from '../shared/archive-cache.js';
 import {
     listArticleExtractions,
     listCaseBriefs,
@@ -47,7 +47,6 @@ import { cleanChunkForEmbedding } from '../shared/rag/chunker.js';
 import {
     expandQueryWithEntities,
     rankByBm25,
-    rankByVector,
     fuseHybridResults,
     selectDiverseHits,
     expandHitsWithGraph,
@@ -64,7 +63,8 @@ import {
 import {
     syncRagIndex,
     listAllRagChunks,
-    loadVectorsForModel,
+    loadVectorFingerprintsForModel,
+    rankVectorsFromStore,
     putRagVectors,
     getRagIndexStats,
     updateChunkContextHeaders
@@ -248,6 +248,13 @@ export async function renderRagView(host, {
     backBtn.type = 'button';
     backBtn.addEventListener('click', () => {
         vstate.cancelEmbed = true;
+        // Release large chunk/article references immediately on view exit.
+        vstate.articles = [];
+        vstate.chunks = [];
+        vstate.articlesByUrl.clear();
+        vstate.evidenceLinks = [];
+        vstate.results = [];
+        vstate.cardElsByNum.clear();
         if (callbacks.onBack) callbacks.onBack();
     });
     topBar.appendChild(backBtn);
@@ -601,11 +608,12 @@ export async function renderRagView(host, {
         syncBtn.disabled = true;
         try {
             const [
-                articles, claims, quotes, questions, extractions, notes, entities,
+                articleSummaries, articleKeys, claims, quotes, questions, extractions, notes, entities,
                 entityPages, propositions, verdicts, integrityFindings,
                 forensicFindings, caseBriefs, evidenceLinks
             ] = await Promise.all([
-                listArticles().catch(() => []),
+                listArticleSummaries().catch(() => []),
+                listArticleKeys().catch(() => []),
                 ClaimModel.getAll().catch(() => ({})),
                 QuoteModel.getAll().catch(() => ({})),
                 QuestionModel.getAll().catch(() => ({})),
@@ -620,11 +628,11 @@ export async function renderRagView(host, {
                 listCaseBriefs().catch(() => []),
                 EvidenceLinker.getAll().catch(() => ({}))
             ]);
-            vstate.articles = articles || [];
+            vstate.articles = articleSummaries || [];
             vstate.entitiesById = entities || {};
             vstate.evidenceLinks = Object.values(evidenceLinks || {});
             vstate.articlesByUrl = new Map();
-            for (const rec of articles || []) {
+            for (const rec of vstate.articles) {
                 if (rec && rec.url) vstate.articlesByUrl.set(Utils.normalizeUrl(rec.url), rec);
             }
             vstate.cases = Object.values(vstate.entitiesById)
@@ -634,7 +642,9 @@ export async function renderRagView(host, {
             populateEntityFilter();
 
             const syncRes = await syncRagIndex({
-                articles,
+                articleSummaries: vstate.articles,
+                articleKeys,
+                getArticleByKey: getArticleByHash,
                 claims,
                 quotes,
                 questions,
@@ -674,7 +684,7 @@ export async function renderRagView(host, {
 
         try {
             if (vstate.chunks.length === 0) vstate.chunks = await listAllRagChunks();
-            const { fingerprints } = await loadVectorsForModel(prov.embedModel);
+            const fingerprints = await loadVectorFingerprintsForModel(prov.embedModel);
             const missing = vstate.chunks.filter((c) => fingerprints.get(c.chunkId) !== c.fingerprint);
             if (missing.length === 0) {
                 progressLine.textContent = `All ${vstate.chunks.length} chunks already have up-to-date ${prov.id} vectors.`;
@@ -891,8 +901,8 @@ export async function renderRagView(host, {
             let vectorNote = '';
             const prov = activeEmbedProviderObj();
             if (vstate.useVectors && prov && prov.available) {
-                const { vectors } = await loadVectorsForModel(prov.embedModel);
-                if (vectors.size > 0) {
+                const stats = await getRagIndexStats(prov.embedModel);
+                if (stats.vectorCount > 0) {
                     setStatus(`Embedding query via ${prov.id}…`);
                     const qResp = await sendMessage({
                         type: 'xray:rag:embed',
@@ -901,8 +911,15 @@ export async function renderRagView(host, {
                         texts: [query]
                     });
                     if (qResp && qResp.ok && Array.isArray(qResp.vectors) && qResp.vectors[0]) {
-                        vectorHits = rankByVector(qResp.vectors[0], vstate.chunks, vectors);
-                        vectorNote = ` + ${prov.id} vectors (${vectors.size}/${vstate.chunks.length} chunks)`;
+                        const chunksById = new Map(vstate.chunks.map((c) => [c.chunkId, c]));
+                        const ranked = await rankVectorsFromStore(
+                            qResp.vectors[0],
+                            prov.embedModel,
+                            chunksById,
+                            { limit: Math.max(200, vstate.limit * 4) }
+                        );
+                        vectorHits = ranked.hits;
+                        vectorNote = ` + ${prov.id} vectors (${ranked.vectorCount}/${vstate.chunks.length} chunks)`;
                     } else {
                         vectorNote = ` (vector fallback: ${(qResp && qResp.error) || 'unavailable'})`;
                     }

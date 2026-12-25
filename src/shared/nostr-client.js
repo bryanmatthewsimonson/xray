@@ -12,8 +12,10 @@ import { CONFIG } from './config.js';
 import { firstValidEvent } from './nostr-events.js';
 
 export const NostrClient = {
+  IDLE_SOCKET_MS: 45000,
   connections: new Map(),
   connectingPromises: new Map(),
+  idleTimers: new Map(),
   subscriptions: new Map(),
   messageQueue: [],
   pendingPublishes: new Map(),
@@ -22,6 +24,54 @@ export const NostrClient = {
   authSigner: null,
   authStates: new Map(),
   pendingAuths: new Map(),
+
+  clearIdleTimer: (url) => {
+    const t = NostrClient.idleTimers.get(url);
+    if (t) {
+      clearTimeout(t);
+      NostrClient.idleTimers.delete(url);
+    }
+  },
+
+  isRelayBusy: (url) => {
+    const prefix = `${url}:`;
+    for (const key of NostrClient.pendingPublishes.keys()) {
+      if (key.startsWith(prefix)) return true;
+    }
+    for (const key of NostrClient.pendingAuths.keys()) {
+      if (key.startsWith(prefix)) return true;
+    }
+    if (NostrClient.authStates.get(url)?.status === 'authenticating') return true;
+    for (const sub of NostrClient.subscriptions.values()) {
+      if (!sub || !sub.relays || sub.relays.has(url)) return true;
+    }
+    return false;
+  },
+
+  scheduleIdleClose: (url) => {
+    NostrClient.clearIdleTimer(url);
+    const ws = NostrClient.connections.get(url);
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    const delay = NostrClient.IDLE_SOCKET_MS;
+    if (!Number.isFinite(delay) || delay <= 0) return;
+    const t = setTimeout(() => {
+      NostrClient.idleTimers.delete(url);
+      const current = NostrClient.connections.get(url);
+      if (!current || current !== ws || current.readyState !== WebSocket.OPEN) return;
+      if (NostrClient.isRelayBusy(url)) {
+        NostrClient.scheduleIdleClose(url);
+        return;
+      }
+      Utils.log('Closing idle relay connection:', url);
+      try { current.close(1000, 'idle'); } catch (_) { try { current.close(); } catch (__) {} }
+      if (NostrClient.connections.get(url) === current) {
+        NostrClient.connections.delete(url);
+        NostrClient.authStates.delete(url);
+      }
+    }, delay);
+    if (t && typeof t.unref === 'function') t.unref();
+    NostrClient.idleTimers.set(url, t);
+  },
 
   setAuthSigner: (fn) => {
     NostrClient.authSigner = typeof fn === 'function' ? fn : null;
@@ -125,9 +175,11 @@ export const NostrClient = {
       const existing = NostrClient.connections.get(url);
       if (existing.readyState === WebSocket.OPEN) {
         Utils.log('Reusing existing connection to:', url);
+        NostrClient.scheduleIdleClose(url);
         return Promise.resolve(existing);
       }
       Utils.log('Closing stale connection to:', url);
+      NostrClient.clearIdleTimer(url);
       try { existing.close(); } catch (_) {}
       NostrClient.connections.delete(url);
     }
@@ -166,6 +218,7 @@ export const NostrClient = {
         NostrClient.connectingPromises.delete(url);
         Utils.log('Connected to relay:', url);
         NostrClient.connections.set(url, ws);
+        NostrClient.scheduleIdleClose(url);
         if (!settled) { settled = true; resolve(ws); }
       };
 
@@ -174,6 +227,7 @@ export const NostrClient = {
         NostrClient.connectingPromises.delete(url);
         Utils.error('Relay connection error:', url, error);
         if (NostrClient.connections.get(url) === ws) {
+          NostrClient.clearIdleTimer(url);
           NostrClient.connections.delete(url);
           NostrClient.authStates.delete(url);
         }
@@ -185,6 +239,7 @@ export const NostrClient = {
         NostrClient.connectingPromises.delete(url);
         Utils.log('Relay connection closed:', url, 'code:', event.code);
         if (NostrClient.connections.get(url) === ws) {
+          NostrClient.clearIdleTimer(url);
           NostrClient.connections.delete(url);
           NostrClient.authStates.delete(url);
           // Reject any publishes and AUTH handshakes awaiting OK on this closed socket.
@@ -268,6 +323,7 @@ export const NostrClient = {
         default:
           Utils.log('Unknown message type:', type, rest);
       }
+      NostrClient.scheduleIdleClose(url);
     } catch (e) {
       Utils.error('Error parsing relay message:', e, 'raw:', msg.data);
     }
@@ -288,6 +344,7 @@ export const NostrClient = {
       clearTimeout(pending.timeout);
       NostrClient.pendingPublishes.delete(key);
       pending.resolve({ success: true, eventId, url, duplicate: !success });
+      NostrClient.scheduleIdleClose(url);
       return;
     }
     // NIP-42 `auth-required:` (or `restricted:` while AUTH is still in flight)
@@ -306,6 +363,7 @@ export const NostrClient = {
             if (NostrClient.pendingPublishes.has(key)) {
               NostrClient.pendingPublishes.delete(key);
               pending.resolve({ success: true, eventId, url, assumed: true });
+              NostrClient.scheduleIdleClose(url);
             }
           }, 8000);
           try {
@@ -331,6 +389,7 @@ export const NostrClient = {
     clearTimeout(pending.timeout);
     NostrClient.pendingPublishes.delete(key);
     pending.reject(new Error(msgStr || 'Relay rejected event'));
+    NostrClient.scheduleIdleClose(url);
   },
 
   publishToRelay: (url, event) => {
@@ -357,6 +416,7 @@ export const NostrClient = {
             NostrClient.pendingPublishes.delete(key);
             // On timeout, assume success (many relays don't send OK).
             resolve({ success: true, eventId: event.id, url, assumed: true });
+            NostrClient.scheduleIdleClose(url);
           }
         }, 8000);
 
@@ -449,9 +509,14 @@ export const NostrClient = {
 
     return await new Promise((resolve) => {
       let resolved = false;
+      let queryTimeout = null;
       const finish = async () => {
         if (resolved) return;
         resolved = true;
+        if (queryTimeout !== null) {
+          clearTimeout(queryTimeout);
+          queryTimeout = null;
+        }
         // Send CLOSE to any relay whose socket is still open.
         for (const [url, ws] of NostrClient.connections) {
           if (ws.readyState === WebSocket.OPEN) {
@@ -459,6 +524,7 @@ export const NostrClient = {
           }
         }
         NostrClient.subscriptions.delete(subId);
+        for (const url of relayUrls) NostrClient.scheduleIdleClose(url);
         // Verify-on-ingest (KS.1): relays are untrusted input — only
         // BIP-340-valid events reach the caller. Copies of one id are
         // verified in arrival order and the first VALID one wins, so
@@ -490,6 +556,7 @@ export const NostrClient = {
       };
 
       NostrClient.subscriptions.set(subId, {
+        relays: new Set(relayUrls),
         onEvent: (event, url) => {
           if (!event || !event.id) return;
           const stat = byRelay.get(url);
@@ -567,11 +634,18 @@ export const NostrClient = {
       }
 
       // Hard ceiling regardless of EOSE state.
-      setTimeout(finish, timeoutMs);
+      if (!resolved) {
+        queryTimeout = setTimeout(finish, timeoutMs);
+      }
     });
   },
 
   closeAll: () => {
+    for (const t of NostrClient.idleTimers.values()) clearTimeout(t);
+    NostrClient.idleTimers.clear();
+    for (const pending of NostrClient.pendingPublishes.values()) {
+      if (pending && pending.timeout) clearTimeout(pending.timeout);
+    }
     for (const [url, ws] of NostrClient.connections) {
       try { ws.close(); } catch (e) { Utils.log('Error closing connection:', url, e); }
     }

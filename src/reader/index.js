@@ -3107,22 +3107,33 @@ function renderReader() {
  * Chips resolve fresh registry records; clicking one locates the
  * entity's mention in the body (mark → verbatim mention text).
  */
-async function refreshEntitiesBar() {
+async function refreshEntitiesBar({ limit } = {}) {
     const host = $('#xr-entities-host');
     if (!host) return;
+    if (limit !== undefined) state._entitiesLimit = limit;
     const refs = (state.article && state.article.entities) || [];
     try {
-        host.innerHTML = await renderEntitiesBar(refs);
+        host.innerHTML = await renderEntitiesBar(refs, state._entitiesLimit !== undefined ? { limit: state._entitiesLimit } : {});
     } catch (err) {
         console.warn('[X-Ray Reader] entities-bar render failed:', err);
         return;
     }
-    host.querySelectorAll('.xr-entities__chip').forEach((chip) => {
-        chip.addEventListener('click', () => {
-            const ref = refs.find((r) => r && r.entity_id === chip.dataset.entityId);
+    if (!host._xrDelegated) {
+        host._xrDelegated = true;
+        host.addEventListener('click', (ev) => {
+            const more = ev.target.closest('[data-action="show-more-entities"], [data-action="show-all-entities"]');
+            if (more) {
+                const next = more.dataset.action === 'show-all-entities' ? 0 : Number(more.dataset.nextLimit || 180);
+                refreshEntitiesBar({ limit: next }).catch(() => {});
+                return;
+            }
+            const chip = ev.target.closest('.xr-entities__chip[data-entity-id]');
+            if (!chip) return;
+            const cur = (state.article && state.article.entities) || [];
+            const ref = cur.find((r) => r && r.entity_id === chip.dataset.entityId);
             if (ref) locateEntityInBody(ref);
         });
-    });
+    }
 }
 
 function locateEntityInBody(ref) {
@@ -3143,104 +3154,83 @@ function locateEntityInBody(ref) {
     toast('Could not locate this entity’s mention — the body may have been edited since tagging.', 'error', 3500);
 }
 
-async function refreshClaimsBar() {
+async function refreshClaimsBar({ limit, reuseList = false } = {}) {
     const host = $('#xr-claims-host');
     if (!host || !state.article || !state.article.url) return;
+    if (limit !== undefined) state._claimsLimit = limit;
 
-    const claims = await ClaimModel.getBySourceUrl(state.article.url);
-    host.innerHTML = await renderClaimsBar(claims);
+    const claims = (reuseList && Array.isArray(state._claimsList))
+        ? state._claimsList
+        : await ClaimModel.getBySourceUrl(state.article.url);
+    state._claimsList = claims;
+    host.innerHTML = await renderClaimsBar(claims, state._claimsLimit !== undefined ? { limit: state._claimsLimit } : {});
 
-    // Rehydrate marks on the article body so tagged passages stay
-    // visibly linked. Best-effort: edits between captures may leave
-    // some marks unanchored; the claim data itself is unaffected.
-    const body = $('.xr-article__body');
-    if (body) rehydrateClaimMarks(body, claims);
-    if (_atomsCtrl) _atomsCtrl.refresh().catch(() => {});
+    // Rehydrate marks on the article body on full refreshes only
+    // (expanding pagination doesn't change the underlying claim set).
+    if (!reuseList) {
+        const body = $('.xr-article__body');
+        if (body) rehydrateClaimMarks(body, claims);
+        if (_atomsCtrl) _atomsCtrl.refresh().catch(() => {});
+    }
 
-    // "Others' claims" — queries the configured relay pool for
-    // kind-30040 events filtered by this article's URL. The handler
-    // lives on the bar header, not on individual cards.
-    const othersBtn = host.querySelector('#xr-claims-others');
-    if (othersBtn) {
-        othersBtn.addEventListener('click', async () => {
+    if (host._xrDelegated) return;
+    host._xrDelegated = true;
+    host.addEventListener('click', async (ev) => {
+        const more = ev.target.closest('[data-action="show-more-claims"], [data-action="show-all-claims"]');
+        if (more) {
+            const next = more.dataset.action === 'show-all-claims' ? 0 : Number(more.dataset.nextLimit || 100);
+            refreshClaimsBar({ limit: next, reuseList: true }).catch(() => {});
+            return;
+        }
+        if (ev.target.closest('#xr-claims-others')) {
             const relays = await getConfiguredRelays();
             const result = await openOthersClaimsModal({ url: state.article.url, relays });
-            // Assessing a "foreign" claim can touch one of OURS (its
-            // coordinate collapses to the local id) — refresh badges.
             if (result && result.assessed) await refreshClaimsBar();
-        });
-    }
-
-    // Integrity finding authoring (15.10) — word-vs-deed matches over
-    // the adjudicated propositions; the modal collects candidates itself.
-    const integrityBtn = host.querySelector('#xr-claims-integrity');
-    if (integrityBtn) {
-        integrityBtn.addEventListener('click', async () => {
+            return;
+        }
+        if (ev.target.closest('#xr-claims-integrity')) {
             const finding = await openIntegrityModal();
-            if (finding) {
-                toast(`Integrity match ruled: ${finding.match}${finding.supersedes ? ' (supersedes prior finding)' : ''}`, 'success', 2000);
-            }
-        });
-    }
-
-    // Wire per-row actions.
-    host.querySelectorAll('.xr-claims__item').forEach((row) => {
+            if (finding) toast(`Integrity match ruled: ${finding.match}${finding.supersedes ? ' (supersedes prior finding)' : ''}`, 'success', 2000);
+            return;
+        }
+        const delLink = ev.target.closest('.xr-claims__link-del');
+        if (delLink) {
+            ev.stopPropagation();
+            const linkId = delLink.dataset.linkId;
+            if (!linkId || !confirm('Remove this evidence link? Already-published link events stay on relays until NIP-09 delete (later phase).')) return;
+            await EvidenceLinker.delete(linkId);
+            toast('Link removed', 'success', 1500);
+            await refreshClaimsBar();
+            return;
+        }
+        const actEl = ev.target.closest('[data-action]');
+        const row = actEl && actEl.closest('.xr-claims__item');
+        if (!actEl || !row) return;
         const id = row.dataset.id;
-        const editBtn   = row.querySelector('[data-action="edit"]');
-        const delBtn    = row.querySelector('[data-action="delete"]');
-        const linkBtn   = row.querySelector('[data-action="link"]');
-        const assessBtn = row.querySelector('[data-action="assess"]');
-        const adjBtn    = row.querySelector('[data-action="adjudicate"]');
-        // Claim text + quote both jump to the passage in the article.
-        row.querySelectorAll('[data-action="locate"]').forEach((el) => {
-            el.addEventListener('click', () => {
-                const claim = claims.find((c) => c.id === id);
-                if (claim) locateClaimInBody(claim);
-            });
-        });
-        if (editBtn) editBtn.addEventListener('click', () => openEditClaim(id));
-        if (delBtn)  delBtn.addEventListener('click',  () => confirmDeleteClaim(id));
-        if (linkBtn) linkBtn.addEventListener('click', () => openLinkClaim(id, claims));
-        if (assessBtn) assessBtn.addEventListener('click', async () => {
-            const claim = claims.find((c) => c.id === id);
-            const result = await openAssessModal({ doc: document,
-                claimRef:  { claim_id: id },
-                claimText: claim ? claim.text : '',
-                anchorContext: { container: $('.xr-article__body') }
-            });
-            if (result) {
-                toast(result.deleted ? 'Assessment removed' : 'Assessment saved', 'success', 1500);
-                await refreshClaimsBar();
+        const list = state._claimsList || [];
+        const claim = list.find((c) => c.id === id);
+        switch (actEl.dataset.action) {
+            case 'locate': if (claim) locateClaimInBody(claim); break;
+            case 'edit':   openEditClaim(id); break;
+            case 'delete': confirmDeleteClaim(id); break;
+            case 'link':   openLinkClaim(id, list); break;
+            case 'assess': {
+                const res = await openAssessModal({ doc: document, claimRef: { claim_id: id },
+                    claimText: claim ? claim.text : '', anchorContext: { container: $('.xr-article__body') } });
+                if (res) { toast(res.deleted ? 'Assessment removed' : 'Assessment saved', 'success', 1500); await refreshClaimsBar(); }
+                break;
             }
-        });
-        if (adjBtn) adjBtn.addEventListener('click', async () => {
-            const claim = claims.find((c) => c.id === id);
-            const result = await openAdjudicateModal({ doc: document,
-                claimId:     id,
-                claimText:   claim ? claim.text : '',
-                relays:      await getConfiguredRelays(),
-                claimPubkey: (claim && claim.publishedPubkey) || null
-            });
-            if (result) {
-                toast(result.verdict
-                    ? `Ruled: ${result.verdict.verdict}${result.verdict.supersedes ? ' (supersedes prior ruling)' : ''}`
-                    : 'Proposition saved', 'success', 2000);
-                await refreshClaimsBar();
+            case 'adjudicate': {
+                const res = await openAdjudicateModal({ doc: document, claimId: id,
+                    claimText: claim ? claim.text : '', relays: await getConfiguredRelays(),
+                    claimPubkey: (claim && claim.publishedPubkey) || null });
+                if (res) {
+                    toast(res.verdict ? `Ruled: ${res.verdict.verdict}${res.verdict.supersedes ? ' (supersedes prior ruling)' : ''}` : 'Proposition saved', 'success', 2000);
+                    await refreshClaimsBar();
+                }
+                break;
             }
-        });
-
-        // Per-link ✕ delete buttons.
-        row.querySelectorAll('.xr-claims__link-del').forEach((btn) => {
-            btn.addEventListener('click', async (ev) => {
-                ev.stopPropagation();
-                const linkId = btn.dataset.linkId;
-                if (!linkId) return;
-                if (!confirm('Remove this evidence link? Already-published link events stay on relays until NIP-09 delete (later phase).')) return;
-                await EvidenceLinker.delete(linkId);
-                toast('Link removed', 'success', 1500);
-                await refreshClaimsBar();
-            });
-        });
+        }
     });
 }
 
@@ -3341,19 +3331,17 @@ async function foldSuggestionsIntoRecord(proposals, model) {
  * triage stays in the portal case dashboard where the case context a
  * minted claim needs is available.
  */
+let _extractBarSeq = 0;
 async function refreshExtractionBar() {
     const host = $('#xr-extraction-host');
     if (!host) return;
     if (!state.articleHash) { host.innerHTML = ''; return; }
+    const seq = ++_extractBarSeq;
 
     let record = null;
     let priorRuns = 0;
     try {
         record = await getArticleExtraction(state.articleHash);
-        // Records anchored to a RETAINED PRIOR version of this URL's
-        // text: assertions are exact spans, so they never transfer
-        // across edits. Say so rather than render nothing (the audit
-        // panel's honesty convention).
         const cached = state.article && state.article.url
             ? await ArchiveCache.getArticle(state.article.url) : null;
         for (const v of (cached && cached.priorVersions) || []) {
@@ -3362,37 +3350,32 @@ async function refreshExtractionBar() {
             if (prior && (prior.assertions || []).length) priorRuns += 1;
         }
     } catch (err) {
-        // Display-only surface: a read failure must never break the
-        // reader. Log and render nothing.
         console.warn('[X-Ray Reader] extraction bar read failed:', err);
-        host.innerHTML = '';
+        if (seq === _extractBarSeq) host.innerHTML = '';
         return;
     }
+    if (seq !== _extractBarSeq) return;
 
-    // MA.4 — which atoms are already covered by a captured claim,
-    // computed on read against the CURRENT claim set (never stored).
-    // Without this, a claim accepted in the review modal would keep
-    // reading as an open proposal here while the case dashboard
-    // (which has always computed coverage) showed it as covered.
     let coverage = {};
     try {
-        // getBySourceUrl returns an ARRAY of claims (url-normalized +
-        // alias-resolved join), not a map.
         const claims = (state.article && state.article.url)
             ? await ClaimModel.getBySourceUrl(state.article.url) : [];
         const canonicalText = EventBuilder.assembleArticleBody(hashableArticle(state.article)) || '';
         coverage = assertionClaimCoverage(record, {
             text: canonicalText,
             claims: claims.map((c) => ({ id: c.id, quote: c.quote || null }))
-        });
+        }, null, { exactOnly: true });
     } catch (_) { coverage = {}; }
+    if (seq !== _extractBarSeq) return;
 
     host.innerHTML = renderExtractionBar(record, { priorRuns, coverage });
 
-    for (const q of host.querySelectorAll('[data-action="locate"]')) {
-        q.addEventListener('click', () => {
-            const quote = q.getAttribute('data-quote') || '';
-            if (!locateQuoteInBody(quote)) {
+    if (!host._xrDelegated) {
+        host._xrDelegated = true;
+        host.addEventListener('click', (ev) => {
+            const q = ev.target.closest('[data-action="locate"]');
+            if (!q) return;
+            if (!locateQuoteInBody(q.getAttribute('data-quote') || '')) {
                 toast('Could not locate that span in the current text', 'info', 2000);
             }
         });
@@ -4214,6 +4197,24 @@ async function reviewSuggestions(proposals, model, opts = {}) {
     // stage found for the same spans.
     foldSuggestionsIntoRecord(proposals, model)
         .catch((err) => console.warn('[X-Ray Reader] suggestion fold failed:', err));
+    let pendingTags = [];
+    let entityUiTimer = null;
+    const flushEntityUi = () => {
+        if (entityUiTimer) { clearTimeout(entityUiTimer); entityUiTimer = null; }
+        const batch = pendingTags;
+        pendingTags = [];
+        if (batch.length === 0) return;
+        const body = $('.xr-article__body');
+        if (body) {
+            rehydrateEntityMarks(body, batch)
+                .then(() => {
+                    state.htmlDraft = body.innerHTML;
+                    if (!isMarkdownCanonical(state.article)) state.dirtySource = 'reader';
+                })
+                .catch(() => {});
+        }
+        refreshEntitiesBar().catch(() => {});
+    };
     return openLlmReview({
         proposals,
         model,
@@ -4221,52 +4222,31 @@ async function reviewSuggestions(proposals, model, opts = {}) {
         resolveEntitiesWithJev: (_jevTriageCtrl && _jevTriageCtrl.isReady()) ? (items) => _jevTriageCtrl.resolveEntities(items) : null,
         sourceUrl:  state.article.url || '',
         articleHash: claimArticleHash() || '',
-        // PDF page anchors for accepted claims (null for non-PDFs).
         pageForQuote: (q) => pdfPageOfQuote(q),
-        // Video-time anchors for accepted claims on diarized transcripts
-        // (null everywhere else) — same additive-selector contract.
         timeRangeForQuote: (q) => timeRangeOfQuote(q),
         sourceRef:  { url: state.article.url || '', title: state.article.title || '' },
-        // Accepted claims default their asserter to the article-author
-        // ENTITY when one already exists — existing-only: bulk accept
-        // never mints entities (that stays a deliberate click).
         defaultSourceEntityId: await (async () => {
             const speaker = await resolveDefaultSpeaker();
             return (speaker && speaker.entityId) || null;
         })(),
-        // 22.3: per-claim override on transcripts — the accepted quote's
-        // turn speaker beats the article byline. Entity id when the
-        // speaker already exists; else the parsed name as FREE TEXT
-        // (ClaimModel models source as entity id | free text — no
-        // entity is minted, keeping the rule above).
         sourceForQuote: async (quote) => {
             const s = await resolveTranscriptSpeakerForQuote(quote);
             return s ? (s.entityId || s.suggestedName || null) : null;
         },
-        // Accepted entities are tagged onto the article with their
-        // grounded verbatim mention — same ref shape (and same dedupe)
-        // as the manual selection tagger, so the publish flow p-tags
-        // them and the mention provenance survives.
-        onEntityTag: (ref) => {
+        onEntityTag: (ref, { batch = false } = {}) => {
             if (!ref || !ref.entity_id) return;
             if (!Array.isArray(state.article.entities)) state.article.entities = [];
-            const dup = state.article.entities.find((e) => e.entity_id === ref.entity_id);
-            if (dup) return;
+            if (state.article.entities.some((e) => e.entity_id === ref.entity_id)) return;
             state.article.entities.push(ref);
-            const body = $('.xr-article__body');
-            if (body && ref.context) {
-                rehydrateEntityMarks(body, [ref])
-                    .then(() => {
-                        state.htmlDraft = body.innerHTML;
-                        // Text-neutral wrap — see the tagger's onTag.
-                        if (!isMarkdownCanonical(state.article)) state.dirtySource = 'reader';
-                    })
-                    .catch(() => {});
-            }
-            refreshEntitiesBar().catch(() => {});
+            pendingTags.push(ref);
             scheduleTagSave();
+            if (!batch) {
+                if (entityUiTimer) clearTimeout(entityUiTimer);
+                entityUiTimer = setTimeout(flushEntityUi, 30);
+            }
         },
         onAccepted: async () => {
+            flushEntityUi();
             await refreshClaimsBar().catch(() => {});
             await refreshFindingsBar().catch(() => {});
         }
@@ -7663,30 +7643,22 @@ async function auditHashCandidates(currentHash, url) {
  */
 async function resolveEntitiesToPublish(entityIds) {
     if (!entityIds || entityIds.length === 0) return [];
+    const allEntities = await EntityModel.getAll().catch(() => ({}));
     const seen = new Set();
     const out = [];
 
-    const enqueue = async (id) => {
+    const enqueue = (id) => {
         if (!id || seen.has(id)) return;
         seen.add(id);
-        const entity = await EntityModel.get(id);
+        const entity = allEntities[id];
         if (!entity)           return;        // dangling ref
         if (!entity.keypair || !entity.keypair.privateKey) return; // keyless/foreign — can't sign
-        // Skip if already on-network AND unedited since. `update()`
-        // bumps `updated`; `markPublished()` does not. So any local
-        // edit the user has made since the last publish will
-        // re-emit the kind-0 with the new content, using the same
-        // (stable) entity pubkey — NIP-01 replaceable-event
-        // semantics do the right thing.
         if (entity.publishedAt && entity.updated <= entity.publishedAt) return;
-        // If this entity is an alias and its canonical isn't published yet,
-        // publish the canonical FIRST — otherwise the alias's kind-0
-        // `refers_to` tag would dangle to a pubkey with no profile.
-        if (entity.canonical_id) await enqueue(entity.canonical_id);
+        if (entity.canonical_id) enqueue(entity.canonical_id);
         out.push(entity);
     };
 
-    for (const id of entityIds) await enqueue(id);
+    for (const id of entityIds) enqueue(id);
     return out;
 }
 
@@ -8240,7 +8212,6 @@ async function init() {
         }
     });
     refreshAuditStatus().catch((err) => console.warn('[X-Ray Reader] audit status failed:', err));
-    refreshExtractionBar().catch((err) => console.warn('[X-Ray Reader] extraction bar failed:', err));
 
     // Kick off the platform-specific data fetch, if any.
     // Non-blocking — the reader is already interactive.

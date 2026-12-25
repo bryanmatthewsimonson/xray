@@ -212,6 +212,9 @@ export function mountYouTube(env = {}, items = [], opts = {}) {
 
     function mountDock() {
         if (!dockedEnabled || dockEl || !doc || !chromeApi || !chromeApi.runtime) return;
+        // Don't spawn cross-origin extension iframes inside background tabs —
+        // Chrome shares one extension renderer process across all iframes.
+        if (doc.hidden) return;
         const summary = opts.summary;
         const hasAnything = (items && items.length > 0)
             || (summary && (summary.pageContextCount > 0 || summary.hasBlossomArchive || summary.hasAnyRingBeyondMine));
@@ -417,7 +420,7 @@ export function mountYouTube(env = {}, items = [], opts = {}) {
     }
 
     function sync() {
-        if (dead || !doc) return;
+        if (dead || !doc || doc.hidden) return;
         mountDock();
         syncTranscriptPanel();
 

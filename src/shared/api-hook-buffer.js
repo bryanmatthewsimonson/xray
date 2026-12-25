@@ -14,14 +14,19 @@
 // our patterns since page load gives the handler a synchronous
 // query API at capture time.
 //
-// Cap: keep up to MAX_EVENTS, discard oldest. A typical Instagram
-// page makes 5-15 GraphQL requests during navigation; 50 is a
-// generous ceiling.
+// Cap: keep up to MAX_EVENTS AND within MAX_TOTAL_BYTES (discard oldest),
+// drop oversized single payloads (> MAX_EVENT_BYTES), and prune entries
+// older than EVENT_TTL_MS so long-lived YouTube / Facebook / Instagram tabs
+// cannot pin tens of megabytes of stale GraphQL / InnerTube JSON in RAM.
 
-const MAX_EVENTS = 50;
+export const MAX_EVENTS = 50;
+export const MAX_TOTAL_BYTES = 4 * 1024 * 1024;   // 4 MiB total buffered per tab
+export const MAX_EVENT_BYTES = 1536 * 1024;       // 1.5 MiB single response cap
+export const EVENT_TTL_MS = 10 * 60 * 1000;       // 10 minutes
 
 // Singleton buffer — one per content-script context (per tab).
 const _events = [];
+let _totalBytes = 0;
 let _installed = false;
 
 /**
@@ -41,6 +46,15 @@ function _teardown() {
     _installed = false;
     window.removeEventListener('message', _onMessage);
     _events.length = 0;
+    _totalBytes = 0;
+}
+
+function _pruneExpired(now) {
+    const cutoff = now - EVENT_TTL_MS;
+    while (_events.length > 0 && _events[0].capturedAt < cutoff) {
+        const dropped = _events.shift();
+        _totalBytes = Math.max(0, _totalBytes - (dropped.byteSize || 0));
+    }
 }
 
 function _onMessage(ev) {
@@ -51,14 +65,24 @@ function _onMessage(ev) {
     // Don't validate the nonce — we're reading messages from our
     // OWN page-world script back into the isolated world. There's
     // only one extension scattering them.
+    const body = String(msg.body || '');
+    const byteSize = body.length * 2; // UTF-16 JS string footprint
+    if (byteSize > MAX_EVENT_BYTES) return;
+    const now = Date.now();
+    _pruneExpired(now);
     _events.push({
         url:     String(msg.url || ''),
         method:  String(msg.method || ''),
         headers: msg.headers || {},
-        body:    String(msg.body || ''),
-        capturedAt: Date.now()
+        body,
+        byteSize,
+        capturedAt: now
     });
-    if (_events.length > MAX_EVENTS) _events.splice(0, _events.length - MAX_EVENTS);
+    _totalBytes += byteSize;
+    while (_events.length > MAX_EVENTS || (_events.length > 1 && _totalBytes > MAX_TOTAL_BYTES)) {
+        const dropped = _events.shift();
+        _totalBytes = Math.max(0, _totalBytes - (dropped.byteSize || 0));
+    }
     try { console.log('[X-Ray api-hook-buffer] queued event:', msg.url, '(buffer size:', _events.length, ')'); } catch (_) {}
 }
 
@@ -94,6 +118,7 @@ export function configureInterceptor(patterns) {
  */
 export function findApiHookEvents(predicate) {
     if (typeof predicate !== 'function') return [];
+    _pruneExpired(Date.now());
     return _events.filter((e) => {
         try { return !!predicate(e); }
         catch (_) { return false; }
@@ -114,4 +139,4 @@ export function tryParseJson(body) {
  * Test-only: clear the buffer. Not exported under a stable name
  * because production callers should never need this.
  */
-export function _resetForTests() { _events.length = 0; _installed = false; }
+export function _resetForTests() { _events.length = 0; _totalBytes = 0; _installed = false; }

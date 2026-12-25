@@ -88,7 +88,9 @@ const {
     pushVaultChanges,
     pullVault,
     syncVault,
-    saveVaultConfig
+    saveVaultConfig,
+    isSyncableVaultKey,
+    summarizeLocalLibrary
 } = await import('../src/shared/vault-sync.js');
 const { respondVault } = await import('../src/background/vault-handlers.js');
 
@@ -599,4 +601,27 @@ test('respondVault refuses content-script / web-page senders synchronously', () 
 
     // collectLocalVaultRecords sanity check
     assert.equal(typeof collectLocalVaultRecords, 'function');
+});
+
+test('memory hygiene: xr_signing_state is excluded from vault sync triggers and fast summary matches store counts', async () => {
+    assert.equal(isSyncableVaultKey('xr_signing_state'), false, 'per-tab signing state must never trigger vault sync');
+    assert.equal(isSyncableVaultKey('xray:llm:key'), false);
+    assert.equal(isSyncableVaultKey('local_primary_identity'), false);
+    assert.equal(isSyncableVaultKey('article_claims'), true);
+    assert.equal(isSyncableVaultKey('preferences'), true);
+
+    await clearAllLocalState();
+    await seedIdentity();
+    await saveArticle({
+        article: { url: 'https://example.com/sum-1', title: 'S1', content: 'Body text.' },
+        publishedToRelay: false
+    });
+    const bytes = new Uint8Array([1, 2, 3, 4]);
+    await putSourceDocument({ hash: await sha256HexBytes(bytes), bytes: bytes.buffer, mime: 'application/pdf', url: 'https://example.com/a.pdf' });
+    await Storage.set('article_claims', { c1: { id: 'c1', text: 'Claim 1' } });
+
+    const summary = await summarizeLocalLibrary();
+    assert.equal(summary.articles, 1);
+    assert.equal(summary.sourceDocs, 1);
+    assert.equal(summary.claims, 1);
 });

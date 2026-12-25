@@ -441,41 +441,104 @@ function wrapRangeWithEntityMark(range, entity) {
 // when the reader re-renders.
 // ------------------------------------------------------------------
 
+export const DEFAULT_ENTITIES_LIMIT = 80;
+export const MAX_ENTITY_MARKS = 200;
+
+function buildEntityTextIndex(container) {
+    const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    const starts = [];
+    const ends = [];
+    const parts = [];
+    let pos = 0;
+    let node;
+    while ((node = walker.nextNode())) {
+        if (node.parentElement && node.parentElement.closest('.xr-entity')) continue;
+        const val = node.nodeValue || '';
+        if (!val) continue;
+        nodes.push(node);
+        starts.push(pos);
+        pos += val.length;
+        ends.push(pos);
+        parts.push(val);
+    }
+    return { nodes, starts, ends, fullText: parts.join('') };
+}
+
+function findSegmentIdx(starts, ends, offset) {
+    let lo = 0;
+    let hi = starts.length - 1;
+    while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (offset < starts[mid]) hi = mid - 1;
+        else if (offset >= ends[mid]) lo = mid + 1;
+        else return mid;
+    }
+    return -1;
+}
+
 /**
  * Given a container that's just been filled with article HTML and an
  * array of `{entity_id, context, type, name}` refs, find occurrences
  * of each `context` text inside the container and wrap the first
- * unwrapped match in an entity-mark span. Best-effort: later matches
- * and contexts that moved under user editing may go unmarked. The
- * publish-time p-tag doesn't depend on the visual mark — this is
- * purely display chrome.
+ * unwrapped match in an entity-mark span. Single registry read +
+ * single DOM text walk + reverse-order wrapping so large articles with
+ * hundreds of tagged entities never thrash storage or layout.
  */
 export async function rehydrateEntityMarks(container, entityRefs) {
     if (!container || !Array.isArray(entityRefs) || entityRefs.length === 0) return;
-    for (const ref of entityRefs) {
-        if (!ref || !ref.context || !ref.entity_id) continue;
-        // Look up the entity so the mark's data-entity-type is accurate
-        // even if the ref was saved without one (back-compat).
-        const entity = await EntityModel.get(ref.entity_id);
-        if (!entity) continue;
-        wrapFirstTextOccurrence(container, ref.context, entity);
-    }
-}
+    let entitiesById = {};
+    try { entitiesById = (await EntityModel.getAll()) || {}; }
+    catch (_) { entitiesById = {}; }
 
-function wrapFirstTextOccurrence(container, needle, entity) {
-    const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
-    let node;
-    while ((node = walker.nextNode())) {
-        if (node.parentElement && node.parentElement.closest('.xr-entity')) continue;
-        const idx = node.nodeValue.indexOf(needle);
-        if (idx < 0) continue;
+    const idx = buildEntityTextIndex(container);
+    if (!idx.fullText || idx.nodes.length === 0) return;
+
+    // Collect non-overlapping single-node matches first, then wrap in
+    // reverse offset order so splitting a text node never invalidates
+    // earlier node/offset pairs.
+    const planned = [];
+    const usedRanges = [];
+    const overlaps = (s, e) => usedRanges.some(([us, ue]) => s < ue && e > us);
+
+    for (const ref of entityRefs) {
+        if (planned.length >= MAX_ENTITY_MARKS) break;
+        if (!ref || !ref.context || !ref.entity_id) continue;
+        const entity = entitiesById[ref.entity_id];
+        if (!entity) continue;
+        const needle = String(ref.context);
+        let from = 0;
+        while (from < idx.fullText.length) {
+            const hit = idx.fullText.indexOf(needle, from);
+            if (hit < 0) break;
+            const end = hit + needle.length;
+            if (!overlaps(hit, end)) {
+                const segIdx = findSegmentIdx(idx.starts, idx.ends, hit);
+                if (segIdx >= 0 && end <= idx.ends[segIdx]) {
+                    planned.push({
+                        start: hit,
+                        end,
+                        node: idx.nodes[segIdx],
+                        startOff: hit - idx.starts[segIdx],
+                        endOff: end - idx.starts[segIdx],
+                        entity
+                    });
+                    usedRanges.push([hit, end]);
+                    break;
+                }
+            }
+            from = hit + 1;
+        }
+    }
+
+    planned.sort((a, b) => b.start - a.start);
+    for (const m of planned) {
         const range = document.createRange();
-        range.setStart(node, idx);
-        range.setEnd(node,   idx + needle.length);
         try {
-            wrapRangeWithEntityMark(range, entity);
+            range.setStart(m.node, m.startOff);
+            range.setEnd(m.node, m.endOff);
+            wrapRangeWithEntityMark(range, m.entity);
         } catch (_) { /* ignore */ }
-        return;
     }
 }
 
@@ -484,16 +547,15 @@ function wrapFirstTextOccurrence(container, needle, entity) {
 // ------------------------------------------------------------------
 
 /**
- * Render the article's tagged entities as a chip row. Each ref is
- * `{entity_id, type, name, context}` (context = the verbatim mention);
- * the current registry record is resolved so renames/merges display
- * fresh, with the ref's own data as the fallback. Chips carry
- * `data-entity-id` — the reader wires click-to-locate.
+ * Render the article's tagged entities as a chip row. Resolves the
+ * registry ONCE (never N concurrent storage reads) and progressively
+ * windows huge lists so 200+ entity articles stay fast on load.
  *
  * @param {Array<object>} entityRefs  state.article.entities
+ * @param {{ limit?: number }} [opts]
  * @returns {Promise<string>} section HTML
  */
-export async function renderEntitiesBar(entityRefs) {
+export async function renderEntitiesBar(entityRefs, { limit = DEFAULT_ENTITIES_LIMIT } = {}) {
     const refs = Array.isArray(entityRefs) ? entityRefs.filter((r) => r && r.entity_id) : [];
     if (refs.length === 0) {
         return `
@@ -504,9 +566,16 @@ export async function renderEntitiesBar(entityRefs) {
             <div class="xr-entities__empty">No entities tagged on this article yet. Select a name in the body to tag it.</div>
           </section>`;
     }
-    const chips = await Promise.all(refs.map(async (ref) => {
-        let entity = null;
-        try { entity = await EntityModel.get(ref.entity_id); } catch (_) { /* fall back to ref */ }
+    let entitiesById = {};
+    try { entitiesById = (await EntityModel.getAll()) || {}; }
+    catch (_) { entitiesById = {}; }
+
+    const cap = (Number.isFinite(limit) && limit > 0) ? limit : refs.length;
+    const visible = refs.length > cap ? refs.slice(0, cap) : refs;
+    const remaining = refs.length - visible.length;
+
+    const chips = visible.map((ref) => {
+        const entity = entitiesById[ref.entity_id] || null;
         const name = (entity && entity.name) || ref.name || '(unnamed)';
         const type = (entity && entity.type) || ref.type || '';
         const icon = ENTITY_ICONS[type] || '🔷';
@@ -518,7 +587,14 @@ export async function renderEntitiesBar(entityRefs) {
                   <span class="xr-entities__chip-name">${escapeHtml(name)}</span>
                   <span class="xr-entities__chip-type">${escapeHtml(type)}</span>
                 </button>`;
-    }));
+    });
+
+    if (remaining > 0) {
+        const step = Math.min(100, remaining);
+        chips.push(`<button type="button" class="xr-entities__chip xr-entities__more" data-action="show-more-entities" data-next-limit="${visible.length + step}">Show ${step} more (${remaining} left)</button>`);
+        chips.push(`<button type="button" class="xr-entities__chip xr-entities__more" data-action="show-all-entities">Show all ${refs.length}</button>`);
+    }
+
     return `
       <section class="xr-entities" id="xr-entities-bar">
         <header class="xr-entities__head">

@@ -23,7 +23,8 @@ globalThis.chrome = globalThis.chrome || {
 const {
     openArchiveDb, urlHash,
     saveArticle, getArticle, hasArticle, deleteArticle,
-    listArticles, count, clear, evictIfNeeded, _resetForTests,
+    listArticles, listArticleSummaries, listArticleKeys, getArticleByHash,
+    count, clear, evictIfNeeded, _resetForTests,
     bodiesByArticleHash
 } = await import('../src/shared/archive-cache.js');
 
@@ -393,4 +394,107 @@ test('bodiesByArticleHash: an unknown hash is ABSENT, not an error', async () =>
     assert.equal((await bodiesByArticleHash([])).size, 0);
     assert.equal((await bodiesByArticleHash(null)).size, 0);
     assert.equal((await bodiesByArticleHash([null, '', 42])).size, 0);
+});
+
+test('memory hygiene: listArticleSummaries strips heavy bodies/screenshots while preserving metadata and key/hash hydration', async () => {
+    await resetStore();
+    const bigBody = 'x'.repeat(20000);
+    const bigShot = 'data:image/png;base64,' + 'A'.repeat(10000);
+    await saveArticle({
+        article: {
+            url: 'https://summary.test/doc',
+            title: 'Version 1',
+            author: 'Reporter',
+            content: bigBody,
+            markdown: '# V1\n\n' + bigBody,
+            textContent: bigBody,
+            transcript: 'transcript text here',
+            evidence: { screenshot: bigShot, htmlSnapshot: '<html>huge</html>', sha256: 'deadbeef' },
+            extraction: { source_hash: 'a'.repeat(64) },
+            entities: [{ entity_id: 'ent_1', name: 'Org' }],
+            links: ['https://source.test/ref']
+        }
+    });
+    await saveArticle({
+        article: {
+            url: 'https://summary.test/doc',
+            title: 'Version 2',
+            author: 'Reporter',
+            content: bigBody + ' updated',
+            markdown: '# V2\n\n' + bigBody + ' updated',
+            textContent: bigBody + ' updated',
+            transcript: 'transcript v2',
+            evidence: { screenshot: bigShot, htmlSnapshot: '<html>huge2</html>', sha256: 'cafebabe' },
+            extraction: { source_hash: 'b'.repeat(64) },
+            entities: [{ entity_id: 'ent_1', name: 'Org' }],
+            links: ['https://source.test/ref']
+        }
+    });
+
+    const summaries = await listArticleSummaries();
+    assert.equal(summaries.length, 1);
+    const s = summaries[0];
+    assert.equal(s.article.title, 'Version 2');
+    assert.equal(s.article.content, undefined, 'body content stripped');
+    assert.equal(s.article.markdown, undefined, 'markdown stripped');
+    assert.equal(s.article.textContent, undefined, 'textContent stripped');
+    assert.equal(s.article.transcript, undefined, 'transcript stripped');
+    assert.equal(s.article.evidence?.screenshot, undefined, 'screenshot stripped');
+    assert.equal(s.article.evidence?.htmlSnapshot, undefined, 'htmlSnapshot stripped');
+    assert.equal(s.article._hasScreenshot, true, 'screenshot flag preserved');
+    assert.ok(s.article._bodyLength > 20000, 'body length preserved');
+    assert.ok(s.article._transcriptLength > 0, 'transcript length preserved');
+    assert.equal(s.article.extraction?.source_hash, 'b'.repeat(64));
+    assert.equal(s.article.entities.length, 1);
+    assert.equal(s.article.links.length, 1);
+    assert.equal(s.priorVersions.length, 1);
+    assert.equal(s.priorVersions[0].article, undefined, 'priorVersion body stripped');
+    assert.ok(s.priorVersions[0].articleHash, 'priorVersion articleHash preserved');
+
+    const keys = await listArticleKeys();
+    assert.deepEqual(keys, [s.urlHash]);
+    const hydrated = await getArticleByHash(keys[0]);
+    assert.ok(hydrated.article.markdown.includes('# V2'), 'getArticleByHash restores full body on demand');
+});
+
+test('memory hygiene: buildMemberUnits hydrates case member bodies on demand from listArticleSummaries()', async () => {
+    const { buildMemberUnits } = await import('../src/shared/case-synthesis.js');
+    const { assertionClaimCoverage } = await import('../src/shared/map-artifacts.js');
+    await resetStore();
+    await saveArticle({
+        article: {
+            url: 'https://case.test/member',
+            title: 'Member Report',
+            content: 'The furin cleavage site is absent in the closest known relatives.',
+            entities: [{ entity_id: 'case_1', name: 'Case One', type: 'case' }]
+        }
+    });
+    const summaries = await listArticleSummaries();
+    assert.equal(summaries[0].article.content, undefined, 'summary stripped raw body');
+    assert.ok(summaries[0].article._bodyLength > 0);
+
+    const units = await buildMemberUnits({
+        case: { id: 'case_1', name: 'Case One', type: 'case' },
+        membership_ids: ['case_1'],
+        orbit: { claims: [] },
+        wire: { articles: [] },
+        claimsById: {
+            claim_1: {
+                id: 'claim_1',
+                text: 'Furin cleavage site absent',
+                quote: 'The furin cleavage site is absent in the closest known relatives.',
+                source_url: 'https://case.test/member',
+                about: ['case_1'],
+                created: 100
+            }
+        },
+        articles: summaries
+    });
+    assert.equal(units.length, 1);
+    assert.ok(units[0].text.includes('furin cleavage site'), 'member body hydrated on demand for grounding & coverage');
+    const start = units[0].text.indexOf('The furin cleavage site');
+    const cov = assertionClaimCoverage({
+        assertions: [{ key: 'a:1', start, end: start + 65, quote: 'The furin cleavage site is absent in the closest known relatives.' }]
+    }, units[0]);
+    assert.equal(cov['a:1'], 'claim_1', 'extraction-covered matches claim against hydrated member body');
 });

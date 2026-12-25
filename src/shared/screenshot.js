@@ -135,20 +135,29 @@ function captureVisibleTab(windowId) {
  * for unit testing the rect-math via `computeCropBox`. Wraps that
  * with the OffscreenCanvas decode + draw + encode round-trip.
  */
-async function cropDataUrl(dataUrl, rect, dpr) {
+export async function cropDataUrl(dataUrl, rect, dpr) {
     if (typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap === 'undefined') {
         return null;
     }
     const blob = await (await fetch(dataUrl)).blob();
     const bitmap = await createImageBitmap(blob);
-    const box = computeCropBox(rect, dpr || 1, bitmap.width, bitmap.height);
-    if (!box) return null;
-    const canvas = new OffscreenCanvas(box.width, box.height);
-    const ctx = canvas.getContext('2d');
-    ctx.drawImage(bitmap, box.x, box.y, box.width, box.height,
-                          0, 0, box.width, box.height);
-    const out = await canvas.convertToBlob({ type: 'image/png' });
-    return await blobToDataUrl(out);
+    try {
+        const box = computeCropBox(rect, dpr || 1, bitmap.width, bitmap.height);
+        if (!box) return null;
+        const canvas = new OffscreenCanvas(box.width, box.height);
+        try {
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(bitmap, box.x, box.y, box.width, box.height,
+                                  0, 0, box.width, box.height);
+            const out = await canvas.convertToBlob({ type: 'image/png' });
+            return await blobToDataUrl(out);
+        } finally {
+            canvas.width = 0;
+            canvas.height = 0;
+        }
+    } finally {
+        try { bitmap.close(); } catch (_) {}
+    }
 }
 
 /**
