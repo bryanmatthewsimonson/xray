@@ -28,14 +28,14 @@ import { ForensicModel, parseBehavioralFindingEvent } from './forensic-model.js'
 import { parseAdjudicatedVerdictEvent, parseIntegrityFindingEvent } from './truth-builders.js';
 import { TruthAdjudicationModel, VerdictModel } from './truth-adjudication-model.js';
 import { IntegrityModel } from './integrity-model.js';
-import { getArticle, saveArticle, listArticles, urlHash } from './archive-cache.js';
+import { getArticle, saveArticle, listArticleKeys, urlHash } from './archive-cache.js';
 import {
     parseModuleResultEvent, parseAggregateAuditEvent,
     parsePredictionEntryEvent, parsePredictionResolutionEvent
 } from './audit/builders.js';
 import { AuditRunModel, PredictionModel, ResolutionModel, generatePredictionId, generateResolutionId, generateAuditRunId } from './audit/audit-model.js';
 import { listRuns, listPredictions, listResolutions, saveRun } from './audit/audit-cache.js';
-import { recordPulledEvents, listAll as journalListAll } from './event-journal.js';
+import { recordPulledEvents, listEventIds } from './event-journal.js';
 import { parseOwnedKeysManifest, parseEntityRecordEvent } from './identity-builders.js';
 import { CASE_BRIEF_MARKER } from './corpus-publish.js';
 import { ENTITY_PAGE_MARKER } from './entity-page-publish.js';
@@ -481,12 +481,12 @@ function isEntitySyncEvent(ev) {
 export async function planRelayPull(records) {
     const list = Array.isArray(records) ? records : [];
     const [
-        localArticles, localClaims, localEntities, localAssessments,
+        articleKeys, localClaims, localEntities, localAssessments,
         localLinks, localAccounts, localFindings, localVerdicts,
         localIntegrity, localPredictions, localResolutions, localRuns,
-        journalRows
+        eventIds
     ] = await Promise.all([
-        listArticles().catch(() => []),
+        listArticleKeys().catch(() => []),
         ClaimModel.getAll().catch(() => ({})),
         EntityModel.getAll().catch(() => ({})),
         AssessmentModel.getAll().catch(() => ({})),
@@ -498,10 +498,10 @@ export async function planRelayPull(records) {
         listPredictions().catch(() => []),
         listResolutions().catch(() => []),
         listRuns().catch(() => []),
-        journalListAll().catch(() => [])
+        listEventIds().catch(() => [])
     ]);
 
-    const articleHashes = new Set((localArticles || []).map((a) => a && a.urlHash).filter(Boolean));
+    const articleHashes = new Set(articleKeys);
     const entityPubkeys = new Set();
     const entityIds = new Set();
     for (const e of Object.values(localEntities || {})) {
@@ -517,7 +517,7 @@ export async function planRelayPull(records) {
     const findingEventIds = new Set(Object.values(localFindings || {}).map((f) => f && f.publishedEventId).filter(Boolean));
     const assessmentEventIds = new Set(Object.values(localAssessments || {}).map((a) => a && a.publishedEventId).filter(Boolean));
     const linkEventIds = new Set(Object.values(localLinks || {}).map((l) => l && l.publishedEventId).filter(Boolean));
-    const journalIds = new Set((journalRows || []).map((r) => r && r.eventId).filter(Boolean));
+    const journalIds = new Set(eventIds);
 
     const bucket = () => ({ total: 0, newLocal: 0, alreadyLocal: 0 });
     const plan = {

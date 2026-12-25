@@ -194,6 +194,49 @@ test('chunkArticleRecord tracks headings, splits long paragraphs with overlap, p
     assert.ok(!cleaned.includes('https://evil.test/x'));
 });
 
+test('ordered transcript timestamps avoid a full map scan per sponsor check', () => {
+    const turns = Array.from({ length: 512 }, (_, i) => 'Turn ' + String(i).padStart(3, '0'));
+    const markdown = turns.join('\n\n');
+    let endReads = 0;
+    const timeMap = turns.map((text, i) => {
+        const start = i * (text.length + 2);
+        return {
+            start, get end() { endReads++; return start + text.length; },
+            startSec: i * 10, endSec: i * 10 + 5
+        };
+    });
+    const { chunks } = chunkArticleRecord({
+        url: 'https://example.com/transcript',
+        article: { markdown, timeMap, sponsorSegments: [{ startSec: 2000, endSec: 2005 }] }
+    });
+    assert.ok(endReads < turns.length * 32, 'bounded offset reads for 512 binary searches plus chunk lookups');
+    assert.equal(chunks[0].startSec, 0);
+    assert.equal(chunks.at(-1).endSec, 5115);
+    assert.ok(!chunks.some(c => c.text.includes('Turn 200')));
+    assert.ok(chunks.some(c => c.text.includes('Turn 201')));
+});
+
+test('timestamp lookup respects exclusive bounds, original map order and inline fallback', () => {
+    const markdown = '## Heading\n\n[01:02] Body';
+    const start = markdown.indexOf('[');
+    const end = markdown.length;
+    const range = timeMap => {
+        const { chunks: [chunk] } = chunkArticleRecord({ url: 'https://example.com/t', article: { markdown, timeMap } });
+        return [chunk.startSec, chunk.endSec];
+    };
+    const before = { start: 0, end: start, startSec: 1, endSec: 2 };
+    const after = { start: end, end: end + 1, startSec: 40, endSec: 41 };
+    const a = { start, end: start + 4, startSec: 10, endSec: 15 };
+    const b = { start: start + 4, end, startSec: 20, endSec: 25 };
+    assert.deepEqual(range([before, a, b, after]), [10, 25]);
+    assert.deepEqual(range([before, after]), [62, 62]);
+    assert.deepEqual(range([after, b, a]), [20, 15]);
+    assert.deepEqual(range([a, null, { start, end: NaN }, b]), [10, 25]);
+    // Starts are ordered but a long first interval contains the next two.
+    assert.deepEqual(range([{ ...a, start: 0, end }, before, before]), [10, 15]);
+    assert.deepEqual(range([{ ...a, startSec: null }, b]), [62, 62]);
+});
+
 test('chunkClaimRecord, chunkExtractionRecord, and chunkPageNoteRecord index archive records faithfully', () => {
     const claimRes = chunkClaimRecord({
         id: 'claim_1',

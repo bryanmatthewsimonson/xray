@@ -545,6 +545,13 @@ export async function listAll() {
     return req(store.getAll());
 }
 
+/** Read primary keys only for membership checks, keeping signed payloads in IDB. */
+export async function listEventIds() {
+    const db = await openEventJournalDb();
+    const store = db.transaction(EVENTS_STORE, 'readonly').objectStore(EVENTS_STORE);
+    return req(store.getAllKeys());
+}
+
 export async function countAll() {
     const db = await openEventJournalDb();
     const store = db.transaction(EVENTS_STORE, 'readonly').objectStore(EVENTS_STORE);

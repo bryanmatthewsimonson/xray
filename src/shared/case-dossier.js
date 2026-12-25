@@ -32,7 +32,7 @@ import { parseMetaDate } from './dossier-time.js';
 import { EvidenceLinker } from './evidence-linker.js';
 import { TruthAdjudicationModel, VerdictModel, verdictVariance } from './truth-adjudication-model.js';
 import { IntegrityModel, matchVariance } from './integrity-model.js';
-import { ForensicModel } from './forensic-model.js';
+import { ForensicModel, subjectRefKey } from './forensic-model.js';
 import { attestationConvergence } from './truth-attestation.js';
 import { makeClaimRefCanonicalizer, isLocalClaimId } from './claim-ref.js';
 import { collectCaseEntityIds } from './case-bundle.js';
@@ -377,8 +377,22 @@ export function deriveArticleRows(data) {
  * (ForensicModel reads).
  */
 export async function collectForensicBridge(entities, forensicSubjectRefs = {}, { excludeId = null } = {}) {
+    if (!entities || entities.length === 0) return [];
+    // Mirror getForSubject's canonical keys and oldest-first order from one
+    // snapshot. A separate storage read per candidate decodes every finding.
+    const bySubject = new Map();
+    for (const finding of Object.values(await ForensicModel.getAll())) {
+        const key = subjectRefKey(finding.subject_ref);
+        if (!key) continue;
+        if (!bySubject.has(key)) bySubject.set(key, []);
+        bySubject.get(key).push(finding);
+    }
+    for (const rows of bySubject.values()) {
+        rows.sort((a, b) => (a.created || 0) - (b.created || 0));
+    }
+
     const forensic = [];
-    for (const entity of entities || []) {
+    for (const entity of entities) {
         const candidates = [];
         if (forensicSubjectRefs[entity.id]) {
             candidates.push({ via: 'caller', ref: forensicSubjectRefs[entity.id] });
@@ -389,7 +403,7 @@ export async function collectForensicBridge(entities, forensicSubjectRefs = {}, 
 
         const seen = new Set();
         for (const { via, ref } of candidates) {
-            for (const finding of await ForensicModel.getForSubject(ref)) {
+            for (const finding of bySubject.get(subjectRefKey(ref)) || []) {
                 if (seen.has(finding.id)) continue;
                 seen.add(finding.id);
                 forensic.push({ entity_id: entity.id, matched_via: via, finding });
