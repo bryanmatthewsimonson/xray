@@ -456,3 +456,45 @@ test('memory hygiene: listArticleSummaries strips heavy bodies/screenshots while
     const hydrated = await getArticleByHash(keys[0]);
     assert.ok(hydrated.article.markdown.includes('# V2'), 'getArticleByHash restores full body on demand');
 });
+
+test('memory hygiene: buildMemberUnits hydrates case member bodies on demand from listArticleSummaries()', async () => {
+    const { buildMemberUnits } = await import('../src/shared/case-synthesis.js');
+    const { assertionClaimCoverage } = await import('../src/shared/map-artifacts.js');
+    await resetStore();
+    await saveArticle({
+        article: {
+            url: 'https://case.test/member',
+            title: 'Member Report',
+            content: 'The furin cleavage site is absent in the closest known relatives.',
+            entities: [{ entity_id: 'case_1', name: 'Case One', type: 'case' }]
+        }
+    });
+    const summaries = await listArticleSummaries();
+    assert.equal(summaries[0].article.content, undefined, 'summary stripped raw body');
+    assert.ok(summaries[0].article._bodyLength > 0);
+
+    const units = await buildMemberUnits({
+        case: { id: 'case_1', name: 'Case One', type: 'case' },
+        membership_ids: ['case_1'],
+        orbit: { claims: [] },
+        wire: { articles: [] },
+        claimsById: {
+            claim_1: {
+                id: 'claim_1',
+                text: 'Furin cleavage site absent',
+                quote: 'The furin cleavage site is absent in the closest known relatives.',
+                source_url: 'https://case.test/member',
+                about: ['case_1'],
+                created: 100
+            }
+        },
+        articles: summaries
+    });
+    assert.equal(units.length, 1);
+    assert.ok(units[0].text.includes('furin cleavage site'), 'member body hydrated on demand for grounding & coverage');
+    const start = units[0].text.indexOf('The furin cleavage site');
+    const cov = assertionClaimCoverage({
+        assertions: [{ key: 'a:1', start, end: start + 65, quote: 'The furin cleavage site is absent in the closest known relatives.' }]
+    }, units[0]);
+    assert.equal(cov['a:1'], 'claim_1', 'extraction-covered matches claim against hydrated member body');
+});
