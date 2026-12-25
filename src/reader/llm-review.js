@@ -222,6 +222,9 @@ export async function openLlmReview(opts) {
     // row before the first render so pre-selections never pop in late.
     await Promise.all(rows.filter((r) => r.kind === 'entity').map(refreshEntityMatches));
     const rowByPid = new Map(rows.map((r) => [r.pid, r]));
+    const SECTION_PAGE_SIZE = 40;
+    const sectionLimits = new Map();
+    let batchBusy = false;
 
     return new Promise((resolve) => {
         const host = document.createElement('div');
@@ -231,6 +234,7 @@ export async function openLlmReview(opts) {
 
         let closed = false;
         const close = () => {
+            if (batchBusy) return;
             closed = true;
             document.removeEventListener('keydown', onKey);
             if (host.parentNode) host.parentNode.removeChild(host);
@@ -238,6 +242,58 @@ export async function openLlmReview(opts) {
         };
         const onKey = (ev) => { if (ev.key === 'Escape') close(); };
         document.addEventListener('keydown', onKey);
+
+        // Single delegated event handlers — avoids binding 1,600+ per-row
+        // closures on every repaint when the LLM suggests 400+ items.
+        host.addEventListener('click', (ev) => {
+            const target = ev.target;
+            if (!target || typeof target.closest !== 'function') return;
+            if (target.closest('.xr-llm__close') || target.classList.contains('xr-llm__backdrop')) {
+                close();
+                return;
+            }
+            const btn = target.closest('[data-act]');
+            if (!btn) return;
+            const act = btn.dataset.act;
+            if (act === 'done') { close(); return; }
+            if (batchBusy) return;
+            if (act === 'accept-all') { acceptAllValid(); return; }
+            if (act === 'accept-kind') { acceptAllOf([btn.dataset.kind]); return; }
+            if (act === 'section-more') {
+                const k = btn.dataset.kind;
+                sectionLimits.set(k, Number(btn.dataset.nextLimit || SECTION_PAGE_SIZE + 60));
+                render();
+                return;
+            }
+            if (act === 'section-all') {
+                sectionLimits.set(btn.dataset.kind, Infinity);
+                render();
+                return;
+            }
+            const rowEl = btn.closest('.xr-llm__row');
+            const row = rowEl && rowByPid.get(rowEl.dataset.pid);
+            if (!row) return;
+            if (act === 'accept') acceptRow(row);
+            else if (act === 'reject') { row.status = 'rejected'; render(); }
+            else if (act === 'edit') { row.editing = true; render(); }
+            else if (act === 'edit-cancel') { row.editing = false; row.message = ''; render(); }
+            else if (act === 'edit-apply') applyEdit(row, rowEl);
+        });
+
+        host.addEventListener('change', (ev) => {
+            const choice = ev.target && ev.target.closest && ev.target.closest('[data-act="entity-choice"]');
+            if (!choice || batchBusy) return;
+            const rowEl = choice.closest('.xr-llm__row');
+            const row = rowEl && rowByPid.get(rowEl.dataset.pid);
+            if (!row) return;
+            row.entityChoice = choice.value;
+            row.userTouchedChoice = true;
+            if (row.ref) {
+                const existing = choice.value !== 'new' ? recordsById[choice.value] : null;
+                ctx.entityTypeByRef[row.ref] = existing ? existing.type : (row.prop.entity_type || null);
+                render();
+            }
+        });
 
         function validityOf(row) {
             return validateProposal(row.prop, ctx);
@@ -386,17 +442,17 @@ export async function openLlmReview(opts) {
                 </div></div>`;
         }
 
-        function rowHtml(row) {
-            const v = validityOf(row);
+        function rowHtml(row, v) {
+            const val = v || validityOf(row);
             let badge = '';
             if (row.status === 'accepted') badge = `<span class="xr-llm__badge xr-llm__badge--ok">✓ accepted</span>`;
             else if (row.status === 'rejected') badge = `<span class="xr-llm__badge xr-llm__badge--rej">✕ rejected</span>`;
-            else if (!v.ok) badge = `<span class="xr-llm__badge xr-llm__badge--bad" title="${escapeHtml(v.reason)}">✗ ${escapeHtml(v.reason)}</span>`;
+            else if (!val.ok) badge = `<span class="xr-llm__badge xr-llm__badge--bad" title="${escapeHtml(val.reason)}">✗ ${escapeHtml(val.reason)}</span>`;
             else if (row.suggestedBy === 'user') badge = `<span class="xr-llm__badge xr-llm__badge--edit">✎ edited (you)</span>`;
 
             const actions = (row.status === 'pending') ? `
                 <div class="xr-llm__row-actions">
-                  <button type="button" class="xr-llm__btn xr-llm__btn--primary" data-act="accept" ${v.ok ? '' : 'disabled'}>Accept</button>
+                  <button type="button" class="xr-llm__btn xr-llm__btn--primary" data-act="accept" ${val.ok ? '' : 'disabled'}>Accept</button>
                   <button type="button" class="xr-llm__btn" data-act="edit">Edit</button>
                   <button type="button" class="xr-llm__btn xr-llm__btn--ghost" data-act="reject">Reject</button>
                 </div>` : '';
@@ -412,24 +468,32 @@ export async function openLlmReview(opts) {
               </div>`;
         }
 
-        // Rows a click can actually accept right now, per kind.
-        function acceptableOf(kind) {
-            return rows.filter((r) => r.kind === kind && r.status === 'pending'
-                && validityOf(r).ok && !blockedReason(r)).length;
-        }
-
-        function sectionsHtml() {
+        function sectionsHtml(metaByPid) {
             const parts = [];
             for (const kind of PROPOSAL_ORDER) {
                 const list = rows.filter((r) => r.kind === kind);
                 if (list.length === 0) continue;
-                const acceptable = acceptableOf(kind);
+                let acceptable = 0;
+                for (const r of list) {
+                    const m = metaByPid.get(r.pid);
+                    if (r.status === 'pending' && m.v.ok && !m.blocked) acceptable += 1;
+                }
                 const sectionBtn = acceptable > 0
                     ? `<button type="button" class="xr-llm__btn xr-llm__btn--section" data-act="accept-kind" data-kind="${kind}">Accept all ${escapeHtml((KIND_TITLES[kind] || kind).toLowerCase())} (${acceptable})</button>`
                     : '';
+                const lim = sectionLimits.has(kind) ? sectionLimits.get(kind) : SECTION_PAGE_SIZE;
+                const visible = list.length > lim ? list.slice(0, lim) : list;
+                const remaining = list.length - visible.length;
+                const moreControls = remaining > 0
+                    ? `<div class="xr-llm__more" style="display:flex;gap:8px;margin-top:8px;">
+                         <button type="button" class="xr-llm__btn" data-act="section-more" data-kind="${kind}" data-next-limit="${visible.length + 60}">Show ${Math.min(60, remaining)} more (${remaining} left)</button>
+                         <button type="button" class="xr-llm__btn xr-llm__btn--ghost" data-act="section-all" data-kind="${kind}">Show all ${list.length}</button>
+                       </div>`
+                    : '';
                 parts.push(`<section class="xr-llm__section">
                     <h3 class="xr-llm__section-title">${escapeHtml(KIND_TITLES[kind] || kind)} <span class="xr-llm__dim">(${list.length})</span>${sectionBtn}</h3>
-                    ${list.map(rowHtml).join('')}
+                    ${visible.map((r) => rowHtml(r, metaByPid.get(r.pid).v)).join('')}
+                    ${moreControls}
                   </section>`);
             }
             return parts.join('') || `<p class="xr-llm__empty">The model returned no proposals for this article.</p>`;
@@ -437,14 +501,16 @@ export async function openLlmReview(opts) {
 
         function render() {
             const total = rows.length;
-            const acc = rows.filter((r) => r.status === 'accepted').length;
-            // Blocked rows (dependency not yet accepted) don't count as
-            // acceptable — the button label must converge to what a
-            // click can actually do.
-            const pendingValid = rows.filter((r) => r.status === 'pending' && validityOf(r).ok && !blockedReason(r)).length;
-            // Re-rendering replaces the whole card; keep the review
-            // list's scroll position so an Accept doesn't yank the user
-            // back to the top.
+            let acc = 0;
+            let pendingValid = 0;
+            const metaByPid = new Map();
+            for (const r of rows) {
+                const v = validityOf(r);
+                const blocked = r.status === 'pending' ? blockedReason(r) : '';
+                metaByPid.set(r.pid, { v, blocked });
+                if (r.status === 'accepted') acc += 1;
+                else if (r.status === 'pending' && v.ok && !blocked) pendingValid += 1;
+            }
             const prevBody = host.querySelector('.xr-llm__body');
             const scrollTop = prevBody ? prevBody.scrollTop : 0;
             host.innerHTML = `
@@ -457,7 +523,7 @@ export async function openLlmReview(opts) {
                   <button type="button" class="xr-llm__close" aria-label="Close">✕</button>
                 </header>
                 <p class="xr-llm__disclosure">These are <strong>drafts</strong> — nothing is saved until you Accept, and nothing is published. Every quote is checked against the article text (⚓): stored anchors carry the article's own words, and an item whose quote can't be located must be re-anchored (Edit) or rejected. Accepted items appear in the claims / findings bars, tagged <code>suggested_by: ${escapeHtml(suggestedByLlm)}</code>.</p>
-                <div class="xr-llm__body">${sectionsHtml()}</div>
+                <div class="xr-llm__body">${sectionsHtml(metaByPid)}</div>
                 <footer class="xr-llm__foot">
                   <span class="xr-llm__status">${acc} accepted</span>
                   <span class="xr-llm__gap"></span>
@@ -465,43 +531,8 @@ export async function openLlmReview(opts) {
                   <button type="button" class="xr-llm__btn xr-llm__btn--primary" data-act="done">Done</button>
                 </footer>
               </div>`;
-            wire();
             const newBody = host.querySelector('.xr-llm__body');
             if (newBody && scrollTop) newBody.scrollTop = scrollTop;
-        }
-
-        function wire() {
-            host.querySelector('.xr-llm__close').addEventListener('click', close);
-            host.querySelector('.xr-llm__backdrop').addEventListener('click', close);
-            host.querySelector('[data-act="done"]').addEventListener('click', close);
-            host.querySelector('[data-act="accept-all"]').addEventListener('click', acceptAllValid);
-            host.querySelectorAll('[data-act="accept-kind"]').forEach((btn) => {
-                btn.addEventListener('click', () => acceptAllOf([btn.dataset.kind]));
-            });
-
-            host.querySelectorAll('.xr-llm__row').forEach((el) => {
-                const row = rowByPid.get(el.dataset.pid);
-                if (!row) return;
-                const on = (act, fn) => { const b = el.querySelector(`[data-act="${act}"]`); if (b) b.addEventListener('click', fn); };
-                on('accept', () => acceptRow(row));
-                on('reject', () => { row.status = 'rejected'; render(); });
-                on('edit', () => { row.editing = true; render(); });
-                on('edit-cancel', () => { row.editing = false; row.message = ''; render(); });
-                on('edit-apply', () => applyEdit(row, el));
-                const choice = el.querySelector('[data-act="entity-choice"]');
-                if (choice) choice.addEventListener('change', () => {
-                    row.entityChoice = choice.value;
-                    row.userTouchedChoice = true;
-                    // Re-point the ref's TYPE at the chosen registry
-                    // record so rows referencing it re-validate.
-                    if (row.ref) {
-                        const existing = choice.value !== 'new'
-                            ? recordsById[choice.value] : null;
-                        ctx.entityTypeByRef[row.ref] = existing ? existing.type : (row.prop.entity_type || null);
-                        render();
-                    }
-                });
-            });
         }
 
         async function applyEdit(row, el) {
@@ -609,53 +640,57 @@ export async function openLlmReview(opts) {
          * Kinds process in dependency order regardless of input order.
          */
         async function acceptAllOf(kinds) {
+            if (batchBusy) return;
+            batchBusy = true;
             const wanted = PROPOSAL_ORDER.filter((k) => kinds.includes(k));
+            const statusEl = host.querySelector('.xr-llm__status');
             let aborted = false;
-            for (const kind of wanted) {
-                if (aborted) break;
-                for (const row of rows.filter((r) => r.kind === kind && r.status === 'pending')) {
-                    if (!validityOf(row).ok) continue;
-                    if (blockedReason(row)) continue;
-                    row.messageKind = '';
-                    try {
-                        const note = await createFor(row);
-                        row.status = 'accepted';
-                        row.message = note || '';
-                        row.messageKind = note ? 'info' : '';
-                        acceptedCount += 1;
-                    } catch (err) {
-                        row.message = (err && err.message) || String(err);
-                        // Option C: entity creation refuses without a
-                        // local primary. Every later row of every kind
-                        // hits the same wall — worse, claims would be
-                        // created with their unresolved entity refs
-                        // silently filtered to about:[], and re-running
-                        // later can never restore those links (claim
-                        // create is idempotent). Stop the batch instead
-                        // of accepting hollow dependents.
-                        if (/local primary identity/.test(row.message)) {
-                            aborted = true;
-                            break;
+            let processed = 0;
+            try {
+                for (const kind of wanted) {
+                    if (aborted) break;
+                    for (const row of rows.filter((r) => r.kind === kind && r.status === 'pending')) {
+                        if (!validityOf(row).ok) continue;
+                        if (blockedReason(row)) continue;
+                        row.messageKind = '';
+                        try {
+                            const note = await createFor(row, { batch: true });
+                            row.status = 'accepted';
+                            row.message = note || '';
+                            row.messageKind = note ? 'info' : '';
+                            acceptedCount += 1;
+                        } catch (err) {
+                            row.message = (err && err.message) || String(err);
+                            if (/local primary identity/.test(row.message)) {
+                                aborted = true;
+                                break;
+                            }
+                        }
+                        processed += 1;
+                        // Yield periodically so accepting 400+ proposals never
+                        // starves the browser event loop or triggers watchdog kills.
+                        if (processed % 10 === 0) {
+                            if (statusEl) statusEl.textContent = `Accepting… (${acceptedCount} accepted)`;
+                            await new Promise((r) => setTimeout(r, 0));
                         }
                     }
                 }
+                for (const row of rows) {
+                    if (!wanted.includes(row.kind)) continue;
+                    if (row.status !== 'pending' || !validityOf(row).ok) continue;
+                    const blocked = blockedReason(row);
+                    if (blocked) { row.message = blocked; row.messageKind = ''; }
+                }
+                if (typeof onAccepted === 'function') { try { await onAccepted('all'); } catch (_) { /* best-effort */ } }
+            } finally {
+                batchBusy = false;
+                if (!closed) render();
             }
-            // Anything still pending-and-valid in the PROCESSED kinds was
-            // skipped because a dependency didn't make it (e.g. its claim
-            // failed the grounding firewall) — say so, don't leave it mute.
-            for (const row of rows) {
-                if (!wanted.includes(row.kind)) continue;
-                if (row.status !== 'pending' || !validityOf(row).ok) continue;
-                const blocked = blockedReason(row);
-                if (blocked) { row.message = blocked; row.messageKind = ''; }
-            }
-            if (typeof onAccepted === 'function') { try { await onAccepted('all'); } catch (_) { /* best-effort */ } }
-            render();
         }
 
         // Funnel one accepted proposal through the real model. Returns
         // an optional info note the accept path shows on the row.
-        async function createFor(row) {
+        async function createFor(row, { batch = false } = {}) {
             const p = row.prop;
             const sb = row.suggestedBy;
             switch (row.kind) {
@@ -665,22 +700,19 @@ export async function openLlmReview(opts) {
                     let e = null;
                     let note = '';
                     if (row.entityChoice && row.entityChoice !== 'new') {
-                        e = await EntityModel.get(row.entityChoice);
+                        e = recordsById[row.entityChoice] || await EntityModel.get(row.entityChoice);
                         if (!e) throw new Error('The selected existing entity no longer exists');
                         note = `Linked to existing: ${e.name}`;
                     } else {
                         e = await EntityModel.create(buildEntityInput(p, { suggestedBy: sb }));
+                        if (e && e.id) recordsById[e.id] = e;
                     }
                     if (row.ref) entityIdByRef[row.ref] = e.id;
-                    // Tag the entity onto the article with its grounded
-                    // verbatim mention — the same ref shape the manual
-                    // selection tagger produces, so mention provenance
-                    // reaches the publish flow.
                     if (typeof onEntityTag === 'function') {
                         const mention = String(p.mention || '').trim();
                         const g = mention ? grounding.ground(mention) : null;
                         const context = (g && g.status !== 'missing') ? g.exact : mention;
-                        try { onEntityTag({ entity_id: e.id, type: e.type, name: e.name, context }); }
+                        try { onEntityTag({ entity_id: e.id, type: e.type, name: e.name, context }, { batch }); }
                         catch (_) { /* tagging is best-effort; the entity is saved */ }
                     }
                     return note;

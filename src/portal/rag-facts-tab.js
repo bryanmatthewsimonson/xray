@@ -7,6 +7,7 @@
 // and surfaces them immediately in hybrid RAG search & grounded synthesis.
 
 import { el, clear, isShown } from './dom.js';
+import { getArticle } from '../shared/archive-cache.js';
 import { Utils } from '../shared/utils.js';
 import {
     FACTS_DEFS_PROMPT_VERSION,
@@ -185,12 +186,15 @@ export async function renderRagFactsTab(host, {
 
     async function runExtraction() {
         const url = sourceSelect.value;
-        const rec = sortedArts.find((r) => r.url === url);
-        if (!rec || !rec.article) {
+        const summaryRec = sortedArts.find((r) => r.url === url);
+        if (!summaryRec || !summaryRec.article) {
             setStatus('Select an archived article or transcript first.', true);
             return;
         }
-        const bodyText = String(rec.article.markdown || rec.article.textContent || rec.article.content || '').trim();
+        const rec = (summaryRec.article.markdown || summaryRec.article.content || summaryRec.article.textContent)
+            ? summaryRec
+            : ((await getArticle(summaryRec.url).catch(() => null)) || summaryRec);
+        const bodyText = String((rec.article && (rec.article.markdown || rec.article.textContent || rec.article.content)) || '').trim();
         if (!bodyText) {
             setStatus('Selected capture has no text body.', true);
             return;

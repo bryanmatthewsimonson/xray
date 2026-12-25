@@ -7,7 +7,6 @@
 import { CONFIG, applyConfigOverrides } from '../shared/config.js';
 import { Utils } from '../shared/utils.js';
 import { Storage } from '../shared/storage.js';
-import { NSecBunkerClient } from '../shared/nsecbunker-client.js';
 import { Signer } from '../shared/signer.js';
 import { NIP07Client } from './nip07-client.js';
 import { installBufferListener, configureInterceptor } from '../shared/api-hook-buffer.js';
@@ -16,15 +15,14 @@ import { recordSigningState } from './signing-state.js';
 import { bootOverlay, capturePage, overlayAddNote } from './overlay-boot.js';
 
 async function init() {
-    // Initialize storage (migrates from any legacy GM storage if present).
-    await Storage.initialize();
-
-    // Apply runtime debug preference — off by default; opt-in via options page.
-    // Also apply user-supplied CONFIG overrides from Settings → Advanced.
+    // Read preferences ONCE per tab (Storage.initialize() runs in the
+    // background worker on install/startup so every web tab does not
+    // deserialize platform_accounts or re-run migrations).
+    let prefs = {};
     try {
-        const prefs = await Storage.get('preferences', {});
-        if (prefs && typeof prefs.debug === 'boolean') Utils.setDebug(prefs.debug);
-        if (prefs && prefs.config_overrides) applyConfigOverrides(prefs.config_overrides);
+        prefs = (await Storage.get('preferences', {})) || {};
+        if (typeof prefs.debug === 'boolean') Utils.setDebug(prefs.debug);
+        if (prefs.config_overrides) applyConfigOverrides(prefs.config_overrides);
     } catch (_) { /* preferences may not exist on first run */ }
 
     Utils.log('Starting X-Ray content script v' + CONFIG.version);
@@ -39,36 +37,15 @@ async function init() {
     if (/(?:^|\.)instagram\.com$/i.test(host)) {
         installBufferListener();
         configureInterceptor([
-            // Instagram has three GraphQL-flavored endpoints, all
-            // routed at slightly different paths. Match any URL
-            // containing `graphql` to cover all three:
-            //   /api/graphql           — the main post-detail query
-            //                             (fb_dtsg-signed POST)
-            //   /graphql/query         — some other operations
-            //                             (signup/etc; lightweight)
-            //   /api/v1/media/<id>/... — older REST-ish path; carries
-            //                             the same carousel_media shape
             { urlIncludes: 'graphql' },
             { urlIncludes: '/api/v1/media/' }
         ]);
     } else if (/(?:^|\.)(?:facebook|fb)\.com$/i.test(host)) {
-        // Facebook routes all structured post data through a single
-        // `/api/graphql/` POST endpoint (plus a few variants:
-        // `/graphql/`, `/ajax/...`). Capture any URL containing
-        // `graphql` — most responses we care about are posted
-        // during initial page load before the user clicks the FAB.
         installBufferListener();
         configureInterceptor([
             { urlIncludes: 'graphql' }
         ]);
     } else if (/(?:^|\.)youtube\.com$/i.test(host)) {
-        // YouTube comments lazy-load as the user scrolls, via POSTs to
-        // the InnerTube `/youtubei/v1/next` continuation endpoint. The
-        // MAIN-world interceptor (installed at document_start by the
-        // manifest content_script) buffers those response bodies;
-        // youtube.js#extractComments parses them at capture time.
-        // Comments only land in the buffer once the user has scrolled
-        // to them — hence the reader's "scroll to load comments" hint.
         installBufferListener();
         configureInterceptor([
             { urlIncludes: '/youtubei/v1/next' }
@@ -82,18 +59,14 @@ async function init() {
     // NSecBunker work without injection.
     Signer.configure({ nip07Client: NIP07Client });
 
-    // Resolve the user's chosen signing method and persist the result to
-    // `xr_signing_state` so the options Signing tab can show an honest
-    // status. There is no in-page signing UI any more — capture and
-    // publish both happen in the reader page.
-    const method = await Signer.getMethod();
-    const configured = await Signer.isConfigured();
+    // Resolve signing status from the already-loaded preferences without
+    // opening eager NSecBunker WebSockets in every open browser tab.
+    const method = (typeof prefs.signing_method === 'string' && prefs.signing_method) || 'local';
+    const configured = prefs.signing_method_configured === true;
 
     if (!configured) {
         Utils.log('Signing method not yet configured by user');
         recordSigningState('unconfigured');
-        // Still probe NIP-07 so the bridge ready event lands; this keeps
-        // the options "detected?" indicator honest even before setup.
         NIP07Client.probe().catch(() => { /* ignore */ });
     } else if (method === 'local') {
         const id = await Storage.primaryIdentity.get();
@@ -119,15 +92,9 @@ async function init() {
             Utils.log('NIP-07 selected but no provider. Install nos2x / Alby or switch method.');
         }
     } else if (method === 'nsecbunker') {
-        Utils.log('Connecting to NSecBunker...');
-        const prefs = await Storage.get('preferences', {});
-        NSecBunkerClient.connect(prefs && prefs.nsecbunker_url).then(() => {
-            Utils.log('NSecBunker connected');
-            recordSigningState('nsecbunker');
-        }).catch((e) => {
-            Utils.log('NSecBunker not available:', e.message);
-            recordSigningState('nsecbunker-missing');
-        });
+        // Connect lazily when signing is actually invoked instead of holding
+        // an open bunker WebSocket in every browser tab.
+        recordSigningState(prefs.nsecbunker_url ? 'nsecbunker' : 'nsecbunker-missing');
     }
 
     Utils.log('Initialization complete');

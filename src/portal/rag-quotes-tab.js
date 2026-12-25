@@ -12,6 +12,7 @@
 //     to a `kind 30040` Claim ready for Words-vs-Deeds (`30064`).
 
 import { el, clear, isShown } from './dom.js';
+import { getArticle } from '../shared/archive-cache.js';
 import { Utils } from '../shared/utils.js';
 import { ClaimModel } from '../shared/claim-model.js';
 import {
@@ -374,12 +375,15 @@ export async function renderRagQuotesTab(host, {
 
     async function runExtraction() {
         const url = sourceSelect.value;
-        const rec = sortedArts.find((r) => r.url === url);
-        if (!rec || !rec.article) {
+        const summaryRec = sortedArts.find((r) => r.url === url);
+        if (!summaryRec || !summaryRec.article) {
             setExtractStatus('Select an archived article or transcript first.', true);
             return;
         }
-        const bodyText = String(rec.article.markdown || rec.article.textContent || rec.article.content || '').trim();
+        const rec = (summaryRec.article.markdown || summaryRec.article.content || summaryRec.article.textContent)
+            ? summaryRec
+            : ((await getArticle(summaryRec.url).catch(() => null)) || summaryRec);
+        const bodyText = String((rec.article && (rec.article.markdown || rec.article.textContent || rec.article.content)) || '').trim();
         if (!bodyText) {
             setExtractStatus('Selected capture has no text body.', true);
             return;

@@ -22,6 +22,7 @@
 // imports. Phase 3+ moves query subscriptions here alongside publish.
 
 import { Utils } from '../shared/utils.js';
+import { Storage } from '../shared/storage.js';
 import { NostrClient } from '../shared/nostr-client.js';
 import { EventBuilder } from '../shared/event-builder.js';
 import { fetchSubstackPost, fetchSubstackComments } from '../shared/platforms/substack-api.js';
@@ -378,10 +379,9 @@ async function sniffPdfUrl(url) {
     }
 }
 
-chrome.runtime.onInstalled.addListener(registerContextMenus);
-// Also re-register on browser startup so the menus survive a cold launch
-// (Firefox clears MV3 context menus on suspension in some versions).
-chrome.runtime.onStartup?.addListener(registerContextMenus);
+function onLifecycleBoot() { Storage.initialize().catch((err) => Utils.error('Storage.initialize failed:', err)); registerContextMenus(); }
+chrome.runtime.onInstalled.addListener(onLifecycleBoot);
+chrome.runtime.onStartup?.addListener(onLifecycleBoot);
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
     // Settings / Entity Browser / Capture tips don't need an active tab —
@@ -1460,7 +1460,7 @@ async function captureTranscriptInPage() {
                     clone.text().then((body) => {
                         try {
                             const json = JSON.parse(body);
-                            hook.responses.push({ url, json, at: Date.now() });
+                            hook.responses.push({ url, json, at: Date.now() }); if (hook.responses.length > 5) hook.responses.splice(0, hook.responses.length - 5);
                             const resolvers = hook.pendingResolvers.splice(0);
                             resolvers.forEach((r) => { try { r(json); } catch (_) {} });
                         } catch (_) { /* not JSON, ignore */ }

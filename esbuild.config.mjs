@@ -63,6 +63,7 @@ function buildStamp() {
 
 const shared = {
     bundle: true,
+    minify: true,
     sourcemap: true,
     target: ['es2022'],
     logLevel: 'info',

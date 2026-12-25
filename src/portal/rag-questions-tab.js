@@ -28,7 +28,8 @@ import {
     validateAndGroundExtractedQuestions,
     clusterCanonicalQuestions
 } from '../shared/rag/question-extract.js';
-import { loadVectorsForModel } from '../shared/rag/index-store.js';
+import { loadVectorsForPrefix } from '../shared/rag/index-store.js';
+import { getArticle } from '../shared/archive-cache.js';
 import {
     runLlmJob, ackLlmJob, llmJobScopeKey, llmJobRequestHash,
     jobElapsedSeconds, jobFailureNote
@@ -416,20 +417,22 @@ export async function renderRagQuestionsTab(host, {
     async function refreshQuestions() {
         state.questions = await QuestionModel.list().catch(() => []);
         if (embedModel) {
-            const loaded = await loadVectorsForModel(embedModel).catch(() => null);
-            state.vectorsByChunkId = loaded ? loaded.vectors : null;
+            state.vectorsByChunkId = await loadVectorsForPrefix(embedModel, 'question').catch(() => null);
         }
         renderList();
     }
 
     async function runExtraction() {
         const url = sourceSelect.value;
-        const rec = sortedArts.find((r) => r.url === url);
-        if (!rec || !rec.article) {
+        const summaryRec = sortedArts.find((r) => r.url === url);
+        if (!summaryRec || !summaryRec.article) {
             setExtractStatus('Select an archived capture first.', true);
             return;
         }
-        const bodyText = String(rec.article.markdown || rec.article.textContent || rec.article.content || '').trim();
+        const rec = (summaryRec.article.markdown || summaryRec.article.content || summaryRec.article.textContent)
+            ? summaryRec
+            : ((await getArticle(summaryRec.url).catch(() => null)) || summaryRec);
+        const bodyText = String((rec.article && (rec.article.markdown || rec.article.textContent || rec.article.content)) || '').trim();
         const commentsText = formatArticleCommentsText(rec.article);
         if (!bodyText && !commentsText) {
             setExtractStatus('Selected capture has no text or comments.', true);

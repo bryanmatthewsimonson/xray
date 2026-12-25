@@ -35,7 +35,7 @@ globalThis.chrome = {
 };
 
 const {
-    BACKUP_FORMAT, collectBackup, applyBackup, validateBackup,
+    BACKUP_FORMAT, collectBackup, collectBackupBlob, applyBackup, validateBackup,
     estimateBackupSize, toSerializable, fromSerializable,
     dumpDatabase
 } = await import('../src/shared/backup.js');
@@ -343,4 +343,32 @@ test('collectBackup and applyBackup ignore legacy ws:* keys, workspaces, and act
         _stateStore.delete('workspaces');
         _stateStore.delete('active_workspace');
     }
+});
+
+test('memory hygiene: collectBackupBlob streams valid xray-backup/1 JSON matching collectBackup across modes', async () => {
+    await seedWorkspace();
+    for (const opts of [
+        { includeSourceBytes: true, shareable: false },
+        { includeSourceBytes: false, shareable: false },
+        { includeSourceBytes: true, shareable: true }
+    ]) {
+        const expected = await collectBackup(opts);
+        const blob = await collectBackupBlob(opts);
+        assert.equal(blob.type, 'application/json');
+        const parsed = JSON.parse(await blob.text());
+        assert.deepEqual(validateBackup(parsed), []);
+        const { exportedAt: _a, ...expRest } = expected;
+        const { exportedAt: _b, ...gotRest } = parsed;
+        assert.deepEqual(gotRest, expRest, `streaming blob matches collectBackup for ${JSON.stringify(opts)}`);
+    }
+
+    // Full streamed blob round-trips cleanly through applyBackup.
+    const fullBlob = await collectBackupBlob({ includeSourceBytes: true });
+    const parsedFull = JSON.parse(await fullBlob.text());
+    _stateStore.clear();
+    _stateStore.set('xray:llm:key', 'sk-ant-KEEP');
+    await applyBackup(parsedFull);
+    assert.equal(_stateStore.get('xray:llm:key'), 'sk-ant-KEEP');
+    const docs = await idbGetAll(await openArchiveDb(), SOURCE_DOCS_STORE);
+    assert.deepEqual(new Uint8Array(docs[0].bytes), PDF_BYTES);
 });

@@ -36,7 +36,7 @@ import { ForensicModel } from './forensic-model.js';
 import { attestationConvergence } from './truth-attestation.js';
 import { makeClaimRefCanonicalizer, isLocalClaimId } from './claim-ref.js';
 import { collectCaseEntityIds } from './case-bundle.js';
-import { listArticles } from './archive-cache.js';
+import { listArticleSummaries } from './archive-cache.js';
 import { listPredictions, listResolutions, listRuns } from './audit/audit-cache.js';
 import { Utils } from './utils.js';
 
@@ -70,7 +70,7 @@ export async function collectCaseDossierData(caseEntityId, options = {}) {
 
     // Articles resolve FIRST so the union orbit walk (tag ∪ claim,
     // CW.3) shares the injected set — IDB-free callers stay IDB-free.
-    const articles = options.articles ?? await listArticles();
+    const articles = options.articles ?? await listArticleSummaries();
     const [allClaims, allEntities, allLinks, allPropositions, allVerdicts,
            allIntegrity, canon, orbitEntityIds] = await Promise.all([
         ClaimModel.getAll(),
@@ -307,7 +307,7 @@ export function deriveArticleRows(data) {
             captured_at:    rec ? (rec.cachedAt || null) : null,
             capture: {
                 archived:           !!rec,
-                screenshot:         !!(article && article.evidence && article.evidence.screenshot),
+                screenshot:         !!(article && (article._hasScreenshot || (article.evidence && article.evidence.screenshot))),
                 published_to_relay: !!(rec && rec.publishedToRelay)
             },
             // Outbound links as captured (null = capture predates link
@@ -340,7 +340,7 @@ export function deriveArticleRows(data) {
             captured_at:    rec.cachedAt || null,
             capture: {
                 archived:           true,
-                screenshot:         !!(article && article.evidence && article.evidence.screenshot),
+                screenshot:         !!(article && (article._hasScreenshot || (article.evidence && article.evidence.screenshot))),
                 published_to_relay: !!rec.publishedToRelay
             },
             links: (article && Array.isArray(article.links)) ? article.links : null,

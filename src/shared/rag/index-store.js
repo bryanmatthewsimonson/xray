@@ -31,6 +31,7 @@ import {
     fastFingerprint
 } from './chunker.js';
 import { Utils } from '../utils.js';
+import { normalizeVector, cosineSimilarity } from './retrieval.js';
 
 export const RAG_DB_NAME = 'xray-rag-index';
 export const RAG_DB_VERSION = 2;
@@ -133,6 +134,116 @@ export async function listAllRagChunks() {
     const db = await openRagDb();
     const t = db.transaction([RAG_CHUNKS_STORE], 'readonly');
     return await req(t.objectStore(RAG_CHUNKS_STORE).getAll()) || [];
+}
+
+/**
+ * Load ONLY `{ chunkId -> fingerprint }` for one `embedModel` via cursor,
+ * discarding each Float32Array vector immediately so checking which chunks
+ * need embedding never materializes the full vector table in RAM.
+ *
+ * @param {string} embedModel
+ * @returns {Promise<Map<string, string>>}
+ */
+export async function loadVectorFingerprintsForModel(embedModel) {
+    const fingerprints = new Map();
+    if (!embedModel) return fingerprints;
+    const db = await openRagDb();
+    await new Promise((resolve, reject) => {
+        const t = db.transaction([RAG_VECTORS_STORE], 'readonly');
+        const cur = t.objectStore(RAG_VECTORS_STORE).index('byModel').openCursor(embedModel);
+        cur.onsuccess = () => {
+            const c = cur.result;
+            if (!c) return resolve();
+            const r = c.value;
+            if (r && r.chunkId && r.fingerprint) fingerprints.set(r.chunkId, r.fingerprint);
+            c.continue();
+        };
+        cur.onerror = () => reject(cur.error || new Error('loadVectorFingerprintsForModel cursor failed'));
+    });
+    return fingerprints;
+}
+
+/**
+ * Load cached vectors for a specific chunk-kind prefix (e.g., `'question'` or
+ * `'claim'`) for one `embedModel` via bounded key-range query — avoids loading
+ * every article/transcript vector when only one record family is needed.
+ *
+ * @param {string} embedModel
+ * @param {string} chunkPrefix  e.g. 'question'
+ * @returns {Promise<Map<string, Float32Array>>}
+ */
+export async function loadVectorsForPrefix(embedModel, chunkPrefix) {
+    const vectors = new Map();
+    if (!embedModel || !chunkPrefix) return vectors;
+    const db = await openRagDb();
+    const prefix = `${embedModel}:${chunkPrefix}`;
+    const range = IDBKeyRange.bound(prefix + ':', prefix + ';', false, true);
+    const t = db.transaction([RAG_VECTORS_STORE], 'readonly');
+    const rows = await req(t.objectStore(RAG_VECTORS_STORE).getAll(range)) || [];
+    for (const r of rows) {
+        if (!r || !r.chunkId || !r.vector) continue;
+        vectors.set(r.chunkId, r.vector instanceof Float32Array ? r.vector : new Float32Array(r.vector));
+    }
+    return vectors;
+}
+
+/**
+ * Stream vectors for `embedModel` via IDB cursor, scoring cosine similarity
+ * against `queryVector` on the fly and retaining only the top `limit` hits.
+ * Peak vector heap is O(limit) instead of O(all chunks × dims).
+ *
+ * @param {ArrayLike<number>} queryVector
+ * @param {string} embedModel
+ * @param {Map<string, object>} chunksById
+ * @param {{ minScore?: number, limit?: number }} [opts]
+ * @returns {Promise<{ hits: Array<{ chunk: object, score: number }>, vectorCount: number }>}
+ */
+export async function rankVectorsFromStore(queryVector, embedModel, chunksById, {
+    minScore = 0.18,
+    limit = 200
+} = {}) {
+    const qNorm = normalizeVector(queryVector);
+    if (!qNorm || !embedModel || !chunksById || chunksById.size === 0) {
+        return { hits: [], vectorCount: 0 };
+    }
+    const db = await openRagDb();
+    const hits = [];
+    let vectorCount = 0;
+    let minKept = minScore;
+
+    await new Promise((resolve, reject) => {
+        const t = db.transaction([RAG_VECTORS_STORE], 'readonly');
+        const cur = t.objectStore(RAG_VECTORS_STORE).index('byModel').openCursor(embedModel);
+        cur.onsuccess = () => {
+            const c = cur.result;
+            if (!c) return resolve();
+            const r = c.value;
+            if (r && r.chunkId && r.vector) {
+                vectorCount += 1;
+                const chunk = chunksById.get(r.chunkId);
+                if (chunk) {
+                    const vec = r.vector instanceof Float32Array ? r.vector : new Float32Array(r.vector);
+                    if (vec.length === qNorm.length) {
+                        const sim = cosineSimilarity(qNorm, vec);
+                        if (sim >= minKept) {
+                            hits.push({ chunk, score: sim });
+                            if (hits.length > limit * 2) {
+                                hits.sort((a, b) => b.score - a.score);
+                                hits.length = limit;
+                                minKept = Math.max(minScore, hits[hits.length - 1].score);
+                            }
+                        }
+                    }
+                }
+            }
+            c.continue();
+        };
+        cur.onerror = () => reject(cur.error || new Error('rankVectorsFromStore cursor failed'));
+    });
+
+    hits.sort((a, b) => b.score - a.score);
+    if (hits.length > limit) hits.length = limit;
+    return { hits, vectorCount };
 }
 
 /**
@@ -266,6 +377,9 @@ async function writeDocAndChunks(db, doc, chunks) {
  */
 export async function syncRagIndex({
     articles = [],
+    articleSummaries = null,
+    articleKeys = null,
+    getArticleByKey = null,
     claims = {},
     quotes = {},
     questions = {},
@@ -286,7 +400,8 @@ export async function syncRagIndex({
 
     const articleByUrl = {};
     const articleByHash = {};
-    for (const rec of articles || []) {
+    const metaSources = Array.isArray(articleSummaries) ? articleSummaries : (articles || []);
+    for (const rec of metaSources) {
         if (!rec) continue;
         if (rec.url) articleByUrl[Utils.normalizeUrl(rec.url)] = rec;
         if (rec.articleHash) articleByHash[rec.articleHash] = rec;
@@ -311,70 +426,10 @@ export async function syncRagIndex({
         }
     }
 
-    const built = [];
-    for (const rec of articles || []) {
-        const res = chunkArticleRecord(rec, { entitiesById });
-        if (res) built.push(res);
-        const commRes = chunkArticleComments(rec, { entitiesById });
-        if (commRes) built.push(commRes);
-    }
-    for (const c of Object.values(claimsById)) {
-        const res = chunkClaimRecord(c, { entitiesById, articleByUrl });
-        if (res) built.push(res);
-    }
-    const quoteList = Array.isArray(quotes) ? quotes : Object.values(quotes || {});
-    for (const q of quoteList) {
-        const res = chunkQuoteRecord(q, { entitiesById, articleByUrl });
-        if (res) built.push(res);
-    }
-    const questionList = Array.isArray(questions) ? questions : Object.values(questions || {});
-    for (const qn of questionList) {
-        const res = chunkQuestionRecord(qn, { entitiesById, articleByUrl });
-        if (res) built.push(res);
-    }
-    for (const ex of extractions || []) {
-        const res = chunkExtractionRecord(ex, { articleByHash });
-        if (res) built.push(res);
-    }
-    const noteList = Array.isArray(notes) ? notes : Object.values(notes || {});
-    for (const n of noteList) {
-        const res = chunkPageNoteRecord(n);
-        if (res) built.push(res);
-    }
-    for (const ent of Object.values(entitiesById || {})) {
-        const res = chunkEntityRecord(ent, {
-            entityPage: entityPageById[ent.id] || null,
-            aliasNames: aliasesByCanonical[ent.id] || []
-        });
-        if (res) built.push(res);
-    }
-    const verdictList = Array.isArray(verdicts) ? verdicts : Object.values(verdicts || {});
-    for (const v of verdictList) {
-        const res = chunkVerdictRecord(v, { propositionsById, claimsById, entitiesById });
-        if (res) built.push(res);
-    }
-    const integrityList = Array.isArray(integrityFindings) ? integrityFindings : Object.values(integrityFindings || {});
-    for (const f of integrityList) {
-        const res = chunkIntegrityRecord(f, { propositionsById, claimsById, entitiesById });
-        if (res) built.push(res);
-    }
-    const forensicList = Array.isArray(forensicFindings) ? forensicFindings : Object.values(forensicFindings || {});
-    for (const f of forensicList) {
-        const res = chunkForensicRecord(f, { entitiesById });
-        if (res) built.push(res);
-    }
-    for (const cb of caseBriefs || []) {
-        const res = chunkCaseBriefRecord(cb, { entitiesById });
-        if (res) built.push(res);
-    }
-    const storedEnrichments = await listRagEnrichments().catch(() => []);
-    for (const enr of storedEnrichments) {
-        for (const item of chunkEnrichmentRecord(enr, { articleByUrl })) {
-            built.push(item);
-        }
-    }
-
+    // Stream-ingest one doc at a time so unchanged docs release their chunks
+    // immediately instead of building an array of the entire chunked corpus.
     const seenIds = new Set();
+    let totalDocs = 0;
     let updatedDocs = 0;
     let skippedDocs = 0;
     let totalChunks = 0;
@@ -384,9 +439,11 @@ export async function syncRagIndex({
         entity: 0, verdict: 0, integrity: 0, forensic: 0, brief: 0, comment: 0
     };
 
-    for (let i = 0; i < built.length; i++) {
-        const { doc, chunks } = built[i];
+    const ingest = async (res) => {
+        if (!res || !res.doc) return;
+        const { doc, chunks } = res;
         seenIds.add(doc.docId);
+        totalDocs += 1;
         totalChunks += chunks.length;
         byKind[doc.kind] = (byKind[doc.kind] || 0) + 1;
 
@@ -396,9 +453,90 @@ export async function syncRagIndex({
             await writeDocAndChunks(db, doc, chunks);
             updatedDocs += 1;
         }
-        if (onProgress && (i % 10 === 0 || i === built.length - 1)) {
-            onProgress({ done: i + 1, total: built.length, updated: updatedDocs, skipped: skippedDocs });
+        if (onProgress && (totalDocs % 10 === 0)) {
+            onProgress({ done: totalDocs, total: totalDocs, updated: updatedDocs, skipped: skippedDocs });
         }
+    };
+
+    // 1. Articles + comments: stream by key when caller supplies
+    //    `articleKeys` + `getArticleByKey` so only ONE full article body is
+    //    live in RAM at a time; otherwise iterate the supplied `articles`.
+    if (Array.isArray(articleKeys) && typeof getArticleByKey === 'function') {
+        for (const key of articleKeys) {
+            const rec = await getArticleByKey(key);
+            if (!rec) continue;
+            if (rec.url && !articleByUrl[Utils.normalizeUrl(rec.url)]) {
+                articleByUrl[Utils.normalizeUrl(rec.url)] = {
+                    url: rec.url,
+                    articleHash: rec.articleHash,
+                    article: { title: rec.article && rec.article.title }
+                };
+            }
+            if (rec.articleHash && !articleByHash[rec.articleHash]) {
+                articleByHash[rec.articleHash] = {
+                    url: rec.url,
+                    articleHash: rec.articleHash,
+                    article: { title: rec.article && rec.article.title }
+                };
+            }
+            await ingest(chunkArticleRecord(rec, { entitiesById }));
+            await ingest(chunkArticleComments(rec, { entitiesById }));
+        }
+    } else {
+        for (const rec of articles || []) {
+            await ingest(chunkArticleRecord(rec, { entitiesById }));
+            await ingest(chunkArticleComments(rec, { entitiesById }));
+        }
+    }
+
+    for (const c of Object.values(claimsById)) {
+        await ingest(chunkClaimRecord(c, { entitiesById, articleByUrl }));
+    }
+    const quoteList = Array.isArray(quotes) ? quotes : Object.values(quotes || {});
+    for (const q of quoteList) {
+        await ingest(chunkQuoteRecord(q, { entitiesById, articleByUrl }));
+    }
+    const questionList = Array.isArray(questions) ? questions : Object.values(questions || {});
+    for (const qn of questionList) {
+        await ingest(chunkQuestionRecord(qn, { entitiesById, articleByUrl }));
+    }
+    for (const ex of extractions || []) {
+        await ingest(chunkExtractionRecord(ex, { articleByHash }));
+    }
+    const noteList = Array.isArray(notes) ? notes : Object.values(notes || {});
+    for (const n of noteList) {
+        await ingest(chunkPageNoteRecord(n));
+    }
+    for (const ent of Object.values(entitiesById || {})) {
+        await ingest(chunkEntityRecord(ent, {
+            entityPage: entityPageById[ent.id] || null,
+            aliasNames: aliasesByCanonical[ent.id] || []
+        }));
+    }
+    const verdictList = Array.isArray(verdicts) ? verdicts : Object.values(verdicts || {});
+    for (const v of verdictList) {
+        await ingest(chunkVerdictRecord(v, { propositionsById, claimsById, entitiesById }));
+    }
+    const integrityList = Array.isArray(integrityFindings) ? integrityFindings : Object.values(integrityFindings || {});
+    for (const f of integrityList) {
+        await ingest(chunkIntegrityRecord(f, { propositionsById, claimsById, entitiesById }));
+    }
+    const forensicList = Array.isArray(forensicFindings) ? forensicFindings : Object.values(forensicFindings || {});
+    for (const f of forensicList) {
+        await ingest(chunkForensicRecord(f, { entitiesById }));
+    }
+    for (const cb of caseBriefs || []) {
+        await ingest(chunkCaseBriefRecord(cb, { entitiesById }));
+    }
+    const storedEnrichments = await listRagEnrichments().catch(() => []);
+    for (const enr of storedEnrichments) {
+        for (const item of chunkEnrichmentRecord(enr, { articleByUrl })) {
+            await ingest(item);
+        }
+    }
+
+    if (onProgress && totalDocs > 0) {
+        onProgress({ done: totalDocs, total: totalDocs, updated: updatedDocs, skipped: skippedDocs });
     }
 
     let removedDocs = 0;
@@ -410,7 +548,7 @@ export async function syncRagIndex({
     }
 
     return {
-        totalDocs: built.length,
+        totalDocs,
         totalChunks,
         updatedDocs,
         skippedDocs,

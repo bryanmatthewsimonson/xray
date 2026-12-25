@@ -392,12 +392,146 @@ export async function deleteArticle(url) {
 /**
  * List all records — mostly for diagnostics and an eventual
  * "archive browser" surface. Callers should NOT use this for bulk
- * lookups; fetch by hash instead.
+ * lookups; fetch by hash instead, or use `listArticleSummaries()` when
+ * only metadata is needed.
  */
 export async function listArticles() {
     const db = await openArchiveDb();
     const readTx = db.transaction(ARTICLES_STORE, 'readonly');
     return await req(readTx.objectStore(ARTICLES_STORE).getAll());
+}
+
+/**
+ * Project one full archive row down to lightweight metadata (no HTML/Markdown
+ * bodies, no transcripts, no base64 screenshots, no priorVersion bodies).
+ * Preserves the outer record shape so metadata consumers (`portal`,
+ * `library`, `reconcile`, `case-membership`, `sidepanel`, `options`) work
+ * without materializing megabytes of text and images per row.
+ */
+function detachSlice(str, maxLen) {
+    if (typeof str !== 'string' || !str) return '';
+    if (str.length <= maxLen) return str;
+    // V8 implements String.prototype.slice() as a SlicedString pointing at the
+    // entire parent buffer (e.g. a 200 KB article body). Round-tripping the
+    // short prefix allocates an independent flat string so GC frees the parent.
+    try {
+        return JSON.parse(JSON.stringify(str.slice(0, maxLen)));
+    } catch (_) {
+        return Array.from(str.slice(0, maxLen)).join('');
+    }
+}
+
+export function summarizeArticleRecord(rec) {
+    if (!rec || typeof rec !== 'object') return null;
+    const a = rec.article && typeof rec.article === 'object' ? rec.article : null;
+    let articleSummary = null;
+    if (a) {
+        const rawText = (typeof a.markdown === 'string' && a.markdown)
+            || (typeof a.content === 'string' && a.content)
+            || (typeof a.textContent === 'string' && a.textContent)
+            || '';
+        const rawExcerpt = (typeof a.excerpt === 'string' && a.excerpt)
+            || (typeof a.description === 'string' && a.description)
+            || rawText;
+        const safeFeatured = (typeof a.featuredImage === 'string' && a.featuredImage.length <= 2048)
+            ? a.featuredImage
+            : '';
+        articleSummary = {
+            url: a.url || rec.url || '',
+            title: a.title || '',
+            siteName: a.siteName || '',
+            byline: a.byline || '',
+            authorName: a.authorName || '',
+            ...(typeof a.author === 'string' ? { author: a.author } : {}),
+            contentType: a.contentType || '',
+            platform: a.platform || '',
+            publishedAt: a.publishedAt || 0,
+            ...(a.date ? { date: a.date } : {}),
+            ...(a.publishedTime ? { publishedTime: a.publishedTime } : {}),
+            source_type: a.source_type || '',
+            excerpt: detachSlice(rawExcerpt, 1600),
+            ...(typeof a.description === 'string' ? { description: detachSlice(a.description, 1600) } : {}),
+            ...(safeFeatured ? { featuredImage: safeFeatured } : {}),
+            ...(Array.isArray(a.keywords) ? { keywords: a.keywords } : {}),
+            ...(Array.isArray(a.entities) ? { entities: a.entities } : {}),
+            ...(Array.isArray(a.links) ? { links: a.links } : {}),
+            ...(Array.isArray(a.mediaArchive) ? { mediaArchive: a.mediaArchive } : {}),
+            ...(a.transcript_meta ? { transcript_meta: a.transcript_meta } : {}),
+            ...(a.youtube ? { youtube: { videoId: a.youtube.videoId, thumbnails: a.youtube.thumbnails } } : {}),
+            ...(a.videoMeta ? { videoMeta: { videoId: a.videoMeta.videoId } } : {}),
+            ...(a.extraction ? { extraction: { source_hash: a.extraction.source_hash } } : {}),
+            _hasScreenshot: Boolean(a.evidence && a.evidence.screenshot),
+            _bodyLength: rawText.length,
+            _transcriptLength: typeof a.transcript === 'string' ? a.transcript.length : 0
+        };
+    }
+    const priorVersions = Array.isArray(rec.priorVersions)
+        ? rec.priorVersions.map((pv) => (pv && typeof pv === 'object' ? {
+            articleHash: pv.articleHash || null,
+            cachedAt: pv.cachedAt || 0,
+            source: pv.source || null,
+            displacedAt: pv.displacedAt || 0
+        } : null)).filter(Boolean)
+        : [];
+    return {
+        urlHash: rec.urlHash,
+        url: rec.url,
+        article: articleSummary,
+        articleHash: rec.articleHash || null,
+        captureUrl: rec.captureUrl || null,
+        priorVersions,
+        cachedAt: rec.cachedAt || 0,
+        lastAccessed: rec.lastAccessed || 0,
+        source: rec.source || 'capture',
+        publishedToRelay: !!rec.publishedToRelay,
+        publishedEventId: rec.publishedEventId || null
+    };
+}
+
+/**
+ * Stream the `articles` store via an IDB cursor and return lightweight
+ * metadata summaries only. Full article HTML/Markdown, screenshots, and
+ * priorVersion bodies are discarded immediately on each cursor step.
+ */
+export async function listArticleSummaries() {
+    const db = await openArchiveDb();
+    const readTx = db.transaction(ARTICLES_STORE, 'readonly');
+    const store = readTx.objectStore(ARTICLES_STORE);
+    const out = [];
+    await new Promise((resolve, reject) => {
+        const cur = store.openCursor();
+        cur.onsuccess = () => {
+            const cursor = cur.result;
+            if (!cursor) return resolve();
+            const summary = summarizeArticleRecord(cursor.value);
+            if (summary) out.push(summary);
+            cursor.continue();
+        };
+        cur.onerror = () => reject(cur.error || new Error('listArticleSummaries cursor failed'));
+    });
+    return out;
+}
+
+/**
+ * List primary keys (`urlHash`) in the `articles` store without reading any
+ * article rows. Useful for streaming per-article async pipelines (e.g. RAG
+ * indexing) where holding all rows simultaneously would spike memory.
+ */
+export async function listArticleKeys() {
+    const db = await openArchiveDb();
+    const readTx = db.transaction(ARTICLES_STORE, 'readonly');
+    return await req(readTx.objectStore(ARTICLES_STORE).getAllKeys()) || [];
+}
+
+/**
+ * Fetch one article row directly by its `urlHash` primary key (without
+ * triggering a lastAccessed write).
+ */
+export async function getArticleByHash(hash) {
+    if (!hash) return null;
+    const db = await openArchiveDb();
+    const readTx = db.transaction(ARTICLES_STORE, 'readonly');
+    return (await req(readTx.objectStore(ARTICLES_STORE).get(hash))) || null;
 }
 
 /**
@@ -599,7 +733,7 @@ async function maybePruneSourceOrphans() {
 }
 
 export async function pruneSourceOrphans() {
-    const articles = await listArticles();
+    const db = await openArchiveDb();
     const referenced = new Set();
     const addArticleRefs = (article) => {
         if (!article || typeof article !== 'object') return;
@@ -610,16 +744,26 @@ export async function pruneSourceOrphans() {
             for (const m of body.matchAll(FIGURE_REF_RE)) referenced.add(m[1]);
         }
     };
-    for (const rec of articles) {
-        addArticleRefs(rec && rec.article);
-        // Displaced versions (13.4 stealth-edit retention) are still
-        // local evidence — their source bytes/figures stay archived
-        // for as long as the row retains the snapshot.
-        for (const pv of (rec && Array.isArray(rec.priorVersions) ? rec.priorVersions : [])) {
-            addArticleRefs(pv && pv.article);
-        }
-    }
-    const db = await openArchiveDb();
+    // Cursor over articles one row at a time instead of listArticles()/getAll()
+    // so full article bodies and priorVersions are never held simultaneously.
+    await new Promise((resolve, reject) => {
+        const readTx = db.transaction(ARTICLES_STORE, 'readonly');
+        const cur = readTx.objectStore(ARTICLES_STORE).openCursor();
+        cur.onsuccess = () => {
+            const cursor = cur.result;
+            if (!cursor) return resolve();
+            const rec = cursor.value;
+            addArticleRefs(rec && rec.article);
+            // Displaced versions (13.4 stealth-edit retention) are still
+            // local evidence — their source bytes/figures stay archived
+            // for as long as the row retains the snapshot.
+            for (const pv of (rec && Array.isArray(rec.priorVersions) ? rec.priorVersions : [])) {
+                addArticleRefs(pv && pv.article);
+            }
+            cursor.continue();
+        };
+        cur.onerror = () => reject(cur.error);
+    });
     const cutoff = Math.floor(Date.now() / 1000) - PRUNE_MIN_AGE_S;
     const transaction = db.transaction(SOURCE_DOCS_STORE, 'readwrite');
     const store = transaction.objectStore(SOURCE_DOCS_STORE);

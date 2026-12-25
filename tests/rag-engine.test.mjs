@@ -79,6 +79,9 @@ const {
     listRagDocs,
     listAllRagChunks,
     loadVectorsForModel,
+    loadVectorFingerprintsForModel,
+    loadVectorsForPrefix,
+    rankVectorsFromStore,
     putRagVectors,
     getRagIndexStats,
     clearRagIndex,
@@ -782,6 +785,70 @@ test('selectDiverseHits filters by sourceType, beat, entityId, and year window; 
     assert.ok(embTxt.includes('Year: 2025'));
     assert.ok(embTxt.includes('Topics: monetary-policy'));
     assert.ok(embTxt.includes('Entities: Federal Reserve'));
+
+    await clearRagIndex();
+});
+
+test('memory hygiene: streaming syncRagIndex (articleKeys + getArticleByKey), fingerprint-only loader, prefix loader, and cursor top-K vector search', async () => {
+    _resetRagDbForTests();
+    await clearRagIndex();
+
+    const storeByKey = new Map([
+        ['k1', { url: 'https://stream.test/1', urlHash: 'k1', articleHash: 'h1', article: { title: 'Doc 1', markdown: 'Alpha solar grid resilience report.' } }],
+        ['k2', { url: 'https://stream.test/2', urlHash: 'k2', articleHash: 'h2', article: { title: 'Doc 2', markdown: 'Beta maritime shipping corridor analysis.' } }],
+        ['k3', { url: 'https://stream.test/3', urlHash: 'k3', articleHash: 'h3', article: { title: 'Doc 3', markdown: 'Gamma semiconductor foundry capacity.' } }]
+    ]);
+    let hydratedCount = 0;
+
+    const res = await syncRagIndex({
+        articleKeys: [...storeByKey.keys()],
+        getArticleByKey: async (key) => {
+            hydratedCount += 1;
+            return storeByKey.get(key) || null;
+        },
+        questions: [{
+            id: 'q1',
+            verbatim: 'What limits semiconductor foundry capacity?',
+            canonical_question: 'What limits semiconductor foundry capacity?',
+            source_url: 'https://stream.test/3'
+        }]
+    });
+    assert.equal(hydratedCount, 3, 'every article hydrated lazily one at a time');
+    assert.equal(res.totalDocs, 4);
+
+    const chunks = await listAllRagChunks();
+    const chunksById = new Map(chunks.map((c) => [c.chunkId, c]));
+    const c1 = chunks.find((c) => c.docId === 'article:k1');
+    const c2 = chunks.find((c) => c.docId === 'article:k2');
+    const c3 = chunks.find((c) => c.docId === 'article:k3');
+    const cq = chunks.find((c) => c.docId === 'question:q1');
+    assert.ok(c1 && c2 && c3 && cq);
+
+    const modelKey = 'openai:text-embedding-3-small:512';
+    await putRagVectors([
+        { chunkId: c1.chunkId, docId: c1.docId, embedModel: modelKey, provider: 'openai', dims: 3, vector: new Float32Array([1, 0, 0]), fingerprint: c1.fingerprint },
+        { chunkId: c2.chunkId, docId: c2.docId, embedModel: modelKey, provider: 'openai', dims: 3, vector: new Float32Array([0.6, 0.8, 0]), fingerprint: c2.fingerprint },
+        { chunkId: c3.chunkId, docId: c3.docId, embedModel: modelKey, provider: 'openai', dims: 3, vector: new Float32Array([0, 0, 1]), fingerprint: c3.fingerprint },
+        { chunkId: cq.chunkId, docId: cq.docId, embedModel: modelKey, provider: 'openai', dims: 3, vector: new Float32Array([0, 0.2, 0.98]), fingerprint: cq.fingerprint }
+    ]);
+
+    const fps = await loadVectorFingerprintsForModel(modelKey);
+    assert.equal(fps.size, 4);
+    assert.equal(fps.get(c1.chunkId), c1.fingerprint);
+    assert.equal(typeof fps.get(c1.chunkId), 'string');
+
+    const qOnly = await loadVectorsForPrefix(modelKey, 'question');
+    assert.equal(qOnly.size, 1);
+    assert.ok(qOnly.has(cq.chunkId));
+    assert.equal(qOnly.has(c1.chunkId), false);
+
+    const queryVec = normalizeVector([0.95, 0.31, 0]);
+    const streamed = await rankVectorsFromStore(queryVec, modelKey, chunksById, { minScore: 0.2, limit: 2 });
+    const full = rankByVector(queryVec, chunks, (await loadVectorsForModel(modelKey)).vectors, 0.2).slice(0, 2);
+    assert.equal(streamed.vectorCount, 4);
+    assert.deepEqual(streamed.hits.map((h) => h.chunk.chunkId), full.map((h) => h.chunk.chunkId));
+    assert.equal(streamed.hits.length, 2);
+    assert.equal(streamed.hits[0].chunk.chunkId, c1.chunkId);
 
     await clearRagIndex();
 });

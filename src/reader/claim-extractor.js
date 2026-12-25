@@ -679,12 +679,20 @@ function buildLinkModalHtml(sourceClaim, candidates) {
 // Claims bar — below the article body
 // ------------------------------------------------------------------
 
+export const DEFAULT_CLAIMS_LIMIT = 50;
+export const MAX_CLAIM_MARKS = 200;
+
 /**
  * Render the list of claims attached to the current article. Returns
  * the HTML string for an outer element that the reader replaces
  * wholesale on re-render.
+ *
+ * Fetches every shared registry (`entities`, `evidence_links`,
+ * `assessments`, `adjudications`, and if needed `article_claims`)
+ * ONCE up front so articles with 200+ claims never fire an N+1 storm
+ * of concurrent `chrome.storage.local` reads and `JSON.parse()` calls.
  */
-export async function renderClaimsBar(claims) {
+export async function renderClaimsBar(claims, { limit = DEFAULT_CLAIMS_LIMIT } = {}) {
     if (!claims || claims.length === 0) {
         return `
           <section class="xr-claims" id="xr-claims">
@@ -695,23 +703,64 @@ export async function renderClaimsBar(claims) {
           </section>`;
     }
 
-    // Resolve entity display for each claim's `about` set + its `source`
-    // plus its evidence links in parallel so the bar renders quickly
-    // for typical ~dozen-claim cases. Assessments come as one
-    // canonical-keyed map for the whole bar (Phase 11.3); the
-    // canonicalizer also decides link direction (stored endpoint refs
-    // may be coordinates that collapse to this claim's id).
-    const [assessMap, adjudicationMap, canon] = await Promise.all([
+    const [assessMap, adjudicationMap, canon, entitiesById, allLinks] = await Promise.all([
         assessmentsByCanonicalRef(),
         adjudicationsByClaimId(),
-        makeClaimRefCanonicalizer()
+        makeClaimRefCanonicalizer(),
+        EntityModel.getAll().catch(() => ({})),
+        EvidenceLinker.getAll().catch(() => ({}))
     ]);
-    const rows = await Promise.all(claims.map(async (c) => {
-        const [about, source, links] = await Promise.all([
-            describeParty(c.about, ''),
-            describeSource(c.source),
-            EvidenceLinker.getForClaim(c.id)
-        ]);
+
+    const claimsById = new Map();
+    for (const c of claims) if (c && c.id) claimsById.set(c.id, c);
+
+    // Index all links by canonical endpoint ONCE in memory.
+    const linksByClaim = new Map();
+    for (const l of Object.values(allLinks || {})) {
+        if (!l) continue;
+        const src = canon(l.source_claim_id);
+        const tgt = canon(l.target_claim_id);
+        if (claimsById.has(src)) {
+            let arr = linksByClaim.get(src);
+            if (!arr) { arr = []; linksByClaim.set(src, arr); }
+            arr.push(l);
+        }
+        if (tgt !== src && claimsById.has(tgt)) {
+            let arr = linksByClaim.get(tgt);
+            if (!arr) { arr = []; linksByClaim.set(tgt, arr); }
+            arr.push(l);
+        }
+    }
+    for (const arr of linksByClaim.values()) {
+        arr.sort((a, b) => (a.created || 0) - (b.created || 0));
+    }
+
+    const cap = (Number.isFinite(limit) && limit > 0) ? limit : claims.length;
+    const visible = claims.length > cap ? claims.slice(0, cap) : claims;
+    const remaining = claims.length - visible.length;
+
+    // Only read the full `article_claims` store if a visible link
+    // actually points to a cross-article local claim.
+    let needExternalClaims = false;
+    for (const c of visible) {
+        const links = linksByClaim.get(c.id);
+        if (!links) continue;
+        for (const l of links) {
+            const otherRef = canon(l.source_claim_id) === c.id ? l.target_claim_id : l.source_claim_id;
+            const otherCanon = canon(otherRef);
+            if (!claimsById.has(otherCanon) && isLocalClaimId(otherCanon)) {
+                needExternalClaims = true;
+                break;
+            }
+        }
+        if (needExternalClaims) break;
+    }
+    const allClaimsMap = needExternalClaims ? await ClaimModel.getAll().catch(() => ({})) : null;
+
+    const rows = visible.map((c) => {
+        const about = describePartySync(c.about, '', entitiesById);
+        const source = describeSourceSync(c.source, entitiesById);
+        const links = linksByClaim.get(c.id) || [];
         const assessment = assessMap.get(c.id) || null;
         const adjudication = adjudicationMap.get(c.id) || null;
         const key = c.is_key
@@ -720,10 +769,6 @@ export async function renderClaimsBar(claims) {
         const aboutLine = about
             ? `<div class="xr-claims__triple">About <em>${escapeHtml(about)}</em></div>`
             : '';
-        // Speaker-first rendering: a sourced claim with a verbatim quote
-        // IS the quote artifact — the speaker leads the quote line below
-        // ("W.H.O. — “…”") and the Per-line covers sourced claims
-        // without a locatable quote.
         const claimQuoteText = String(c.quote || exactFromAnchor(c.anchor) || '').trim();
         const sourceLine = (source && !claimQuoteText)
             ? `<div class="xr-claims__claimant">Per <em>${escapeHtml(source)}</em></div>`
@@ -731,27 +776,23 @@ export async function renderClaimsBar(claims) {
         const pubDot = c.publishedAt
             ? `<span class="xr-claims__pub" title="Published ${new Date(c.publishedAt * 1000).toLocaleString()}">🌐</span>`
             : '';
-        // ⚠ badge rule (Phase 11.4): the claim participates in a
-        // contradicts link as either endpoint.
         const warn = links.some((l) => l.relationship === 'contradicts')
             ? `<span class="xr-claims__warn" title="In a contradiction — see the linked claim below">⚠</span>`
             : '';
         const linksBlock = links.length > 0
             ? `<div class="xr-claims__links">${
-                (await Promise.all(links.map(async (l) => {
+                links.map((l) => {
                     const symmetric  = l.relationship === 'contradicts' || l.relationship === 'duplicates';
                     const isOutgoing = canon(l.source_claim_id) === c.id;
                     const otherRef   = isOutgoing ? l.target_claim_id : l.source_claim_id;
                     const otherSnap  = isOutgoing ? l.target_snapshot : l.source_snapshot;
-                    // Resolve the other endpoint: same-article claim →
-                    // cross-article local claim → foreign snapshot.
                     const otherCanon = canon(otherRef);
                     let otherText = '', otherUrl = '';
-                    const onArticle = claims.find((x) => x.id === otherCanon);
+                    const onArticle = claimsById.get(otherCanon);
                     if (onArticle) { otherText = onArticle.text; otherUrl = onArticle.source_url; }
-                    else if (isLocalClaimId(otherCanon)) {
-                        const rec = await ClaimModel.get(otherCanon);
-                        if (rec) { otherText = rec.text; otherUrl = rec.source_url; }
+                    else if (allClaimsMap && allClaimsMap[otherCanon]) {
+                        otherText = allClaimsMap[otherCanon].text;
+                        otherUrl = allClaimsMap[otherCanon].source_url;
                     }
                     if (!otherText && otherSnap) { otherText = otherSnap.text || ''; otherUrl = otherSnap.url || ''; }
                     const otherLabel = otherText
@@ -773,13 +814,9 @@ export async function renderClaimsBar(claims) {
                               ${noteLine}
                               <button type="button" class="xr-claims__link-del" data-link-id="${escapeHtml(l.id)}" title="Remove this link">✕</button>
                             </div>`;
-                }))).join('')
+                }).join('')
               }</div>`
             : '';
-        // Text provenance (Phase 14.5 hardening): the verbatim quote the
-        // claim is drawn from — first-class `quote` field, with the
-        // anchor's exact as the fallback for pre-hardening records.
-        // Clickable (data-action="locate") to jump to the passage.
         const quoteText = claimQuoteText;
         const pdfPage = pageFromAnchor(c.anchor);
         const quoteLine = quoteText
@@ -812,7 +849,18 @@ export async function renderClaimsBar(claims) {
             ${sourceLine}
             ${linksBlock}
           </article>`;
-    }));
+    });
+
+    const moreBlock = remaining > 0
+        ? `<div class="xr-claims__more" style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;">
+             <button type="button" class="xr-claims__others-btn" data-action="show-more-claims" data-next-limit="${visible.length + 50}">
+               Show ${Math.min(50, remaining)} more (${remaining} remaining)
+             </button>
+             <button type="button" class="xr-claims__others-btn" data-action="show-all-claims">
+               Show all ${claims.length}
+             </button>
+           </div>`
+        : '';
 
     return `
       <section class="xr-claims" id="xr-claims">
@@ -828,28 +876,26 @@ export async function renderClaimsBar(claims) {
           </button>
         </header>
         <div class="xr-claims__list">${rows.join('')}</div>
+        ${moreBlock}
       </section>`;
 }
 
-async function describeParty(entityIds, freetext) {
-    if (Array.isArray(entityIds) && entityIds.length > 0) {
-        const names = await Promise.all(entityIds.map(describeEntity));
-        return names.filter(Boolean).join(', ');
-    }
-    return freetext || '';
-}
-
-async function describeEntity(id) {
-    const e = await EntityModel.get(id);
+function describeEntitySync(id, entitiesById) {
+    const e = entitiesById && entitiesById[id];
     if (!e) return '(missing entity)';
     return `${ENTITY_ICONS[e.type] || '🔷'} ${e.name}`;
 }
 
-// `source` is an entity id, free text, or null (= the article — render
-// nothing). Resolves entity ids to their display name.
-async function describeSource(source) {
+function describePartySync(entityIds, freetext, entitiesById) {
+    if (Array.isArray(entityIds) && entityIds.length > 0) {
+        return entityIds.map((id) => describeEntitySync(id, entitiesById)).filter(Boolean).join(', ');
+    }
+    return freetext || '';
+}
+
+function describeSourceSync(source, entitiesById) {
     if (!source) return '';
-    if (/^entity_/.test(source)) return await describeEntity(source);
+    if (/^entity_/.test(source)) return describeEntitySync(source, entitiesById);
     return String(source);
 }
 
@@ -1094,129 +1140,179 @@ function hostOf(url) {
 // Rehydrate visual marks on the article body
 // ------------------------------------------------------------------
 
-export function rehydrateClaimMarks(container, claims) {
-    if (!container || !Array.isArray(claims) || claims.length === 0) return;
-    for (const claim of claims) {
-        if (!claim || !claim.text) continue;
-        // Prefer the precise text-anchor (prefix/exact/suffix disambiguates
-        // which occurrence) captured at claim time. Fall back to the
-        // first-occurrence search for claims with no anchor (pre-10.3) or
-        // when the anchor can't be resolved (the body was edited).
-        if (Array.isArray(claim.anchor) && claim.anchor.length > 0) {
-            const resolved = resolveSelectors(claim.anchor, container);
-            if (resolved && resolved.range && wrapByOffsets(container, resolved.range.textStart, resolved.range.textEnd, claim)) {
-                continue;
-            }
-        }
-        // Quote-first fallback: the stored quote IS article text (the
-        // grounding contract), whereas an LLM claim's `text` is the
-        // model's summary and never appears in the body.
-        wrapFirstTextOccurrence(container, claim.quote || claim.text, claim);
+const BLOCK_TAGS = /^(P|LI|DIV|BLOCKQUOTE|H[1-6]|SECTION|ARTICLE|MAIN|TD|TH|TR|UL|OL|PRE)$/;
+
+function nearestBlock(node, root) {
+    let cur = node && node.nodeType === 3 ? node.parentElement : node;
+    while (cur && cur !== root) {
+        if (BLOCK_TAGS.test(cur.tagName || '')) return cur;
+        cur = cur.parentElement;
     }
+    return root;
+}
+
+function buildClaimTextIndex(container) {
+    const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    const starts = [];
+    const ends = [];
+    const parts = [];
+    const markedFlags = [];
+    let pos = 0;
+    let node;
+    while ((node = walker.nextNode())) {
+        const val = node.nodeValue || '';
+        const len = val.length;
+        nodes.push(node);
+        starts.push(pos);
+        pos += len;
+        ends.push(pos);
+        parts.push(val);
+        markedFlags.push(!!(node.parentElement && node.parentElement.closest('.xr-claim')));
+    }
+    return { nodes, starts, ends, markedFlags, fullText: parts.join('') };
+}
+
+function findSegmentAt(starts, ends, offset, inclusiveEnd = false) {
+    let lo = 0;
+    let hi = starts.length - 1;
+    while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (inclusiveEnd) {
+            if (offset <= starts[mid]) hi = mid - 1;
+            else if (offset > ends[mid]) lo = mid + 1;
+            else return mid;
+        } else {
+            if (offset < starts[mid]) hi = mid - 1;
+            else if (offset >= ends[mid]) lo = mid + 1;
+            else return mid;
+        }
+    }
+    return -1;
 }
 
 /**
- * Map a [textStart, textEnd) range over `container.textContent` to a DOM
- * Range and wrap it with the claim mark. Returns true on success. Skips
- * spans already inside an `.xr-claim` mark (idempotent across re-renders).
+ * Single-pass claim mark rehydration: builds ONE text-node offset map
+ * over `container` (zero repeated `container.textContent` serializations
+ * and zero repeated `TreeWalker` scans), resolves all anchor/quote
+ * offsets in pure JS, filters overlaps, and wraps in reverse document
+ * order so earlier text nodes stay intact.
  */
-function wrapByOffsets(container, textStart, textEnd, claim) {
-    if (!Number.isFinite(textStart) || !Number.isFinite(textEnd) || textEnd <= textStart) return false;
-    const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
-    let node, pos = 0;
-    let startNode = null, startOff = 0, endNode = null, endOff = 0;
-    while ((node = walker.nextNode())) {
-        const len = node.nodeValue.length;
-        if (!startNode && textStart < pos + len) {
-            startNode = node;
-            startOff = textStart - pos;
-        }
-        if (startNode && textEnd <= pos + len) {
-            endNode = node;
-            endOff = textEnd - pos;
-            break;
-        }
-        pos += len;
-    }
-    if (!startNode || !endNode) return false;
-    if (startNode.parentElement && startNode.parentElement.closest('.xr-claim')) return false; // already marked
-    const range = document.createRange();
-    try {
-        range.setStart(startNode, startOff);
-        range.setEnd(endNode, endOff);
-        wrapRangeWithClaimMark(range, claim);
-        return true;
-    } catch (_) {
-        return false;
-    }
-}
+export function rehydrateClaimMarks(container, claims) {
+    if (!container || !Array.isArray(claims) || claims.length === 0) return;
+    const idx = buildClaimTextIndex(container);
+    if (!idx.fullText || idx.nodes.length === 0) return;
 
-function wrapFirstTextOccurrence(container, needle, claim) {
-    // Search inside text nodes not already inside a claim or entity mark
-    const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
-    let node;
-    // Normalize the needle for searching — collapse whitespace so a
-    // claim saved with pasted-in line breaks still finds its source.
-    const normNeedle = needle.replace(/\s+/g, ' ').trim();
-    if (!normNeedle) return;
-    while ((node = walker.nextNode())) {
-        if (node.parentElement && node.parentElement.closest('.xr-claim')) continue;
-        const hay = node.nodeValue.replace(/\s+/g, ' ');
-        const idx = hay.indexOf(normNeedle);
-        if (idx < 0) continue;
-        // Map back from normalized offset to raw-text offset is
-        // imprecise when the raw text has weird whitespace. Cheap
-        // approximation: find the first run of characters in the raw
-        // string whose collapsed form matches the needle.
-        const raw = node.nodeValue;
-        const startRaw = rawIndexOf(raw, normNeedle);
-        if (startRaw < 0) continue;
-        const endRaw = startRaw + approxLength(raw, startRaw, normNeedle.length);
+    const virtualRoot = { textContent: idx.fullText };
+    // Build a lazy whitespace-collapsed shadow only if a fallback search needs it.
+    let collapsedCache = null;
+    const getCollapsed = () => {
+        if (collapsedCache) return collapsedCache;
+        const normChars = [];
+        const rawStarts = [];
+        const rawEnds = [];
+        let inWs = false;
+        const raw = idx.fullText;
+        for (let i = 0; i < raw.length; i++) {
+            const ch = raw[i];
+            if (/\s/.test(ch)) {
+                if (inWs) {
+                    rawEnds[rawEnds.length - 1] = i + 1;
+                } else {
+                    normChars.push(' ');
+                    rawStarts.push(i);
+                    rawEnds.push(i + 1);
+                    inWs = true;
+                }
+            } else {
+                normChars.push(ch);
+                rawStarts.push(i);
+                rawEnds.push(i + 1);
+                inWs = false;
+            }
+        }
+        collapsedCache = { text: normChars.join(''), rawStarts, rawEnds };
+        return collapsedCache;
+    };
+
+    const planned = [];
+    const usedRanges = [];
+    const overlaps = (s, e) => usedRanges.some(([us, ue]) => s < ue && e > us);
+
+    for (const claim of claims) {
+        if (planned.length >= MAX_CLAIM_MARKS) break;
+        if (!claim || !claim.text) continue;
+        let textStart = -1;
+        let textEnd = -1;
+
+        if (Array.isArray(claim.anchor) && claim.anchor.length > 0) {
+            const textOnly = claim.anchor.every((s) => !s || s.type === 'TextQuoteSelector' || s.type === 'TextPositionSelector' || s.type === 'FragmentSelector');
+            const resolved = resolveSelectors(claim.anchor, textOnly ? virtualRoot : container);
+            if (resolved && resolved.range && Number.isFinite(resolved.range.textStart) && Number.isFinite(resolved.range.textEnd)) {
+                textStart = resolved.range.textStart;
+                textEnd = resolved.range.textEnd;
+            }
+        }
+
+        if (textStart < 0 || textEnd <= textStart) {
+            const needle = String(claim.quote || claim.text || '').trim();
+            if (!needle) continue;
+            const exactIdx = idx.fullText.indexOf(needle);
+            if (exactIdx >= 0) {
+                textStart = exactIdx;
+                textEnd = exactIdx + needle.length;
+            } else {
+                const normNeedle = needle.replace(/\s+/g, ' ').trim();
+                if (!normNeedle) continue;
+                const col = getCollapsed();
+                const hit = col.text.indexOf(normNeedle);
+                if (hit >= 0) {
+                    textStart = col.rawStarts[hit];
+                    textEnd = col.rawEnds[hit + normNeedle.length - 1];
+                }
+            }
+        }
+
+        if (textStart < 0 || textEnd <= textStart || textEnd > idx.fullText.length) continue;
+        if (overlaps(textStart, textEnd)) continue;
+
+        const startSeg = findSegmentAt(idx.starts, idx.ends, textStart, false);
+        const endSeg = findSegmentAt(idx.starts, idx.ends, textEnd, true);
+        if (startSeg < 0 || endSeg < 0) continue;
+
+        // Skip spans already inside a claim mark or spanning across separate
+        // block elements (wrapping across <p> boundaries in contenteditable
+        // splits paragraphs and multiplies DOM nodes).
+        let blocked = false;
+        for (let s = startSeg; s <= endSeg; s++) {
+            if (idx.markedFlags[s]) { blocked = true; break; }
+        }
+        if (blocked) continue;
+        if (startSeg !== endSeg && nearestBlock(idx.nodes[startSeg], container) !== nearestBlock(idx.nodes[endSeg], container)) {
+            continue;
+        }
+
+        planned.push({
+            start: textStart,
+            end: textEnd,
+            startNode: idx.nodes[startSeg],
+            startOff: textStart - idx.starts[startSeg],
+            endNode: idx.nodes[endSeg],
+            endOff: textEnd - idx.starts[endSeg],
+            claim
+        });
+        usedRanges.push([textStart, textEnd]);
+    }
+
+    planned.sort((a, b) => b.start - a.start);
+    for (const m of planned) {
         const range = document.createRange();
         try {
-            range.setStart(node, startRaw);
-            range.setEnd(node, Math.min(endRaw, raw.length));
-            wrapRangeWithClaimMark(range, claim);
+            range.setStart(m.startNode, m.startOff);
+            range.setEnd(m.endNode, m.endOff);
+            wrapRangeWithClaimMark(range, m.claim);
         } catch (_) { /* ignore */ }
-        return;
     }
-}
-
-function rawIndexOf(raw, normalizedNeedle) {
-    const collapsed = raw.replace(/\s+/g, ' ');
-    const normIdx = collapsed.indexOf(normalizedNeedle);
-    if (normIdx < 0) return -1;
-    // Walk raw up to `normIdx` of non-leading-whitespace-collapsed characters.
-    let rawIdx = 0;
-    let collapsedIdx = 0;
-    while (rawIdx < raw.length && collapsedIdx < normIdx) {
-        const ch = raw[rawIdx];
-        const next = raw[rawIdx + 1];
-        if (/\s/.test(ch)) {
-            collapsedIdx++;
-            // Skip any contiguous whitespace that would've been collapsed.
-            while (rawIdx + 1 < raw.length && /\s/.test(next)) { rawIdx++; }
-        } else {
-            collapsedIdx++;
-        }
-        rawIdx++;
-    }
-    return rawIdx;
-}
-
-function approxLength(raw, startRaw, normalizedLen) {
-    // Expand from startRaw until the collapsed run length reaches normalizedLen.
-    let i = startRaw, collapsedCount = 0, inWs = false;
-    while (i < raw.length && collapsedCount < normalizedLen) {
-        if (/\s/.test(raw[i])) {
-            if (!inWs) { collapsedCount++; inWs = true; }
-        } else {
-            collapsedCount++;
-            inWs = false;
-        }
-        i++;
-    }
-    return i - startRaw;
 }
 
 function wrapRangeWithClaimMark(range, claim) {

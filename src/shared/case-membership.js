@@ -23,7 +23,7 @@
 import { Utils } from './utils.js';
 import { EntityModel } from './entity-model.js';
 import { ClaimModel } from './claim-model.js';
-import { listArticles, getArticle, saveArticle } from './archive-cache.js';
+import { listArticleSummaries, getArticle, saveArticle } from './archive-cache.js';
 
 /**
  * The url sets that already make an archive record a member of this
@@ -38,7 +38,7 @@ export async function memberUrlSets(caseEntityId, { articles: injectedArticles }
     const [entities, allClaims, articles] = await Promise.all([
         EntityModel.getAll(),
         ClaimModel.getAll(),
-        injectedArticles ? Promise.resolve(injectedArticles) : listArticles()
+        injectedArticles ? Promise.resolve(injectedArticles) : listArticleSummaries()
     ]);
     const family = await EntityModel.aliasFamily(caseEntityId, entities);
     const familyIds = new Set((family && family.ids && family.ids.length) ? family.ids : [caseEntityId]);
@@ -102,10 +102,8 @@ export function describeMembership(articles, { tagUrls, claimUrls }) {
  * "Add sources…" picker.
  */
 export async function listAddableArticles(caseEntityId) {
-    const [{ tagUrls, claimUrls }, articles] = await Promise.all([
-        memberUrlSets(caseEntityId),
-        listArticles()
-    ]);
+    const articles = await listArticleSummaries();
+    const { tagUrls, claimUrls } = await memberUrlSets(caseEntityId, { articles });
     const candidates = articles.filter((rec) => {
         if (!rec || !rec.url) return false;
         const url = Utils.normalizeUrl(rec.url);

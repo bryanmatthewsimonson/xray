@@ -130,3 +130,21 @@ test('queryRelays still dedups the same event across relays', async () => {
     assert.equal(out.byRelay[urlA].received, 1);
     assert.equal(out.byRelay[urlB].received, 1);
 });
+
+test('memory hygiene: idle relay sockets auto-close after IDLE_SOCKET_MS', async () => {
+    const prevIdle = NostrClient.IDLE_SOCKET_MS;
+    NostrClient.IDLE_SOCKET_MS = 25;
+    NostrClient.closeAll();
+    try {
+        const url = 'wss://fake.relay/idle-close';
+        FakeWebSocket.script.set(url, []);
+        const out = await NostrClient.queryRelays([url], { kinds: [1] }, 500);
+        assert.equal(out.events.length, 0);
+        assert.equal(NostrClient.connections.has(url), true, 'socket briefly reused immediately after query');
+        await new Promise((r) => setTimeout(r, 60));
+        assert.equal(NostrClient.connections.has(url), false, 'idle socket closed and removed from pool');
+    } finally {
+        NostrClient.IDLE_SOCKET_MS = prevIdle;
+        NostrClient.closeAll();
+    }
+});

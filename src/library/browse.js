@@ -6,7 +6,7 @@ import { articleText, colorSeed, createCoverRenderer, readingBody, showPictures,
 import { comparisons } from './comparison.js';
 import { publishedCandidate } from './claim-picker.js';
 import { mountReview } from './review.js';
-import { listArticles } from '../shared/archive-cache.js';
+import { listArticleSummaries } from '../shared/archive-cache.js';
 import { openLibrary, cachedPublications } from './database.js';
 import { currentSigner, refreshPublications } from './publications.js';
 import { researchData, projectContents, ENTRIES } from './projects.js';
@@ -146,7 +146,7 @@ export function mountBrowse() {
     };
     async function refreshLocal() {
         const request = ++captureLoad;
-        const records = await listArticles();
+        const records = await listArticleSummaries();
         if (request === captureLoad) local = deviceRows(records);
     }
     get('filter').onclick = () => {

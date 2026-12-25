@@ -43,7 +43,7 @@ import { runEntityAudit } from './entity-audit.js';
 import { wireOverlayFocus } from './overlay-focus.js';
 import { assembleEntityDossier } from '../shared/entity-dossier.js';
 import { Storage } from '../shared/storage.js';
-import { listArticles } from '../shared/archive-cache.js';
+import { listArticleSummaries } from '../shared/archive-cache.js';
 import { listAddableArticles, addArticlesToCase } from '../shared/case-membership.js';
 import { getCaseBrief } from '../shared/audit/audit-cache.js';
 import { escapeHtml, fmtRelative, hostOf } from './format.js';
@@ -1901,7 +1901,7 @@ async function renderHealth() {
     const [entities, accounts, archiveRecords, dismissals] = await Promise.all([
         EntityModel.getAll(),
         Storage.platformAccounts.getAll(),
-        listArticles().catch(() => []),
+        listArticleSummaries().catch(() => []),
         DedupeDismissals.getAll()
     ]);
     // Archive records nest the refs under `.article.entities`; the

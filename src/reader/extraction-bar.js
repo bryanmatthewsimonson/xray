@@ -105,8 +105,18 @@ export function renderExtractionBar(record, { priorRuns = 0, coverage = {} } = {
         ${!triaged(a) && isCovered(a) ? '<div class="xr-extract__status">already covered by a captured claim</div>' : ''}
       </div>`).join('');
 
+    const OPEN_INLINE_CAP = 50;
+    const openHead = open.length > OPEN_INLINE_CAP ? open.slice(0, OPEN_INLINE_CAP) : open;
+    const openRest = open.length > OPEN_INLINE_CAP ? open.slice(OPEN_INLINE_CAP) : [];
+    const openOverflow = openRest.length ? `
+      <details class="xr-extract__more">
+        <summary>Show ${openRest.length} more open proposal${openRest.length === 1 ? '' : 's'}</summary>
+        <div class="xr-extract__list">${rows(openRest)}</div>
+      </details>` : '';
+
     const openBlock = open.length ? `
-      <div class="xr-extract__list">${rows(open)}</div>
+      <div class="xr-extract__list">${rows(openHead)}</div>
+      ${openOverflow}
       <div class="xr-extract__hint">Accept these as claims (or dismiss them) in the portal's case dashboard — "Claim proposals" there mints a claim with the case attached.</div>` : '';
 
     const settled = accepted.concat(dismissed).concat(covered);

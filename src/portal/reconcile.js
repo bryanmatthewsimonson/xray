@@ -28,7 +28,7 @@ import { EntityModel } from '../shared/entity-model.js';
 import { ForensicModel } from '../shared/forensic-model.js';
 import { VerdictModel } from '../shared/truth-adjudication-model.js';
 import { IntegrityModel } from '../shared/integrity-model.js';
-import { listArticles } from '../shared/archive-cache.js';
+import { listArticleSummaries } from '../shared/archive-cache.js';
 import { listRuns, listPredictions, listResolutions } from '../shared/audit/audit-cache.js';
 import {
     deriveModuleResultDTag, deriveAggregateAuditDTag
@@ -56,7 +56,7 @@ const isCoord = (ref) => typeof ref === 'string' && ref.startsWith('30040:');
  *        where the signer's pubkey wasn't recorded locally
  * @returns {Promise<Array<{source, localId, label, publishedAt, publishedEventId, addrs}>>}
  */
-export async function loadLocalLedger({ pubkeys = [] } = {}) {
+export async function loadLocalLedger({ pubkeys = [], articles: preloadedArticles = null } = {}) {
     const entries = [];
 
     try {
@@ -149,7 +149,7 @@ export async function loadLocalLedger({ pubkeys = [] } = {}) {
     } catch (err) { Utils.error('Reconcile: entity ledger scan failed', err); }
 
     try {
-        const articles = await listArticles();
+        const articles = Array.isArray(preloadedArticles) ? preloadedArticles : await listArticleSummaries();
         for (const rec of (articles || [])) {
             if (!rec || !rec.publishedToRelay || !rec.publishedEventId) continue;
             // The archive's urlHash hashes the NORMALIZED url, but the
@@ -385,7 +385,7 @@ const isForeignIncorporated = (r) => Boolean(r && typeof r.suggested_by === 'str
  * local records already confirmed present on the relays despite missing
  * a local publish stamp.
  */
-export async function listLocalArtifacts({ items: relayItems = [] } = {}) {
+export async function listLocalArtifacts({ items: relayItems = [], articles: preloadedArticles = null } = {}) {
     const items = [];
     const push = (type, id, label, url, created, record) =>
         items.push({ type, id, label: label || '', url: url || null, created: created || 0, record });
@@ -437,7 +437,8 @@ export async function listLocalArtifacts({ items: relayItems = [] } = {}) {
         }
     } catch (_) { /* listed as none */ }
     try {
-        for (const r of (await listArticles() || [])) {
+        const archiveRows = Array.isArray(preloadedArticles) ? preloadedArticles : await listArticleSummaries();
+        for (const r of (archiveRows || [])) {
             if (r && (!r.publishedToRelay || !r.publishedEventId)) {
                 const normUrl = r.url ? Utils.normalizeUrl(r.url) : null;
                 const normCap = r.captureUrl ? Utils.normalizeUrl(r.captureUrl) : null;

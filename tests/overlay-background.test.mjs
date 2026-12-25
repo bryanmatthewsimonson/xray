@@ -427,3 +427,36 @@ test('REGRESSION (real defaultIo): lookup and card succeed against real models (
     assert.equal(cardRes.ok, true);
     assert.equal(cardRes.items.length, 3);
 });
+
+test('memory hygiene: pullCache is LRU-capped so browsing many pages cannot grow unboundedly', async () => {
+    const io = makeMockIo({
+        queryRelays: async () => ({ events: [], relaysAnswered: 1, relaysFailed: 0 })
+    });
+
+    // Pull 45 distinct pages (cap is 40).
+    for (let i = 0; i < 45; i++) {
+        const u = `https://example.com/page-${i}`;
+        const res = await handleOverlayMessage(
+            { type: 'xray:overlay:pull', url: u, ring: 'network' },
+            cardSender(u),
+            io
+        );
+        assert.equal(res.ok, true);
+    }
+
+    // Recent page (#44) is still cached: card sees networkChecked === true.
+    const recentCard = await handleOverlayMessage(
+        { type: 'xray:overlay:card', url: 'https://example.com/page-44' },
+        cardSender('https://example.com/page-44'),
+        io
+    );
+    assert.equal(recentCard.absence.networkChecked, true, 'recent URL stays in bounded pullCache');
+
+    // Oldest page (#0) was evicted: card sees networkChecked === false.
+    const evictedCard = await handleOverlayMessage(
+        { type: 'xray:overlay:card', url: 'https://example.com/page-0' },
+        cardSender('https://example.com/page-0'),
+        io
+    );
+    assert.equal(evictedCard.absence.networkChecked, false, 'oldest URL evicted from bounded pullCache');
+});
