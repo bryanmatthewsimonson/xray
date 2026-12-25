@@ -37,7 +37,7 @@ globalThis.chrome = {
 };
 
 const {
-    collectCaseDossierData, buildCaseDossier, assembleCaseDossier, caseScopeQuestion
+    collectCaseDossierData, buildCaseDossier, assembleCaseDossier, caseScopeQuestion, collectForensicBridge
 } = await import('../src/shared/case-dossier.js');
 const { EntityModel } = await import('../src/shared/entity-model.js');
 const { ClaimModel } = await import('../src/shared/claim-model.js');
@@ -381,6 +381,27 @@ test('case-dossier: links.dependencies follows a chain through out-of-orbit clai
     assert.ok(data.links.dependencies.some((l) => l.source_ref === y.id && l.target_ref === x.id), 'the no-orbit-endpoint link rides along');
     const ids = data.links.dependencies.map((l) => l.id);
     assert.deepEqual(ids, [...ids].sort());
+});
+
+test('forensic bridge reads once and preserves match priority, chronology and per-entity deduplication', async (t) => {
+    resetState();
+    _stateStore.set('behavioral_findings', JSON.stringify({
+        newer: { id: 'newer', subject_ref: { pubkey: PUBKEY_F }, created: 20 },
+        older: { id: 'older', subject_ref: { pubkey: PUBKEY_F }, created: 10 },
+        named: { id: 'named', subject_ref: { label: 'Alice' }, created: 5 }
+    }));
+    const get = t.mock.method(globalThis.chrome.storage.local, 'get');
+    const rows = await collectForensicBridge([
+        { id: 'a', name: ' ALICE ', keypair: { pubkey: PUBKEY_F } },
+        { id: 'b', foreign_pubkey: PUBKEY_F },
+        { id: 'c', name: 'Unmatched' },
+        { id: 'case', name: 'Case' }
+    ], { a: { pubkey: PUBKEY_F.toUpperCase() } }, { excludeId: 'case' });
+    assert.equal(get.mock.callCount(), 1);
+    assert.deepEqual(rows.map(r => [r.entity_id, r.matched_via, r.finding && r.finding.id]), [
+        ['a', 'caller', 'older'], ['a', 'caller', 'newer'], ['a', 'label', 'named'],
+        ['b', 'pubkey', 'older'], ['b', 'pubkey', 'newer'], ['c', null, null]
+    ]);
 });
 
 test('case-dossier: integrity heads join by orbit entity; forensic bridge stamps matched_via', async () => {

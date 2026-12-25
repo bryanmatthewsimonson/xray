@@ -214,13 +214,46 @@ function extractOutboundUrls(article, rawBody, selfUrl) {
     return [...seen].slice(0, 40);
 }
 
-function resolveTimeRangeForSpan(timeMap, charStart, charEnd, fallbackText) {
-    if (Array.isArray(timeMap) && timeMap.length > 0 && Number.isFinite(charStart)) {
-        const hits = timeMap.filter((e) => e && Number.isFinite(e.start) && Number.isFinite(e.end)
-            && e.end > charStart && e.start < Math.max(charEnd, charStart + 1));
-        if (hits.length > 0) {
-            const first = hits[0];
-            const last = hits[hits.length - 1];
+// Check once per article. Binary search needs monotone ends, and stopping
+// at the right edge needs monotone starts. Imported maps may lack either.
+function isOrderedTimeMap(timeMap) {
+    let prev = null;
+    for (const entry of timeMap) {
+        if (!entry || !Number.isFinite(entry.start) || !Number.isFinite(entry.end)) return false;
+        if (prev && (entry.start < prev.start || entry.end < prev.end)) return false;
+        prev = entry;
+    }
+    return true;
+}
+
+function resolveTimeRangeForSpan(timeMap, ordered, charStart, charEnd, fallbackText) {
+    if (timeMap && timeMap.length && Number.isFinite(charStart)) {
+        const end = Math.max(charEnd, charStart + 1);
+        let lo = 0;
+        if (ordered) {
+            // First entry whose exclusive end is past the span's start.
+            let hi = timeMap.length;
+            while (lo < hi) {
+                const mid = Math.floor((lo + hi) / 2);
+                if (timeMap[mid].end <= charStart) lo = mid + 1;
+                else hi = mid;
+            }
+        }
+        let first = null;
+        let last = null;
+        for (let i = lo; i < timeMap.length; i++) {
+            const entry = timeMap[i];
+            if (ordered) {
+                if (entry.start >= end) break;
+            } else {
+                // Keep the original first/last match order even on irregular maps.
+                if (!entry || !Number.isFinite(entry.start) || !Number.isFinite(entry.end)
+                    || entry.end <= charStart || entry.start >= end) continue;
+            }
+            first ||= entry;
+            last = entry;
+        }
+        if (first) {
             const startSec = Number.isFinite(first.startSec) ? first.startSec : null;
             const endSec = Number.isFinite(last.endSec) ? last.endSec : startSec;
             if (startSec !== null) return { startSec, endSec };
@@ -399,6 +432,7 @@ export function chunkArticleRecord(rec, { entitiesById = {}, sponsorSegments = n
     const beats = extractCanonicalBeats(art.keywords);
     const outboundUrls = extractOutboundUrls(art, rawBody, url);
     const timeMap = Array.isArray(art.timeMap) ? art.timeMap : null;
+    const ordered = timeMap && isOrderedTimeMap(timeMap);
     const mediaArchive = Array.isArray(art.mediaArchive) ? art.mediaArchive : [];
     const playableMedia = mediaArchive.find((m) => m && (m.url || m.sha256) && /^(video|audio)\//.test(m.mime || m.type || ''));
     const hasMedia = mediaArchive.length > 0;
@@ -411,7 +445,7 @@ export function chunkArticleRecord(rec, { entitiesById = {}, sponsorSegments = n
     const parsedBlocks = parseMarkdownBlocks(rawBody);
     const rawBlocks = (sponsors && sponsors.length > 0)
         ? parsedBlocks.filter((b) => {
-            const { startSec } = resolveTimeRangeForSpan(timeMap, b.start, b.end, b.text);
+            const { startSec } = resolveTimeRangeForSpan(timeMap, ordered, b.start, b.end, b.text);
             return startSec === null || !matchingSponsorSegment(startSec, sponsors);
         })
         : parsedBlocks;
@@ -468,7 +502,7 @@ export function chunkArticleRecord(rec, { entitiesById = {}, sponsorSegments = n
 
     const chunks = capped.map((g, idx) => {
         const text = g.texts.join('\n\n');
-        const { startSec, endSec } = resolveTimeRangeForSpan(timeMap, g.start, g.end, text);
+        const { startSec, endSec } = resolveTimeRangeForSpan(timeMap, ordered, g.start, g.end, text);
         return buildChunkPayload({
             chunkId: `${docId}#${idx}`,
             docId,

@@ -680,7 +680,7 @@ test('predecessor nostr-article-capture v1–v4 pull: capturer #p articles, inli
     assert.equal(accts['pacct_legacy001'].platform, 'substack');
 });
 
-test('multi-key same-URL pull prefers newest capture in archive-cache regardless of arrival order', async () => {
+test('multi-key same-URL pull prefers newest capture in archive-cache regardless of arrival order', async (t) => {
     await resetAll();
     const nacPriv = Crypto.generatePrivateKey();
     const nacPub = Crypto.getPublicKey(nacPriv);
@@ -728,4 +728,16 @@ test('multi-key same-URL pull prefers newest capture in archive-cache regardless
     assert.equal(saved.article.title, 'Newer X-Ray Title', 'newest capture won in local archive-cache');
     const journal = await journalListAll();
     assert.equal(journal.length, 2, 'both signed events preserved verbatim in journal');
+
+    // A repeat preview needs only primary keys, even for multiple editions.
+    const readRows = t.mock.method(globalThis.IDBObjectStore.prototype, 'getAll');
+    const readKeys = t.mock.method(globalThis.IDBObjectStore.prototype, 'getAllKeys');
+    const repeat = await planRelayPull(records);
+    assert.equal(repeat.articles.alreadyLocal, 2);
+    assert.equal(repeat.articles.newLocal, 0);
+    assert.equal(repeat.journal.alreadyInJournal, 2);
+    const stores = spy => spy.mock.calls.map(call => call.this.name)
+        .filter(name => name === 'articles' || name === 'published_events').sort();
+    assert.deepEqual(stores(readRows), []);
+    assert.deepEqual(stores(readKeys), ['articles', 'published_events']);
 });
