@@ -22,11 +22,16 @@ const {
     _resetCircleIndexForTests
 } = await import('../src/shared/context/circle-index.js');
 const {
+    HOP1_NIP73_KINDS,
     isSafeForLiveDiscovery,
+    safeLiveDiscoveryCandidates,
+    isArticleSnapshotOfUrls,
     buildUrlLookupFilters,
     buildGraphJoinFilters,
     pullPageFromRelays
 } = await import('../src/shared/context/relay-pull.js');
+const { discoveryUrlCandidates } = await import('../src/shared/context/anchor-resolve.js');
+const { EventBuilder } = await import('../src/shared/event-builder.js');
 const {
     parseNip51FollowSetEvent,
     parseFollowPackInput
@@ -280,4 +285,155 @@ test('follow-packs.js parses plain npub lines with labels, JSON lists, and NIP-5
     }));
     assert.equal(viaGeneric.title, 'Pack');
     assert.equal(viaGeneric.entries[0].pubkey, PK_ALICE);
+});
+
+test('PR #2a P0 SECURITY (B1 + D2): blocks encoded query wrappers, AMP, 8-digit archive.ph, exhausted nesting, blocked alias expansion, and IDN/trailing-dot rules while admitting public mirrors', () => {
+    const blockedUrls = [
+        'https://12ft.io/proxy?q=https%3A%2F%2Flocalhost%2Fsample',
+        'https://12ft.io/proxy?q=https%3A%2F%2F%5B%3A%3A1%5D%2Fsample',
+        'https://12ft.io/proxy?q=',
+        'https://12ft.io/https%3A%2F%2Flocalhost%2Fsample',
+        'https://example-com.cdn.ampproject.org/c/s/localhost/secret',
+        'https://example-com.cdn.ampproject.org/c/example.com/insecure-http',
+        'https://archive.ph/20250101/https://localhost/admin',
+        'https://web.archive.org/web/20250101000000/https://docs.google.com/document/d/secret',
+        'https://web.archive.org/web/20250101000000/https://localhost/admin',
+        'https://webcache.googleusercontent.com/search?q=cache:docs.google.com/document/d/1',
+        // Four nested Wayback wrappers exceed MAX_WRAPPER_DEPTH and MUST fail closed
+        'https://web.archive.org/web/20250101/https://web.archive.org/web/20250102/https://web.archive.org/web/20250103/https://web.archive.org/web/20250104/https://example.com/deep'
+    ];
+    for (const u of blockedUrls) {
+        assert.equal(isSafeForLiveDiscovery(u), false, `Tier 2 gate must reject ${u}`);
+        assert.deepEqual(safeLiveDiscoveryCandidates(u), [], `safeLiveDiscoveryCandidates must return [] for ${u}`);
+    }
+
+    // Public mirror & direct controls stay green
+    for (const allowed of [
+        'https://web.archive.org/web/20250101000000/https://example.com/public-story',
+        'https://archive.ph/AbC12',
+        'https://12ft.io/proxy?q=https%3A%2F%2Fexample.com%2Farticle',
+        'https://ghostarchive.org/varchive/dQw4w9WgXcQ'
+    ]) {
+        assert.equal(isSafeForLiveDiscovery(allowed), true, `public mirror control must remain allowed: ${allowed}`);
+    }
+
+    // Blocked raw alias MUST NOT expand to unblocked apex (`www.private.example` blocked -> never emit `private.example`)
+    const fromBlockedAlias = safeLiveDiscoveryCandidates('https://example.com/public', ['www.private.example'], {
+        rawAliases: ['https://www.private.example/sample', 'https://partner.example.org/mirror#sec']
+    });
+    assert.ok(fromBlockedAlias.includes('https://example.com/public'));
+    assert.ok(fromBlockedAlias.includes('https://partner.example.org/mirror'));
+    assert.equal(fromBlockedAlias.some((u) => u.includes('private.example')), false, 'blocked www. alias must NOT expand to unblocked apex');
+
+    // D2: Unicode IDN & trailing DNS dot normalization
+    assert.equal(isSafeForLiveDiscovery('https://bücher.example/private', ['bücher.example']), false);
+    assert.equal(isSafeForLiveDiscovery('https://sub.bücher.example/private', ['*.bücher.example.']), false);
+    assert.equal(isSafeForLiveDiscovery('https://example.org/private', ['example.org.']), false);
+});
+
+test('PR #2a P1 (B5): exact publisher YouTube wire i tag round-trips through discoveryUrlCandidates and buildUrlLookupFilters', async () => {
+    const rawYt = 'https://youtu.be/abcdef12345?t=95';
+    const artEv = await EventBuilder.buildArticleEvent({
+        url: rawYt,
+        title: 'YouTube Talk',
+        markdown: 'Body text',
+        content: 'Body text'
+    }, [], PK_ALICE);
+    const wireWebI = artEv.tags.find((t) => t[0] === 'i' && /^https?:\/\//.test(t[1] || ''))[1];
+    assert.equal(wireWebI, rawYt, 'publisher emits exact fragment-free YouTube short URL in i');
+
+    const filters = buildUrlLookupFilters(discoveryUrlCandidates(rawYt));
+    assert.equal(filters.length, 2);
+    for (const k of [30023, 30040, 30062, 30072, 30073]) {
+        assert.ok(HOP1_NIP73_KINDS.includes(k));
+        assert.ok(filters[1].kinds.includes(k));
+    }
+    assert.ok(filters[1]['#i'].includes(wireWebI), '#i filter must include exact publisher YouTube wire i');
+    assert.ok(filters[1]['#i'].includes('https://www.youtube.com/watch?v=abcdef12345'), '#i filter must also include canonical watch URL');
+    assert.ok(filters[1]['#i'].every((u) => !u.includes('#')), '#i filter must be strictly fragment-free');
+});
+
+test('PR #2a P0 (B2 + Hop-2 overfetch + D5): conflicting r/i, outbound-link 30023, rebuttal 30023, synthetic 30023, and non-atom kinds never seed Hop-2 #x; partial filter rejection survives', async () => {
+    const targetUrl = 'https://example.com/target-b';
+    const otherUrl = 'https://other.example.org/article-a';
+    const targetSet = new Set(discoveryUrlCandidates(targetUrl));
+
+    // Real outbound-link 30023 built with `links[].url` (verify secondary r tag is actually emitted!)
+    const citingEv = await EventBuilder.buildArticleEvent({
+        url: otherUrl,
+        title: 'Roundup Citing Target',
+        markdown: 'See link.',
+        content: 'See link.',
+        links: [{ url: targetUrl, title: 'Target' }]
+    }, [], PK_ALICE);
+    citingEv.id = 'ev_citing_real';
+    assert.ok(citingEv.tags.filter((t) => t[0] === 'r').some((t) => t[1] === targetUrl), 'sanity: builder emitted secondary outbound r tag');
+    assert.equal(isArticleSnapshotOfUrls(citingEv, targetSet), false, 'outbound-link 30023 must NOT match as snapshot');
+
+    const conflictHash = '5'.repeat(64);
+    const overfetchHash = '6'.repeat(64);
+    const validHash = '7'.repeat(64);
+
+    const conflicting30023 = {
+        id: 'ev_conflict_30023', kind: 30023, pubkey: PK_ALICE, created_at: 200,
+        tags: [['d', 'a'], ['r', otherUrl], ['i', targetUrl], ['x', conflictHash]],
+        content: 'Body of A'
+    };
+    const conflicting30040 = {
+        id: 'ev_conflict_30040', kind: 30040, pubkey: PK_ALICE, created_at: 201,
+        tags: [['d', 'c_a'], ['r', otherUrl], ['i', targetUrl], ['x', conflictHash]],
+        content: 'Claim of A'
+    };
+    const rebut30023 = {
+        id: 'ev_rebut', kind: 30023, pubkey: PK_ALICE, created_at: 202,
+        tags: [['d', 'reb'], ['r', otherUrl], ['responds-to', targetUrl, 'rebuts'], ['x', overfetchHash]],
+        content: 'Rebuttal'
+    };
+    const synthetic30023 = {
+        id: 'ev_synth', kind: 30023, pubkey: PK_ALICE, created_at: 203,
+        tags: [['d', 'xray-brief:1'], ['t', 'xray-case-brief'], ['r', targetUrl], ['x', overfetchHash]],
+        content: 'Brief'
+    };
+    // Non-article-seeding kinds carrying raw `x` must NOT trigger extra Hop-2 `#x` overfetch
+    const link30055 = {
+        id: 'ev_55', kind: 30055, pubkey: PK_ALICE, created_at: 204,
+        tags: [['d', 'l1'], ['r', targetUrl], ['r', otherUrl], ['x', overfetchHash]],
+        content: '{}'
+    };
+    const finding30062 = {
+        id: 'ev_62', kind: 30062, pubkey: PK_ALICE, created_at: 205,
+        tags: [['d', 'f1'], ['r', targetUrl], ['maneuver', 'evasion'], ['x', overfetchHash]],
+        content: 'Note'
+    };
+    const audit30056 = {
+        id: 'ev_56', kind: 30056, pubkey: PK_ALICE, created_at: 206,
+        tags: [['d', 'a1'], ['r', targetUrl], ['x', overfetchHash]],
+        content: '{}'
+    };
+    const validClaim30040 = {
+        id: 'ev_valid_claim', kind: 30040, pubkey: PK_ALICE, created_at: 207,
+        tags: [['d', 'c_target'], ['r', targetUrl], ['x', validHash]],
+        content: 'Valid target claim'
+    };
+
+    const seenHop2Hashes = [];
+    const pulled = await pullPageFromRelays({
+        url: targetUrl,
+        ring: 'everyone',
+        configuredRelays: ['wss://relay.example.com'],
+        queryRelays: async (filter) => {
+            if (filter['#x']) seenHop2Hashes.push(...filter['#x']);
+            if (filter['#i']) throw new Error('simulated single-filter rejection');
+            if (filter['#r']) {
+                return {
+                    events: [citingEv, conflicting30023, conflicting30040, rebut30023, synthetic30023, link30055, finding30062, audit30056, validClaim30040],
+                    relaysAnswered: 1,
+                    relaysFailed: 0
+                };
+            }
+            return { events: [], relaysAnswered: 1, relaysFailed: 0 };
+        }
+    });
+    assert.deepEqual(seenHop2Hashes, [validHash], 'ONLY verified page-matched snapshot/atom hashes may seed Hop-2 #x');
+    assert.ok(pulled.events.some((e) => e.id === 'ev_valid_claim'), 'surviving filter preserved when sibling filter rejects (D5)');
 });

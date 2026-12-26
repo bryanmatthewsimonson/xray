@@ -25,6 +25,7 @@ import { Crypto } from './crypto.js';
 import { Utils } from './utils.js';
 import { loadAliasMap, resolveWithMap } from './url-aliases.js';
 import { isValidSuggestedBy } from './assessment-taxonomy.js';
+import { resolveEventWebIdentity } from './context/anchor-resolve.js';
 
 // ------------------------------------------------------------------
 // Enums — retained for rendering legacy + foreign (others') claims that
@@ -111,7 +112,7 @@ export function parseClaimEvent(event) {
         about,
         source:      first('source') || first('claimant') || '',
         isKey:       first('key') === 'true' || first('crux') === 'true',
-        url:         first('r') || '',
+        url:         resolveEventWebIdentity(event).primaryUrl || first('r') || '',
         title:       first('title') || '',
         quote:       first('quote') || '',
         anchor,

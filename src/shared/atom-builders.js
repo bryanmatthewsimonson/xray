@@ -28,6 +28,7 @@ import {
     isValidSpecificity
 } from './question-model.js';
 import { normalizeBeat } from './audit/beats.js';
+import { resolveEventWebIdentity } from './context/anchor-resolve.js';
 
 export const KIND_QUESTION = 30072;
 export const KIND_QUOTE = 30073;
@@ -180,7 +181,7 @@ export function buildQuoteEvent(quote, { userPubkey = '', entitiesById = {}, cre
 export function parseQuoteEvent(event) {
     if (!event || event.kind !== KIND_QUOTE) return null;
     const tags = Array.isArray(event.tags) ? event.tags : [];
-    const url = normalizeUrl(firstTag(tags, 'r') || firstTag(tags, 'i'));
+    const url = normalizeUrl(resolveEventWebIdentity(event).primaryUrl);
     if (!url) return null;
 
     let payload = {};
@@ -370,7 +371,7 @@ export function buildQuestionEvent(question, { userPubkey = '', entitiesById = {
 export function parseQuestionEvent(event) {
     if (!event || event.kind !== KIND_QUESTION) return null;
     const tags = Array.isArray(event.tags) ? event.tags : [];
-    const url = normalizeUrl(firstTag(tags, 'r') || firstTag(tags, 'i'));
+    const url = normalizeUrl(resolveEventWebIdentity(event).primaryUrl);
     if (!url) return null;
 
     let payload = {};

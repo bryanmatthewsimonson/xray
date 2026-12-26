@@ -250,6 +250,40 @@ function unwrapMirror(url) {
 }
 
 /**
+ * Raw single-step mirror inspection BEFORE `isPlausibleOriginal` filtering.
+ * Returns `null` for non-mirror hosts; otherwise `{ family, target, hasWrapperPath }`
+ * so Tier 2 live discovery can inspect unsafe embedded targets (e.g. `localhost`,
+ * IPv6, `http://`, blocked domains) and fail closed on unresolved proxy routes
+ * while still admitting opaque public snapshots (`archive.ph/AbC12`).
+ */
+export function extractRawMirrorTarget(url) {
+    if (typeof url !== 'string' || !url) return null;
+    const host = hostOf(url);
+    if (!host) return null;
+    for (const rule of MIRROR_RULES) {
+        if (!rule.match(host)) continue;
+        const target = rule.extract(url);
+        let hasWrapperPath = target !== null;
+        if (!hasWrapperPath) {
+            try {
+                const u = new URL(url);
+                if (rule.name === 'wayback') hasWrapperPath = /^\/web\//i.test(u.pathname);
+                else if (rule.name === '12ft') hasWrapperPath = u.pathname === '/proxy' || u.pathname.length > 1;
+                else if (rule.name === 'google-cache') hasWrapperPath = /^\/search/i.test(u.pathname);
+                else if (rule.name === 'amp-cache') hasWrapperPath = /^\/[cv]\//i.test(u.pathname);
+                else if (rule.name === 'archive.today') {
+                    hasWrapperPath = /^\/(?:newest|oldest|\d{4,14}|\d{4}\.\d{2}\.\d{2}-\d{6})\//i.test(u.pathname);
+                }
+            } catch (_) {
+                hasWrapperPath = true;
+            }
+        }
+        return { family: rule.name, target, hasWrapperPath };
+    }
+    return null;
+}
+
+/**
  * Canonicalize a RECOVERED original before it becomes identity: an
  * original embedded in an archive path can itself be a rendering
  * variant (web.archive.org/web/<ts>/https://arxiv.org/pdf/X) or

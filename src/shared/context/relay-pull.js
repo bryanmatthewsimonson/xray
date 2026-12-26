@@ -18,17 +18,31 @@
 
 import { dedupeReplaceable } from '../nostr-events.js';
 import { widenRelays } from '../network-feed.js';
-import { canonicalUrlCandidates } from './anchor-resolve.js';
+import { extractRawMirrorTarget } from '../url-identity.js';
+import { CASE_BRIEF_MARKER } from '../corpus-publish.js';
+import { ENTITY_PAGE_MARKER } from '../entity-page-publish.js';
+import {
+    exactWebDiscoveryKey,
+    discoveryUrlKey,
+    discoveryUrlCandidates,
+    eventMatchesPageUrls
+} from './anchor-resolve.js';
 
 export const HOP1_URL_KINDS = Object.freeze([
     30023, 30040, 30054, 30055,
-    30056, 30057, 30062, 30063, 30064, 1985
+    30056, 30057, 30062, 30063, 30064, 30072, 30073, 1985
 ]);
-export const HOP2_HASH_KINDS = Object.freeze([30056, 30057, 30058, 30068, 30070]);
+export const HOP1_NIP73_KINDS = Object.freeze([
+    30023, 30040, 30054, 30055,
+    30056, 30057, 30062, 30063, 30064, 30072, 30073
+]);
+export const HOP2_HASH_KINDS = Object.freeze([30056, 30057, 30058, 30068, 30070, 30072, 30073]);
 export const HOP2_CLAIM_KINDS = Object.freeze([30054, 30055, 30061, 30063, 30064, 1985]);
 
 const HEX64_RE = /^[0-9a-f]{64}$/i;
 const COORD_30040_RE = /^30040:([0-9a-f]{64}):(.+)$/i;
+const MAX_WRAPPER_DEPTH = 3;
+const HASH_SEED_ATOM_KINDS = new Set([30040, 30072, 30073]);
 
 // Default sensitive host suffixes never auto-queried in Tier 2 Live Discovery.
 export const DEFAULT_DISCOVERY_BLOCKLIST = Object.freeze([
@@ -66,29 +80,103 @@ function isPrivateOrLocalIp(host) {
     return false;
 }
 
+function normalizeBlocklistHost(raw) {
+    const cleaned = String(raw || '').trim().toLowerCase().replace(/^\*\./, '').replace(/\.+$/, '');
+    if (!cleaned) return '';
+    try {
+        return new URL(`https://${cleaned}`).hostname.toLowerCase().replace(/\.+$/, '');
+    } catch (_) {
+        return cleaned;
+    }
+}
+
+function decodeEmbeddedTarget(rawTarget) {
+    let cur = String(rawTarget || '').trim();
+    for (let i = 0; i < 2; i++) {
+        if (!/^https?%3a/i.test(cur)) break;
+        try { cur = decodeURIComponent(cur); } catch (_) { break; }
+    }
+    if (!cur) return '';
+    if (!/^[a-z][a-z0-9+.-]*:/i.test(cur)) cur = `https://${cur.replace(/^\/+/, '')}`;
+    return cur;
+}
+
 /**
  * Tier 2 opt-in Live Open-Web Discovery URL safety gate.
  * Strictly admits public `https://` pages without embedded credentials,
- * non-local hosts, and outside the default + user-configured blocklist.
+ * non-local hosts, outside the default + user-configured blocklist (IDN and
+ * trailing-dot normalized), and recursively validates every mirror/proxy
+ * wrapper layer (failing closed on unresolved targets or exhausted depth).
  */
-export function isSafeForLiveDiscovery(rawUrl, userBlocklist = []) {
+export function isSafeForLiveDiscovery(rawUrl, userBlocklist = [], _depth = 0) {
     if (typeof rawUrl !== 'string' || !rawUrl) return false;
     let u;
     try { u = new URL(rawUrl); } catch (_) { return false; }
     if (u.protocol !== 'https:') return false;
     if (u.username || u.password) return false;
-    const host = u.hostname.toLowerCase().replace(/\.$/, '');
+    const host = u.hostname.toLowerCase().replace(/\.+$/, '');
     if (!host || !host.includes('.')) return false;
     if (isPrivateOrLocalIp(host)) return false;
     if (/\.(?:local|internal|lan|home|arpa|onion)$/i.test(host)) return false;
 
     const blocked = [...DEFAULT_DISCOVERY_BLOCKLIST, ...(Array.isArray(userBlocklist) ? userBlocklist : [])];
     for (const raw of blocked) {
-        const entry = String(raw || '').trim().toLowerCase().replace(/^\*\./, '');
+        const entry = normalizeBlocklistHost(raw);
         if (!entry) continue;
         if (host === entry || host.endsWith('.' + entry)) return false;
     }
+
+    const mirrorInfo = extractRawMirrorTarget(rawUrl);
+    if (mirrorInfo) {
+        if (mirrorInfo.hasWrapperPath) {
+            if (_depth >= MAX_WRAPPER_DEPTH) return false;
+            if (!mirrorInfo.target) return false;
+            const innerUrl = decodeEmbeddedTarget(mirrorInfo.target);
+            if (!innerUrl || innerUrl === rawUrl) return false;
+            if (!isSafeForLiveDiscovery(innerUrl, userBlocklist, _depth + 1)) return false;
+        }
+    }
     return true;
+}
+
+/**
+ * Build Tier 2 Live Discovery candidates where the base URL, optional
+ * `canonicalHref`, and EVERY raw alias are validated BEFORE expansion, and
+ * every derived output is re-validated after expansion. Never transmits an
+ * unchecked or alias-leaked URL to a relay.
+ */
+export function safeLiveDiscoveryCandidates(url, userBlocklist = [], {
+    canonicalHref = null,
+    includeWwwToggle = true,
+    rawAliases = [],
+    extraCandidates = []
+} = {}) {
+    if (!isSafeForLiveDiscovery(url, userBlocklist)) return [];
+    let safeCanonical = null;
+    if (typeof canonicalHref === 'string' && canonicalHref) {
+        try {
+            const resolved = new URL(canonicalHref, url).href;
+            if (isSafeForLiveDiscovery(resolved, userBlocklist)) safeCanonical = resolved;
+        } catch (_) { /* ignore */ }
+    }
+    const out = [];
+    const pushSafe = (cand) => {
+        if (!cand || out.includes(cand)) return;
+        if (isSafeForLiveDiscovery(cand, userBlocklist)) out.push(cand);
+    };
+    for (const c of discoveryUrlCandidates(url, { canonicalHref: safeCanonical, includeWwwToggle })) {
+        pushSafe(c);
+    }
+    for (const rawAlias of Array.isArray(rawAliases) ? rawAliases : []) {
+        if (!isSafeForLiveDiscovery(rawAlias, userBlocklist)) continue;
+        for (const c of discoveryUrlCandidates(rawAlias, { includeWwwToggle })) pushSafe(c);
+    }
+    for (const rawExtra of Array.isArray(extraCandidates) ? extraCandidates : []) {
+        if (!isSafeForLiveDiscovery(rawExtra, userBlocklist)) continue;
+        pushSafe(exactWebDiscoveryKey(rawExtra));
+        pushSafe(discoveryUrlKey(rawExtra));
+    }
+    return out;
 }
 
 // ------------------------------------------------------------------
@@ -96,50 +184,83 @@ export function isSafeForLiveDiscovery(rawUrl, userBlocklist = []) {
 // ------------------------------------------------------------------
 
 /**
- * Hop 1 filters: query by canonical URL candidates across both `#r` (verbatim)
- * and `#i` (NIP-73 normalized URL identifier).
+ * Hop 1 filters: query by URL candidates across `#r` (verbatim + fragment-free)
+ * and `#i` (strictly fragment-free NIP-73 web identifiers preserving BOTH exact
+ * publisher URLs like `youtu.be/<id>?t=95` and canonical YouTube watch URLs).
  */
 export function buildUrlLookupFilters(urlCandidates, { authors = null, limit = 150 } = {}) {
-    const urls = [...new Set((urlCandidates || []).filter((u) => typeof u === 'string' && u))];
-    if (!urls.length) return [];
+    const rUrls = [];
+    const iUrls = [];
+    for (const raw of urlCandidates || []) {
+        if (typeof raw !== 'string' || !raw) continue;
+        if (!rUrls.includes(raw)) rUrls.push(raw);
+        for (const key of [discoveryUrlKey(raw), exactWebDiscoveryKey(raw)]) {
+            if (!key) continue;
+            if (!rUrls.includes(key)) rUrls.push(key);
+            if (!iUrls.includes(key)) iUrls.push(key);
+        }
+    }
+    if (!rUrls.length) return [];
     const authorFilter = Array.isArray(authors) && authors.length
         ? { authors: [...new Set(authors.filter((a) => HEX64_RE.test(String(a || ''))).map((a) => a.toLowerCase()))] }
         : {};
     if (Array.isArray(authors) && (!authorFilter.authors || authorFilter.authors.length === 0)) {
         return [];
     }
-    return [
-        { kinds: [...HOP1_URL_KINDS], '#r': urls, limit, ...authorFilter },
-        { kinds: [30054, 30055, 30056, 30057, 30063, 30064], '#i': urls, limit, ...authorFilter }
-    ];
+    const filters = [{ kinds: [...HOP1_URL_KINDS], '#r': rUrls, limit, ...authorFilter }];
+    if (iUrls.length) filters.push({ kinds: [...HOP1_NIP73_KINDS], '#i': iUrls, limit, ...authorFilter });
+    return filters;
+}
+
+export function isSyntheticArticleEvent(ev) {
+    return Array.isArray(ev && ev.tags) && ev.tags.some(
+        (t) => Array.isArray(t) && t[0] === 't' && (t[1] === CASE_BRIEF_MARKER || t[1] === ENTITY_PAGE_MARKER)
+    );
+}
+
+/**
+ * Return true iff `ev` is an authentic (non-synthetic) `kind 30023` capture
+ * whose resolved OWN web identity agrees with `urlSet` (strictly rejecting
+ * outbound-link `r`, conflicting secondary web `i`, and `responds-to` rebuttals).
+ */
+export function isArticleSnapshotOfUrls(ev, urlSet) {
+    if (!ev || ev.kind !== 30023 || isSyntheticArticleEvent(ev) || !urlSet || urlSet.size === 0) return false;
+    return eventMatchesPageUrls(ev, urlSet);
 }
 
 /**
  * Hop 2 filters derived from Hop 1 events + any locally known hashes:
- *   - `#x` for CaseBriefs (30068), Audits (30056/30057), Extractions (30070)
+ *   - `#x` ONLY from verified page snapshots (`30023`) and page-matched source
+ *     atoms (`30040`/`30072`/`30073`), preventing cross-page `#x` overfetch
  *   - `#a` for judgments/links on discovered 30040 claims
- *   - paired counterpart 30040 claims referenced by 30055 edges (so
- *     cross-document contradictions show the paired quote immediately!)
+ *   - paired counterpart 30040 claims referenced by 30055 edges
  *   - kind-0 author profiles for attribution
  */
-export function buildGraphJoinFilters(hop1Events, { authors = null, knownHashes = [], limit = 150 } = {}) {
+export function buildGraphJoinFilters(hop1Events, { authors = null, knownHashes = [], urlCandidates = null, limit = 150 } = {}) {
     const hashes = new Set((knownHashes || []).filter((h) => HEX64_RE.test(String(h || ''))).map((h) => h.toLowerCase()));
     const claimCoords = new Set();
     const seenClaimCoords = new Set();
     const counterpartD = new Set();
     const counterpartAuthors = new Set();
     const signerPubkeys = new Set();
+    const discSet = Array.isArray(urlCandidates) && urlCandidates.length
+        ? new Set(urlCandidates.flatMap((u) => [u, exactWebDiscoveryKey(u), discoveryUrlKey(u)]).filter(Boolean))
+        : null;
 
     for (const ev of hop1Events || []) {
         if (!ev || typeof ev.kind !== 'number' || !ev.pubkey) continue;
         const pk = ev.pubkey.toLowerCase();
         signerPubkeys.add(pk);
         const tags = Array.isArray(ev.tags) ? ev.tags : [];
-        for (const t of tags) {
-            if (!Array.isArray(t) || !t[0] || !t[1]) continue;
-            if (t[0] === 'x' && HEX64_RE.test(t[1])) hashes.add(t[1].toLowerCase());
+        const mayHarvestHash = ev.kind === 30023
+            ? (!isSyntheticArticleEvent(ev) && (!discSet || isArticleSnapshotOfUrls(ev, discSet)))
+            : (HASH_SEED_ATOM_KINDS.has(ev.kind) && (!discSet || eventMatchesPageUrls(ev, discSet)));
+        if (mayHarvestHash) {
+            for (const t of tags) {
+                if (Array.isArray(t) && t[0] === 'x' && HEX64_RE.test(t[1])) hashes.add(t[1].toLowerCase());
+            }
         }
-        if (ev.kind === 30040) {
+        if (ev.kind === 30040 && (!discSet || eventMatchesPageUrls(ev, discSet))) {
             const dTag = (tags.find((t) => t[0] === 'd') || [])[1];
             if (dTag) {
                 const coord = `30040:${pk}:${dTag}`;
@@ -173,7 +294,6 @@ export function buildGraphJoinFilters(hop1Events, { authors = null, knownHashes 
         filters.push({ kinds: [...HOP2_CLAIM_KINDS], '#a': [...claimCoords].slice(0, 40), limit, ...authorFilter });
     }
     if (counterpartD.size > 0 && counterpartAuthors.size > 0) {
-        // Fetch paired 30040 claims (e.g., prior court testimony linked by a 30055 contradiction).
         filters.push({
             kinds: [30040],
             authors: [...counterpartAuthors].slice(0, 20),
@@ -205,7 +325,7 @@ export async function pullPageFromRelays({
     }
     const candidates = Array.isArray(urlCandidates) && urlCandidates.length
         ? urlCandidates
-        : canonicalUrlCandidates(url);
+        : discoveryUrlCandidates(url);
     if (!candidates.length) {
         return { events: [], profiles: {}, relaysAnswered: 0, relaysFailed: 0, pulledAt: Math.floor(Date.now() / 1000) };
     }
@@ -231,23 +351,27 @@ export async function pullPageFromRelays({
     let relaysFailed = 0;
 
     const runFilter = async (filter) => {
-        const res = await queryRelays(filter, relays, timeoutMs);
-        if (res && typeof res.relaysAnswered === 'number') relaysAnswered = Math.max(relaysAnswered, res.relaysAnswered);
-        if (res && typeof res.relaysFailed === 'number') relaysFailed = Math.max(relaysFailed, res.relaysFailed);
-        return (res && Array.isArray(res.events)) ? res.events : [];
+        try {
+            const res = await queryRelays(filter, relays, timeoutMs);
+            if (res && typeof res.relaysAnswered === 'number') relaysAnswered = Math.max(relaysAnswered, res.relaysAnswered);
+            if (res && typeof res.relaysFailed === 'number') relaysFailed = Math.max(relaysFailed, res.relaysFailed);
+            return (res && Array.isArray(res.events)) ? res.events : [];
+        } catch (_) {
+            relaysFailed = Math.max(relaysFailed, relays.length);
+            return [];
+        }
     };
 
     const hop1Chunks = await Promise.all(hop1Filters.map(runFilter));
     for (const chunk of hop1Chunks) hop1Events.push(...chunk);
 
-    const hop2Filters = buildGraphJoinFilters(hop1Events, { authors, knownHashes });
+    const hop2Filters = buildGraphJoinFilters(hop1Events, { authors, knownHashes, urlCandidates: candidates });
     const hop2Events = [];
     if (hop2Filters.length) {
         const hop2Chunks = await Promise.all(hop2Filters.map(runFilter));
         for (const chunk of hop2Chunks) hop2Events.push(...chunk);
     }
 
-    // Also resolve any counterpart 30040s discovered inside Hop 2 30055 links
     const extraCounterpartFilters = buildGraphJoinFilters(
         hop2Events.filter((e) => e && e.kind === 30055),
         { authors: null, knownHashes: [] }

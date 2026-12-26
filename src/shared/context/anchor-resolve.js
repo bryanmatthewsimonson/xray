@@ -19,7 +19,7 @@
 // (zero storage, zero crypto, zero keystore, zero DOM globals).
 
 import { normalize as normalizeUrl } from '../metadata/url-normalizer.js';
-import { resolveUrlIdentityFromUrl } from '../url-identity.js';
+import { resolveUrlIdentityFromUrl, articleAnswersTo } from '../url-identity.js';
 
 export const ACCEPT_CONFIDENCE = 0.7;
 export const FUZZY_MAX_QUOTE = 200;
@@ -99,6 +99,138 @@ export function canonicalUrlCandidates(url) {
     }
     add(url);
     return out;
+}
+
+// eslint-disable-next-line no-control-regex
+const DISCOVERY_CTRL_RE = /[\x00-\x1f\x7f]/;
+const YOUTUBE_HOSTS = new Set(['youtube.com', 'm.youtube.com', 'youtu.be', 'youtube-nocookie.com']);
+const COMMON_CC_SLDS = new Set(['co', 'com', 'org', 'net', 'gov', 'edu', 'ac', 'mil', 'ne', 'or', 'go']);
+const MAX_DISCOVERY_CANDIDATES = 8;
+
+function isBareIpOrLocalHost(host) {
+    const h = String(host || '').toLowerCase().replace(/^\[|\]$/g, '');
+    if (!h || h === 'localhost' || !h.includes('.') || h.includes(':')) return true;
+    return /^\d{1,3}(?:\.\d{1,3}){3}$/.test(h);
+}
+
+/** Fragment-free normalized HTTP(S) URL matching `event-builder.js` `nip73WebId` without collapsing YouTube variants. */
+export function exactWebDiscoveryKey(rawUrl) {
+    if (typeof rawUrl !== 'string' || !rawUrl || DISCOVERY_CTRL_RE.test(rawUrl)) return '';
+    let parsed;
+    try { parsed = new URL(rawUrl); } catch (_) { return ''; }
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname || parsed.username || parsed.password) return '';
+    parsed.hash = '';
+    const norm = normalizeUrl(parsed.href);
+    if (typeof norm !== 'string' || !/^https?:\/\//i.test(norm)) return '';
+    const hashIdx = norm.indexOf('#');
+    return hashIdx === -1 ? norm : norm.slice(0, hashIdx);
+}
+
+/** Canonical discovery key (collapses YouTube variants to canonical watch URL; read-side only). */
+export function discoveryUrlKey(rawUrl) {
+    const exact = exactWebDiscoveryKey(rawUrl);
+    if (!exact) return '';
+    const yt = canonicalYouTubeUrl(exact);
+    return yt ? exactWebDiscoveryKey(yt) : exact;
+}
+
+/** Fragment-free read-side URL discovery candidates (strictly separate from `canonicalUrlCandidates`). */
+export function discoveryUrlCandidates(url, {
+    canonicalHref = null,
+    includeWwwToggle = true,
+    maxCandidates = MAX_DISCOVERY_CANDIDATES
+} = {}) {
+    if (typeof url !== 'string' || !url) return [];
+    const cap = Math.max(1, Math.min(MAX_DISCOVERY_CANDIDATES, Number(maxCandidates) || MAX_DISCOVERY_CANDIDATES));
+    const out = [];
+    const pushKey = (key) => { if (out.length < cap && key && !out.includes(key)) out.push(key); };
+    const pushUrl = (raw) => { pushKey(discoveryUrlKey(raw)); pushKey(exactWebDiscoveryKey(raw)); };
+
+    for (const c of canonicalUrlCandidates(url)) pushUrl(c);
+    pushUrl(url);
+
+    if (typeof canonicalHref === 'string' && canonicalHref) {
+        try {
+            const base = new URL(url);
+            const rel = new URL(canonicalHref, base.href);
+            const baseApex = base.hostname.toLowerCase().replace(/^www\./, '');
+            const relApex = rel.hostname.toLowerCase().replace(/^www\./, '');
+            const baseHasPath = base.pathname && base.pathname !== '/';
+            const relIsRootOnly = (!rel.pathname || rel.pathname === '/') && !rel.search;
+            if (baseApex && baseApex === relApex && !(baseHasPath && relIsRootOnly)) pushUrl(rel.href);
+        } catch (_) { /* ignore invalid canonicalHref */ }
+    }
+
+    if (includeWwwToggle && out.length < cap) {
+        for (const cand of [...out]) {
+            if (out.length >= cap) break;
+            try {
+                const u = new URL(cand);
+                const host = u.hostname.toLowerCase();
+                const apex = host.replace(/^www\./, '');
+                if (isBareIpOrLocalHost(apex) || YOUTUBE_HOSTS.has(apex)) continue;
+                if (host.startsWith('www.')) {
+                    u.hostname = apex;
+                    pushKey(exactWebDiscoveryKey(u.href));
+                } else {
+                    const labels = apex.split('.');
+                    const isApex = labels.length === 2 || (labels.length === 3 && labels[2].length === 2 && COMMON_CC_SLDS.has(labels[1]));
+                    if (isApex) { u.hostname = `www.${apex}`; pushKey(exactWebDiscoveryKey(u.href)); }
+                }
+            } catch (_) { /* ignore */ }
+        }
+    }
+    return out;
+}
+
+/**
+ * Single-source event web identity resolver (B2/B3/D3): honors first `r` tag
+ * and `kind 30023` `capture-url`; falls back to first HTTP(S) `i` tag only when
+ * primary is absent; secondary conflicting web `i` tags never hijack `ownUrls`.
+ */
+export function resolveEventWebIdentity(ev) {
+    const tags = Array.isArray(ev && ev.tags) ? ev.tags : [];
+    const firstRTag = tags.find((t) => Array.isArray(t) && t[0] === 'r');
+    const primaryR = (firstRTag && typeof firstRTag[1] === 'string' && exactWebDiscoveryKey(firstRTag[1])) ? firstRTag[1] : '';
+    let captureUrl = '';
+    const webIs = [];
+    for (const t of tags) {
+        if (!Array.isArray(t) || typeof t[1] !== 'string' || !t[1]) continue;
+        if (t[0] === 'capture-url' && ev && ev.kind === 30023 && !captureUrl && exactWebDiscoveryKey(t[1])) captureUrl = t[1];
+        else if (t[0] === 'i' && /^https?:\/\//i.test(t[1]) && exactWebDiscoveryKey(t[1])) webIs.push(t[1]);
+    }
+    const primaryUrl = primaryR || captureUrl || webIs[0] || '';
+    const ownUrls = [];
+    if (primaryUrl) ownUrls.push(primaryUrl);
+    if (ev && ev.kind === 30023 && captureUrl && !ownUrls.includes(captureUrl)) ownUrls.push(captureUrl);
+    return { primaryUrl, captureUrl, ownUrls, webIs, fromFallbackI: !primaryR && !captureUrl && webIs.length > 0 };
+}
+
+/** True iff a single-source event's resolved OWN web identity agrees with `pageUrlSet`. */
+export function eventMatchesPageUrls(ev, pageUrlSet) {
+    if (!ev || !pageUrlSet || pageUrlSet.size === 0) return false;
+    const { primaryUrl, captureUrl, ownUrls } = resolveEventWebIdentity(ev);
+    if (!ownUrls.length) return false;
+    const normSet = new Set();
+    for (const u of pageUrlSet) {
+        if (typeof u !== 'string' || !u) continue;
+        normSet.add(u);
+        const ek = exactWebDiscoveryKey(u);
+        const dk = discoveryUrlKey(u);
+        if (ek) normSet.add(ek);
+        if (dk) normSet.add(dk);
+    }
+    for (const own of ownUrls) {
+        if (normSet.has(own)) return true;
+        const ek = exactWebDiscoveryKey(own);
+        const dk = discoveryUrlKey(own);
+        if ((ek && normSet.has(ek)) || (dk && normSet.has(dk))) return true;
+    }
+    if (ev.kind === 30023) {
+        const pseudo = { url: primaryUrl, capture_url: captureUrl || null };
+        for (const cand of normSet) { if (articleAnswersTo(pseudo, cand)) return true; }
+    }
+    return false;
 }
 
 // ------------------------------------------------------------------
