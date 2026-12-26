@@ -43,7 +43,7 @@ import {
 } from '../shared/incorporation.js';
 import { PageNotes, NOTE_ID_RE, MAX_NOTE_TEXT } from '../shared/page-notes.js';
 import { putSessionArticle } from '../shared/session-articles.js';
-import { canonicalUrlCandidates } from '../shared/context/anchor-resolve.js';
+import { canonicalUrlCandidates, discoveryUrlCandidates } from '../shared/context/anchor-resolve.js';
 import { resolveItemMediaTime } from '../shared/context/media-time.js';
 import { buildPageContext } from '../shared/context/projection.js';
 import { toLookupItems, toLookupSummary, sanitizeAnchor } from '../shared/context/lookup-strip.js';
@@ -220,16 +220,20 @@ function senderAllowed(sender, message, io) {
     return samePageUrl(tabUrl, message.url);
 }
 
-async function queryRelaysAdapter(filter, relays, timeoutMs = 8000) {
-    const out = await NostrClient.queryRelays(relays, filter, timeoutMs);
-    const byRelay = (out && out.byRelay) || {};
+export function summarizeByRelayStats(byRelay) {
     let relaysAnswered = 0;
     let relaysFailed = 0;
-    for (const stat of Object.values(byRelay)) {
+    for (const stat of Object.values(byRelay || {})) {
         // Connection failures also set eose to finish the subscription promptly.
         if (stat && (stat.received > 0 || (stat.eose && !stat.failed))) relaysAnswered += 1;
         else relaysFailed += 1;
     }
+    return { relaysAnswered, relaysFailed };
+}
+
+async function queryRelaysAdapter(filter, relays, timeoutMs = 8000) {
+    const out = await NostrClient.queryRelays(relays, filter, timeoutMs);
+    const { relaysAnswered, relaysFailed } = summarizeByRelayStats(out && out.byRelay);
     return {
         events: (out && Array.isArray(out.events)) ? out.events : [],
         relaysAnswered,
@@ -272,6 +276,8 @@ function updateToolbarBadge(tabId, summary) {
     try {
         const total = (summary.claims || 0)
             + (summary.findings || 0)
+            + (summary.questions || 0)
+            + (summary.quotes || 0)
             + (summary.briefs || 0)
             + (summary.audits || 0)
             + (summary.notes || 0);
@@ -440,6 +446,22 @@ async function resolveArchived(url, io) {
     return { url: canonical, candidates: expanded, rawAliases, article, articleHash, priorHashes, aliasMap };
 }
 
+function buildDiscoveryCandidates(url, canonicalCandidates, aliasMap) {
+    const out = [];
+    const add = (u) => { if (u && !out.includes(u)) out.push(u); };
+    for (const d of discoveryUrlCandidates(url)) add(d);
+    for (const c of canonicalCandidates || []) {
+        add(c);
+        for (const d of discoveryUrlCandidates(c)) add(d);
+        const resolved = resolveWithMap(aliasMap, c);
+        if (resolved) {
+            add(resolved);
+            for (const d of discoveryUrlCandidates(resolved)) add(d);
+        }
+    }
+    return out;
+}
+
 function getFreshPullCache(canonicalUrl) {
     const entry = pullCache.get(canonicalUrl);
     if (!entry) return null;
@@ -455,7 +477,8 @@ async function maybeTriggerBackgroundCircleSync(io) {
     try {
         const meta = await io.circle.meta();
         const now = Math.floor(Date.now() / 1000);
-        if (meta && meta.lastSyncedAt && (now - meta.lastSyncedAt) < AUTO_SYNC_MIN_INTERVAL_S) return;
+        const lastTry = Math.max((meta && meta.lastSyncedAt) || 0, (meta && meta.lastAttemptAt) || 0);
+        if (lastTry && (now - lastTry) < AUTO_SYNC_MIN_INTERVAL_S) return;
         const followEntries = await io.follows.getGlobal();
         if (!followEntries.length) return;
         const configuredRelays = await io.relays.configured();
@@ -472,7 +495,7 @@ async function maybeTriggerBackgroundCircleSync(io) {
     } catch (_) { /* best-effort */ }
 }
 
-async function assemble(url, io, { allowTier2AutoPull = false } = {}) {
+async function assemble(url, io, { allowTier2AutoPull = false, transientOutage = null } = {}) {
     const { url: canonical, candidates, rawAliases, article, articleHash, priorHashes, aliasMap } = await resolveArchived(url, io);
     const allKnownHashes = [
         ...(articleHash ? [articleHash] : []),
@@ -572,6 +595,7 @@ async function assemble(url, io, { allowTier2AutoPull = false } = {}) {
     };
 
     if (io.isEnabled('networkOverlay')) {
+        const discoveryCandidates = buildDiscoveryCandidates(url, candidates, aliasMap);
         const [followSet, incorporated, dismissals, circleMeta] = await Promise.all([
             safeCall(() => io.follows.getGlobal(), []),
             safeCall(() => io.incorporation.loadIncorporated(), {}),
@@ -581,7 +605,7 @@ async function assemble(url, io, { allowTier2AutoPull = false } = {}) {
 
         // Tier 0: Zero-leak local Circle Index lookup (<5 ms)
         const circleHit = await safeCall(
-            () => io.circle.queryForUrl(candidates, allKnownHashes),
+            () => io.circle.queryForUrl(discoveryCandidates, allKnownHashes),
             { events: [], profiles: {} }
         );
 
@@ -590,7 +614,7 @@ async function assemble(url, io, { allowTier2AutoPull = false } = {}) {
 
         // Tier 1 / Tier 2 session pull cache
         let cached = getFreshPullCache(canonical);
-        if (!cached && allowTier2AutoPull && io.isEnabled('liveUrlDiscovery')) {
+        if ((!cached || !cached.everyoneChecked) && allowTier2AutoPull && io.isEnabled('liveUrlDiscovery')) {
             const blocklist = await safeCall(() => io.readDiscoveryBlocklist(), null);
             // Only a missing key means an empty list. Never auto-query with an unreadable or malformed policy.
             const safeCands = safeLiveDiscoveryCandidates(url, blocklist, { rawAliases });
@@ -606,15 +630,16 @@ async function assemble(url, io, { allowTier2AutoPull = false } = {}) {
                     knownHashes: allKnownHashes
                 }), null);
                 if (pulled) {
+                    const totalOutage = pulled.relaysAnswered === 0 && pulled.relaysFailed > 0;
                     cached = {
                         networkEvents: [],
                         everyoneEvents: pulled.events,
                         profiles: pulled.profiles,
-                        networkChecked: true,
-                        everyoneChecked: true,
+                        networkChecked: !totalOutage,
+                        everyoneChecked: !totalOutage,
                         relaysAnswered: pulled.relaysAnswered,
                         relaysFailed: pulled.relaysFailed,
-                        pulledAt: pulled.pulledAt,
+                        pulledAt: totalOutage ? 0 : pulled.pulledAt,
                         expiresAt: Date.now() + SESSION_CACHE_TTL_MS
                     };
                     setPullCache(canonical, cached);
@@ -635,7 +660,7 @@ async function assemble(url, io, { allowTier2AutoPull = false } = {}) {
                 networkChecked: !!(cached && cached.networkChecked),
                 everyoneChecked: !!(cached && cached.everyoneChecked),
                 relaysAnswered: cached?.relaysAnswered ?? circleMeta?.relaysAnswered ?? 0,
-                relaysFailed: cached?.relaysFailed ?? circleMeta?.relaysFailed ?? 0,
+                relaysFailed: transientOutage?.relaysFailed ?? cached?.relaysFailed ?? circleMeta?.relaysFailed ?? 0,
                 lastSyncedAt: (circleMeta && circleMeta.lastSyncedAt) || 0,
                 lastPulledAt: (cached && cached.pulledAt) || 0
             }
@@ -732,7 +757,8 @@ async function handleCard(message, io) {
 async function handlePull(message, sender, io) {
     if (!io.isEnabled('networkOverlay')) return DISABLED;
     const ring = message.ring === 'everyone' ? 'everyone' : 'network';
-    const { url: canonical, candidates, articleHash, priorHashes } = await resolveArchived(message.url, io);
+    const { url: canonical, candidates, articleHash, priorHashes, aliasMap } = await resolveArchived(message.url, io);
+    const discoveryCandidates = buildDiscoveryCandidates(message.url, candidates, aliasMap);
     const knownHashes = [
         ...(articleHash ? [articleHash] : []),
         ...(priorHashes || [])
@@ -742,7 +768,7 @@ async function handlePull(message, sender, io) {
 
     const pulled = await pullPageFromRelays({
         url: message.url,
-        urlCandidates: candidates,
+        urlCandidates: discoveryCandidates,
         ring,
         followEntries,
         configuredRelays,
@@ -757,6 +783,7 @@ async function handlePull(message, sender, io) {
         await io.circle.upsert(followedOnly).catch(() => {});
     }
 
+    const totalOutage = pulled.relaysAnswered === 0 && pulled.relaysFailed > 0;
     const prev = getFreshPullCache(canonical) || {
         networkEvents: [],
         everyoneEvents: [],
@@ -775,9 +802,9 @@ async function handlePull(message, sender, io) {
         pulledAt: pulled.pulledAt,
         expiresAt: Date.now() + SESSION_CACHE_TTL_MS
     };
-    setPullCache(canonical, next);
+    if (!totalOutage) setPullCache(canonical, next);
 
-    const { projection } = await assemble(message.url, io);
+    const { projection } = await assemble(message.url, io, { transientOutage: totalOutage ? { relaysFailed: pulled.relaysFailed } : null });
     if (sender && sender.tab) io.setBadge(sender.tab.id, toLookupSummary(projection));
 
     return {
