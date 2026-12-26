@@ -40,6 +40,8 @@ import { EVIDENCE_TIERS, EVIDENCE_TIER_LABELS } from '../shared/truth-taxonomy.j
 import { AssessmentModel } from '../shared/assessment-model.js';
 import { makeClaimRefCanonicalizer, isLocalClaimId } from '../shared/claim-ref.js';
 import { collectClaimCandidates, candidateHay, matchesCandidateQuery } from '../shared/claim-candidates.js';
+import { resolveEventWebIdentity } from '../shared/context/anchor-resolve.js';
+import { buildClaimLookupFilters, filterClaimsForPage, mergeRelayQueryResponses } from '../shared/context/relay-pull.js';
 
 // ------------------------------------------------------------------
 // Modal — used for create AND edit
@@ -986,18 +988,28 @@ export function openOthersClaimsModal({ url, relays }) {
             });
         };
 
-        // Kick off the query via the SW — it owns the relay pool.
-        chrome.runtime.sendMessage({
-            type: 'xray:relay:query',
-            relays,
-            filter:    { kinds: [30040], '#r': [url], limit: 200 },
-            timeoutMs: 6000
-        }, (resp) => {
-            if (!resp || !resp.ok) {
-                body.innerHTML = `<div class="xr-others-modal__empty xr-others-modal__empty--err">Query failed: ${escapeHtml((resp && resp.error) || 'no response from service worker')}</div>`;
+        // Kick off `#r` + NIP-73 `#i` queries via the SW — it owns the relay pool.
+        const filters = buildClaimLookupFilters(url, { limit: 200 });
+        const queryOne = (filter) => new Promise((resolveQuery) => {
+            chrome.runtime.sendMessage({
+                type: 'xray:relay:query',
+                relays,
+                filter,
+                timeoutMs: 6000
+            }, (resp) => {
+                const lastErr = chrome.runtime && chrome.runtime.lastError;
+                if (lastErr) resolveQuery({ ok: false, error: lastErr.message || String(lastErr) });
+                else resolveQuery(resp);
+            });
+        });
+        Promise.all(filters.map(queryOne)).then((responses) => {
+            const merged = mergeRelayQueryResponses(responses);
+            if (merged.allUnreachable) {
+                body.innerHTML = `<div class="xr-others-modal__empty xr-others-modal__empty--err">Query failed: ${escapeHtml(merged.error || 'no response from service worker')}</div>`;
                 return;
             }
-            paint(resp.events, resp.byRelay).catch((err) => {
+            const pageClaims = filterClaimsForPage(merged.events, url);
+            paint(pageClaims, merged.byRelay).catch((err) => {
                 body.innerHTML = `<div class="xr-others-modal__empty xr-others-modal__empty--err">Render failed: ${escapeHtml(err.message || String(err))}</div>`;
             });
         });
@@ -1023,8 +1035,8 @@ async function renderOthersClaims(events, byRelay) {
     const summary = `<div class="xr-others-modal__summary">
       ${eventCount} claim${eventCount === 1 ? '' : 's'} across ${relayCount} relay${relayCount === 1 ? '' : 's'}.
       ${Object.entries(byRelay || {}).map(([url, s]) => {
-        const dot = s.received > 0 ? '🟢' : (s.eose ? '⚪' : '🔴');
-        return `<span class="xr-others-modal__relay" title="${escapeHtml(url)} — ${s.received} event${s.received === 1 ? '' : 's'}">${dot} ${escapeHtml(url.replace(/^wss?:\/\//, ''))}</span>`;
+        const dot = s.received > 0 ? '🟢' : ((!s.failed && s.eose) ? '⚪' : '🔴');
+        return `<span class="xr-others-modal__relay" title="${escapeHtml(url)} — ${s.received} event deliver${s.received === 1 ? 'y' : 'ies'}">${dot} ${escapeHtml(url.replace(/^wss?:\/\//, ''))}</span>`;
       }).join('')}
     </div>`;
 
@@ -1101,7 +1113,7 @@ function renderForeignClaim(event, assessMap, canon) {
     // Assessability needs a coordinate (d + author pubkey) and the
     // url/text snapshots the assessment record stores.
     const dTag = firstOf('d');
-    const url = firstOf('r');
+    const url = resolveEventWebIdentity(event).primaryUrl || firstOf('r');
     let assessBlock = '';
     let badges = '';
     if (dTag && event.pubkey && text && url) {

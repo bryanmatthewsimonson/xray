@@ -393,3 +393,127 @@ export async function pullPageFromRelays({
         pulledAt: Math.floor(Date.now() / 1000)
     };
 }
+
+// ------------------------------------------------------------------
+// Caller helpers: Archive reconstruction (30023) & Reader claims (30040)
+// ------------------------------------------------------------------
+
+function buildSingleKindUrlFilters(url, kind, limit) {
+    if (typeof url !== 'string' || !url) return [];
+    const rUrls = [];
+    const iUrls = [];
+    const addR = (u) => { if (u && !rUrls.includes(u)) rUrls.push(u); };
+    const addI = (u) => { if (u && !iUrls.includes(u)) iUrls.push(u); };
+    addR(url);
+    const exact = exactWebDiscoveryKey(url);
+    const disc = discoveryUrlKey(url);
+    addR(exact);
+    addR(disc);
+    addI(exact);
+    addI(disc);
+    for (const cand of discoveryUrlCandidates(url)) {
+        addR(cand);
+        addI(exactWebDiscoveryKey(cand));
+        addI(discoveryUrlKey(cand));
+    }
+    const filters = [];
+    if (rUrls.length) filters.push({ kinds: [kind], '#r': rUrls, limit });
+    if (iUrls.length) filters.push({ kinds: [kind], '#i': iUrls, limit });
+    return filters;
+}
+
+/** Build `#r` + fragment-free `#i` filters for `kind 30023` archive reconstruction. */
+export function buildArchiveReconstructFilters(url, { limit = 50 } = {}) {
+    return buildSingleKindUrlFilters(url, 30023, limit);
+}
+
+/** Build `#r` + fragment-free `#i` filters for Reader "View others' claims" (`kind 30040`). */
+export function buildClaimLookupFilters(url, { limit = 200 } = {}) {
+    return buildSingleKindUrlFilters(url, 30040, limit);
+}
+
+function pageUrlMatchSet(url) {
+    return new Set([url, exactWebDiscoveryKey(url), discoveryUrlKey(url), ...discoveryUrlCandidates(url)].filter(Boolean));
+}
+
+/**
+ * Select the canonical reconstructed `kind 30023` capture for `url`.
+ * Rejects outbound citations, `responds-to` rebuttals, conflicting `r`/`i`
+ * captures, and synthetic case-brief/entity-page articles, deduplicating
+ * replaceable coordinates before counting alternatives and breaking equal
+ * `created_at` ties deterministically by lowest lexical event `id` (NIP-01).
+ */
+export function pickReconstructedArticle(events, url, reconstructFn) {
+    if (!Array.isArray(events) || !events.length || typeof reconstructFn !== 'function' || typeof url !== 'string' || !url) {
+        return null;
+    }
+    const pageSet = pageUrlMatchSet(url);
+    const unique = dedupeReplaceableDeterministic(events.filter((ev) => ev && ev.kind === 30023));
+    const candidates = [];
+    for (const ev of unique) {
+        if (!isArticleSnapshotOfUrls(ev, pageSet)) continue;
+        const rebuilt = reconstructFn(ev);
+        if (!rebuilt) continue;
+        candidates.push({ ev, article: rebuilt });
+    }
+    if (!candidates.length) return null;
+    candidates.sort((a, b) => {
+        const dt = (b.ev.created_at || 0) - (a.ev.created_at || 0);
+        if (dt !== 0) return dt;
+        return String(a.ev.id || '').localeCompare(String(b.ev.id || ''));
+    });
+    return { pick: candidates[0].ev, article: candidates[0].article, altCount: candidates.length - 1 };
+}
+
+/** Deduplicate `kind 30040` claims and keep only those whose own web identity matches `url`. */
+export function filterClaimsForPage(events, url) {
+    if (!Array.isArray(events) || !events.length || typeof url !== 'string' || !url) return [];
+    const pageSet = pageUrlMatchSet(url);
+    return dedupeReplaceableDeterministic(events.filter((ev) => ev && ev.kind === 30040 && eventMatchesPageUrls(ev, pageSet)));
+}
+
+/**
+ * Merge multiple relay-query responses (or settled results) while tracking
+ * per-relay `failed` flags cleanly (Phase 12.7: a failed connect sets BOTH
+ * `eose: true` and `failed: true`, so `!stat.failed` must be checked first).
+ */
+export function mergeRelayQueryResponses(responses) {
+    const okResps = [];
+    let firstError = '';
+    for (const r of responses || []) {
+        if (r && r.ok !== false && Array.isArray(r.events)) okResps.push(r);
+        else if (!firstError && r && r.error) firstError = String(r.error);
+    }
+    const events = dedupeReplaceableDeterministic(okResps.flatMap((r) => r.events));
+    const byRelay = {};
+    for (const r of okResps) {
+        for (const [relayUrl, stat] of Object.entries(r.byRelay || {})) {
+            const prev = byRelay[relayUrl] || { received: 0, eose: false, answered: false, failed: false };
+            const answeredNow = !!(stat && !stat.failed && (stat.eose || stat.received > 0));
+            const answered = prev.answered || answeredNow;
+            const failed = !answered && (prev.failed || !!(stat && stat.failed));
+            byRelay[relayUrl] = {
+                received: prev.received + (Number(stat && stat.received) || 0),
+                eose: prev.eose || (answeredNow && !!(stat && stat.eose)),
+                answered,
+                failed
+            };
+        }
+    }
+    let relaysAnswered = 0;
+    let relaysFailed = 0;
+    for (const stat of Object.values(byRelay)) {
+        if (stat.answered) relaysAnswered += 1;
+        else relaysFailed += 1;
+    }
+    const allUnreachable = okResps.length === 0 || (relaysAnswered === 0 && relaysFailed > 0 && events.length === 0);
+    return {
+        events,
+        byRelay,
+        okCount: okResps.length,
+        relaysAnswered,
+        relaysFailed,
+        allUnreachable,
+        error: allUnreachable ? (firstError || 'All relays unreachable') : null
+    };
+}
