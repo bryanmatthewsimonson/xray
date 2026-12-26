@@ -177,10 +177,15 @@ export function buildQuoteEvent(quote, { userPubkey = '', entitiesById = {}, cre
  * @param {object} event
  * @returns {object|null}
  */
+function firstWebI(tags) {
+    const web = tags.find((t) => Array.isArray(t) && t[0] === 'i' && typeof t[1] === 'string' && /^https?:\/\//i.test(t[1]));
+    return web ? web[1] : firstTag(tags, 'i');
+}
+
 export function parseQuoteEvent(event) {
     if (!event || event.kind !== KIND_QUOTE) return null;
     const tags = Array.isArray(event.tags) ? event.tags : [];
-    const url = normalizeUrl(firstTag(tags, 'r') || firstTag(tags, 'i'));
+    const url = normalizeUrl(firstTag(tags, 'r') || firstWebI(tags));
     if (!url) return null;
 
     let payload = {};
@@ -370,7 +375,7 @@ export function buildQuestionEvent(question, { userPubkey = '', entitiesById = {
 export function parseQuestionEvent(event) {
     if (!event || event.kind !== KIND_QUESTION) return null;
     const tags = Array.isArray(event.tags) ? event.tags : [];
-    const url = normalizeUrl(firstTag(tags, 'r') || firstTag(tags, 'i'));
+    const url = normalizeUrl(firstTag(tags, 'r') || firstWebI(tags));
     if (!url) return null;
 
     let payload = {};

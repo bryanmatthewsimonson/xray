@@ -40,6 +40,8 @@ import { EVIDENCE_TIERS, EVIDENCE_TIER_LABELS } from '../shared/truth-taxonomy.j
 import { AssessmentModel } from '../shared/assessment-model.js';
 import { makeClaimRefCanonicalizer, isLocalClaimId } from '../shared/claim-ref.js';
 import { collectClaimCandidates, candidateHay, matchesCandidateQuery } from '../shared/claim-candidates.js';
+import { dedupeReplaceable } from '../shared/nostr-events.js';
+import { buildClaimLookupFilters } from '../shared/context/relay-pull.js';
 
 // ------------------------------------------------------------------
 // Modal — used for create AND edit
@@ -986,18 +988,41 @@ export function openOthersClaimsModal({ url, relays }) {
             });
         };
 
-        // Kick off the query via the SW — it owns the relay pool.
-        chrome.runtime.sendMessage({
-            type: 'xray:relay:query',
-            relays,
-            filter:    { kinds: [30040], '#r': [url], limit: 200 },
-            timeoutMs: 6000
-        }, (resp) => {
-            if (!resp || !resp.ok) {
-                body.innerHTML = `<div class="xr-others-modal__empty xr-others-modal__empty--err">Query failed: ${escapeHtml((resp && resp.error) || 'no response from service worker')}</div>`;
+        // Kick off `#r` + NIP-73 `#i` queries via the SW — it owns the relay pool.
+        const filters = buildClaimLookupFilters(url, { limit: 200 });
+        const queryOne = (filter) => new Promise((resolveQuery) => {
+            chrome.runtime.sendMessage({
+                type: 'xray:relay:query',
+                relays,
+                filter,
+                timeoutMs: 6000
+            }, (resp) => {
+                const lastErr = chrome.runtime && chrome.runtime.lastError;
+                if (lastErr) resolveQuery({ ok: false, error: lastErr.message || String(lastErr) });
+                else resolveQuery(resp);
+            });
+        });
+        Promise.all(filters.map(queryOne)).then((responses) => {
+            const okResps = responses.filter((r) => r && r.ok);
+            if (!okResps.length) {
+                const errResp = responses.find((r) => r && r.error);
+                body.innerHTML = `<div class="xr-others-modal__empty xr-others-modal__empty--err">Query failed: ${escapeHtml((errResp && errResp.error) || 'no response from service worker')}</div>`;
                 return;
             }
-            paint(resp.events, resp.byRelay).catch((err) => {
+            const mergedEvents = dedupeReplaceable(
+                okResps.flatMap((r) => (Array.isArray(r.events) ? r.events : []))
+            );
+            const mergedByRelay = {};
+            for (const r of okResps) {
+                for (const [relayUrl, stat] of Object.entries(r.byRelay || {})) {
+                    const prev = mergedByRelay[relayUrl] || { received: 0, eose: false };
+                    mergedByRelay[relayUrl] = {
+                        received: prev.received + (Number(stat && stat.received) || 0),
+                        eose: prev.eose || !!(stat && stat.eose)
+                    };
+                }
+            }
+            paint(mergedEvents, mergedByRelay).catch((err) => {
                 body.innerHTML = `<div class="xr-others-modal__empty xr-others-modal__empty--err">Render failed: ${escapeHtml(err.message || String(err))}</div>`;
             });
         });
@@ -1024,7 +1049,7 @@ async function renderOthersClaims(events, byRelay) {
       ${eventCount} claim${eventCount === 1 ? '' : 's'} across ${relayCount} relay${relayCount === 1 ? '' : 's'}.
       ${Object.entries(byRelay || {}).map(([url, s]) => {
         const dot = s.received > 0 ? '🟢' : (s.eose ? '⚪' : '🔴');
-        return `<span class="xr-others-modal__relay" title="${escapeHtml(url)} — ${s.received} event${s.received === 1 ? '' : 's'}">${dot} ${escapeHtml(url.replace(/^wss?:\/\//, ''))}</span>`;
+        return `<span class="xr-others-modal__relay" title="${escapeHtml(url)} — ${s.received} event deliver${s.received === 1 ? 'y' : 'ies'}">${dot} ${escapeHtml(url.replace(/^wss?:\/\//, ''))}</span>`;
       }).join('')}
     </div>`;
 
@@ -1101,7 +1126,8 @@ function renderForeignClaim(event, assessMap, canon) {
     // Assessability needs a coordinate (d + author pubkey) and the
     // url/text snapshots the assessment record stores.
     const dTag = firstOf('d');
-    const url = firstOf('r');
+    const firstWebI = (tags.find((x) => x[0] === 'i' && typeof x[1] === 'string' && /^https?:\/\//i.test(x[1])) || [])[1] || '';
+    const url = firstOf('r') || firstWebI;
     let assessBlock = '';
     let badges = '';
     if (dTag && event.pubkey && text && url) {

@@ -495,3 +495,226 @@ test('media-time.js resolves W3C FragmentSelector with ZERO local capture, then 
     const elapsedMs = Date.now() - t0;
     assert.ok(elapsedMs < 1500, `Expected cached WeakMap media-time resolution < 1500ms, took ${elapsedMs}ms`);
 });
+
+test('PR #2 acceptance: fragment-bearing claim r + fragment-free i, www. variant, 30072 question, and 30073 quote project, strip safely, render cards, and ignore outbound-link 30023 false positives', async () => {
+    const { EventBuilder } = await import('../src/shared/event-builder.js');
+    const { buildQuestionEvent, buildQuoteEvent } = await import('../src/shared/atom-builders.js');
+    const { renderCard } = await import('../src/overlay/render.js');
+    const { buildChipLabel } = await import('../src/content/overlay.js');
+
+    const baseStory = 'https://example.com/story';
+    const wwwStory = 'https://www.example.com/story?utm_source=newsletter#top';
+    const textFragStory = 'https://example.com/story#:~:text=material%20fact';
+
+    // 1. Claim built with a W3C text-fragment URL: r retains fragment, i is fragment-free
+    const fragClaimEv = EventBuilder.buildClaimEvent({
+        id: 'claim_frag_1',
+        text: 'Agency confirmed zero audits occurred in 2025.',
+        quote: 'zero audits occurred in 2025',
+        source_url: textFragStory,
+        article_hash: HASH_PRESS,
+        about: []
+    }, textFragStory, 'Story', PK_CIRCLE_A, []);
+    fragClaimEv.id = 'ev_frag_claim';
+    fragClaimEv.created_at = 1730001000;
+
+    // 2. Kind 30072 Captured Question with wrapped `{ start, end, selector }` anchor
+    const questionEv = buildQuestionEvent({
+        id: 'q_01',
+        verbatim: 'Why were no external audits conducted during 2025?',
+        canonical_question: 'Why did the agency conduct no external audits in 2025?',
+        question_type: 'causal',
+        specificity: 'specific',
+        asker_role: 'host_interviewer',
+        answer_status: 'partially_answered',
+        asked_by: 'Reporter Jane',
+        directed_to: 'Agency Director',
+        in_source_answer: 'We followed our internal schedule.',
+        source_url: baseStory,
+        article_hash: HASH_PRESS,
+        anchor: {
+            start: 10,
+            end: 60,
+            selector: [{ type: 'TextQuoteSelector', exact: 'Why were no external audits conducted during 2025?' }]
+        }
+    }, { userPubkey: PK_CIRCLE_A, createdAt: 1730001100 });
+    questionEv.id = 'ev_q_01';
+
+    // 3. Kind 30073 Attributed Quote
+    const quoteEv = buildQuoteEvent({
+        id: 'qt_01',
+        verbatim: 'Every compliance check remained strictly internal.',
+        normalized_summary: 'Director stated compliance checks were internal-only.',
+        context_note: 'Spoken during Q3 press briefing.',
+        speaker: 'Agency Director',
+        cited_by: 'Daily Dispatch',
+        attribution_chain: 'reported_secondary',
+        quote_function: 'admission',
+        verified_against_primary: 'corroborated_primary',
+        original_source_url: 'https://primary.example.org/transcript',
+        source_url: baseStory,
+        article_hash: HASH_PRESS,
+        anchor: [{ type: 'TextQuoteSelector', exact: 'Every compliance check remained strictly internal.' }]
+    }, { userPubkey: PK_CIRCLE_A, createdAt: 1730001200 });
+    quoteEv.id = 'ev_qt_01';
+
+    // 4. Unrelated 30023 merely linking to baseStory in outbound `r`, plus synthetic case brief 30023
+    const citingArticleEv = {
+        id: 'ev_citing_other',
+        kind: 30023,
+        pubkey: PK_CIRCLE_A,
+        created_at: 1730001300,
+        tags: [
+            ['d', 'other_article_d'],
+            ['r', 'https://other.example.org/roundup'],
+            ['r', baseStory],
+            ['title', 'Weekly Roundup That Cites Story'],
+            ['x', '7'.repeat(64)]
+        ],
+        content: 'Unrelated roundup body.'
+    };
+    const syntheticBriefEv = {
+        id: 'ev_synth_brief',
+        kind: 30023,
+        pubkey: PK_CIRCLE_A,
+        created_at: 1730001400,
+        tags: [
+            ['d', 'xray-brief:case1'],
+            ['t', 'xray-case-brief'],
+            ['r', baseStory],
+            ['title', 'Synthetic Case Brief']
+        ],
+        content: 'Synthetic brief prose.'
+    };
+
+    const proj = buildPageContext(wwwStory, {
+        foreign: {
+            followSet: [{ pubkey: PK_CIRCLE_A, label: 'Alice' }],
+            circleEvents: [fragClaimEv, questionEv, quoteEv, citingArticleEv, syntheticBriefEv]
+        }
+    });
+
+    // Claim with text-fragment `r` and fragment-free `i` projects on `www.` variant
+    assert.equal(proj.counts.claims, 1, 'fragment-bearing claim must match fragment-free www. page');
+    assert.equal(proj.counts.questions, 1, 'kind 30072 question must project');
+    assert.equal(proj.counts.quotes, 1, 'kind 30073 attributed quote must project');
+    assert.equal(proj.stealthEdit, null, 'outbound-link 30023 and synthetic brief must NEVER become page snapshot');
+    assert.equal(proj.pageContext.responses.length, 0, 'outbound-link 30023 without responds-to must NOT become response');
+
+    const qItem = proj.items.find((i) => i.kind === 'question');
+    const qtItem = proj.items.find((i) => i.kind === 'quote');
+    assert.equal(qItem.family, 'question');
+    assert.equal(qItem.allowFuzzy, false);
+    assert.equal(Array.isArray(qItem.anchor), true, 'wrapped { selector } anchor must unwrap to W3C selector array');
+    assert.equal(qItem.anchor[0].exact, 'Why were no external audits conducted during 2025?');
+    assert.equal(qtItem.family, 'quote');
+    assert.equal(qtItem.allowFuzzy, false);
+
+    // Strict content-script lookup strip: zero forbidden keys or pubkeys leak
+    const stripped = toLookupItems(proj.items);
+    const summary = toLookupSummary(proj);
+    assert.equal(summary.claims, 1);
+    assert.equal(summary.questions, 1);
+    assert.equal(summary.quotes, 1);
+    const leakedKeys = collectAllKeys(stripped);
+    for (const fk of LOOKUP_FORBIDDEN_KEYS) {
+        assert.equal(leakedKeys.has(fk), false, `forbidden key ${fk} leaked on 30072/30073 lookup item`);
+    }
+    assert.equal(JSON.stringify([stripped, summary]).includes(PK_CIRCLE_A), false, 'author pubkey must not leak');
+
+    // Overlay card rendering & corner chip label
+    const qHtml = renderCard(qItem);
+    assert.ok(qHtml.includes('Question'));
+    assert.ok(qHtml.includes('Reporter Jane'));
+    assert.ok(qHtml.includes('partially_answered'));
+    const qtHtml = renderCard(qtItem);
+    assert.ok(qtHtml.includes('Attributed quote'));
+    assert.ok(qtHtml.includes('Agency Director'));
+    assert.ok(qtHtml.includes('https://primary.example.org/transcript'));
+    assert.equal(buildChipLabel({ questions: 1, quotes: 2 }), 'X-Ray · 1 question · 2 quotes');
+});
+
+test('P0 (B2 + XSS) & P1 (D3): unarchived page rejects unrelated 30070 extraction, escapes XSS in 30072/30073 cards, and prefers web i over preceding DOI in atom parsers', async () => {
+    const { parseQuestionEvent, parseQuoteEvent } = await import('../src/shared/atom-builders.js');
+    const { renderCard } = await import('../src/overlay/render.js');
+
+    const pageUrl = 'https://example.com/unarchived-target';
+    const unrelatedExt = {
+        id: 'ev_ext_unrelated',
+        kind: 30070,
+        pubkey: PK_CIRCLE_A,
+        created_at: 1730002000,
+        tags: [['d', `xray-extraction:${'3'.repeat(64)}`], ['x', '3'.repeat(64)], ['r', 'https://other.example.org/unrelated']],
+        content: JSON.stringify({
+            article_hash: '3'.repeat(64),
+            article_url: 'https://other.example.org/unrelated',
+            assertions: [{ quote: 'Unrelated article sentence', status: 'unreviewed' }]
+        })
+    };
+    const matchingExt = {
+        id: 'ev_ext_matching',
+        kind: 30070,
+        pubkey: PK_CIRCLE_A,
+        created_at: 1730002001,
+        tags: [['d', `xray-extraction:${'4'.repeat(64)}`], ['x', '4'.repeat(64)], ['r', pageUrl]],
+        content: JSON.stringify({
+            article_hash: '4'.repeat(64),
+            article_url: pageUrl,
+            assertions: [{ quote: 'Matching article sentence', status: 'unreviewed' }]
+        })
+    };
+
+    const proj = buildPageContext(pageUrl, {
+        foreign: {
+            followSet: [{ pubkey: PK_CIRCLE_A, label: 'Alice' }],
+            circleEvents: [unrelatedExt, matchingExt]
+        }
+    });
+    assert.equal(proj.counts.extractions, 1, 'unarchived page must reject unrelated 30070 and keep articleUrl-matched 30070');
+    assert.equal(proj.items.find((i) => i.kind === 'extraction').quote, 'Matching article sentence');
+
+    // D3: Preceding non-web `i` tag (doi:) must NOT displace a valid HTTP(S) `i` tag in atom parsers
+    const qMultiI = parseQuestionEvent({
+        id: 'ev_q_multi_i', kind: 30072, pubkey: PK_CIRCLE_A, created_at: 100,
+        tags: [['d', 'q_mi'], ['i', 'doi:10.1234/abc'], ['i', 'https://example.com/paper']],
+        content: JSON.stringify({ verbatim: 'How was the control group selected?' })
+    });
+    assert.equal(qMultiI.source_url, 'https://example.com/paper');
+
+    const qtMultiI = parseQuoteEvent({
+        id: 'ev_qt_multi_i', kind: 30073, pubkey: PK_CIRCLE_A, created_at: 100,
+        tags: [['d', 'qt_mi'], ['i', 'doi:10.1234/abc'], ['i', 'https://example.com/paper']],
+        content: JSON.stringify({ verbatim: 'Randomization was performed prior to intake.' })
+    });
+    assert.equal(qtMultiI.source_url, 'https://example.com/paper');
+
+    // XSS escaping & javascript: link rejection in 30072/30073 renderCard
+    const xssQHtml = renderCard({
+        id: 'fquestion:xss1', kind: 'question', family: 'question', ring: 'circle', quote: '<img src=x onerror=alert(1)>',
+        author: { label: '<b>Mallory</b>', isMine: false },
+        detail: {
+            verbatim: '<img src=x onerror=alert(1)>',
+            canonical_question: '<script>alert(1)</script>',
+            asked_by: '<svg onload=alert(1)>',
+            in_source_answer: '<iframe src=javascript:alert(1)>'
+        }
+    });
+    assert.equal(xssQHtml.includes('<script>'), false);
+    assert.equal(xssQHtml.includes('<img '), false);
+    assert.equal(xssQHtml.includes('<svg '), false);
+    assert.equal(xssQHtml.includes('<iframe '), false);
+
+    const xssQtHtml = renderCard({
+        id: 'fquote:xss1', kind: 'quote', family: 'quote', ring: 'circle', quote: 'Quoted text',
+        author: { label: 'Mallory', isMine: false },
+        detail: {
+            verbatim: 'Quoted text',
+            speaker: '<script>evil()</script>',
+            original_source_url: 'javascript:alert(1)'
+        }
+    });
+    assert.equal(xssQtHtml.includes('<script>'), false);
+    assert.equal(xssQtHtml.includes('javascript:'), false, 'javascript: original_source_url must be stripped by safeHref');
+});
+
+

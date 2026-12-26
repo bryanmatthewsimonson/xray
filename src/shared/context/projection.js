@@ -40,16 +40,23 @@ import {
     parsePredictionResolutionEvent,
     parseAuditDisputeEvent
 } from '../audit/builders.js';
-import { parseCaseBriefEvent } from '../corpus-publish.js';
+import { parseCaseBriefEvent, CASE_BRIEF_MARKER } from '../corpus-publish.js';
 import { parseExtractionAnalysisEvent } from '../extraction-publish.js';
 import { ENTITY_PAGE_MARKER } from '../entity-page-publish.js';
+import { parseQuoteEvent, parseQuestionEvent } from '../atom-builders.js';
 import {
     premiseVerdictMarkers,
     premiseMarkerLabel,
     premiseMarkerTooltip,
     inconsistencyLabel
 } from '../case-dependencies.js';
-import { canonicalUrlCandidates, canonicalYouTubeUrl, normalizeForMatch } from './anchor-resolve.js';
+import {
+    canonicalUrlCandidates,
+    canonicalYouTubeUrl,
+    discoveryUrlKey,
+    discoveryUrlCandidates,
+    normalizeForMatch
+} from './anchor-resolve.js';
 
 const CONTRADICTION_RELS = new Set([
     'contradicts', 'walks-back', 'narrative-patch', 'recharacterizes'
@@ -79,11 +86,31 @@ function normSafe(u) {
 
 function urlMatchesSet(rawUrl, urlSet) {
     if (!rawUrl || !urlSet || urlSet.size === 0) return false;
+    const dKey = discoveryUrlKey(rawUrl);
+    if (dKey && urlSet.has(dKey)) return true;
     const n = normSafe(rawUrl);
     if (n && urlSet.has(n)) return true;
     const yt = canonicalYouTubeUrl(rawUrl);
     if (yt && urlSet.has(normSafe(yt))) return true;
     return false;
+}
+
+function eventWebIMatchesSet(ev, urlSet) {
+    if (!ev || !Array.isArray(ev.tags) || !urlSet || urlSet.size === 0) return false;
+    return ev.tags.some(
+        (t) => Array.isArray(t) && t[0] === 'i' && typeof t[1] === 'string' && /^https?:\/\//i.test(t[1])
+            && urlMatchesSet(t[1], urlSet)
+    );
+}
+
+function unwrapAtomAnchor(anchor) {
+    if (!anchor) return null;
+    if (Array.isArray(anchor)) return anchor.length ? anchor : null;
+    if (typeof anchor === 'object') {
+        if (Array.isArray(anchor.selector)) return anchor.selector.length ? anchor.selector : null;
+        if (anchor.type) return anchor;
+    }
+    return null;
 }
 
 function eventCoord(ev) {
@@ -221,9 +248,11 @@ export function buildPageContext(url, {
 } = {}) {
     const candidates = canonicalUrlCandidates(url);
     const urlSet = new Set(candidates);
+    for (const d of discoveryUrlCandidates(url)) urlSet.add(d);
     for (const a of aliasUrls || []) {
         const n = normSafe(a);
         if (n) urlSet.add(n);
+        for (const d of discoveryUrlCandidates(a)) urlSet.add(d);
     }
 
     const selfSet = new Set((selfPubkeys || []).map((p) => String(p || '').toLowerCase()).filter(Boolean));
@@ -334,6 +363,8 @@ export function buildPageContext(url, {
     const foreignDisputes = [];
     const foreignBriefs = [];
     const foreignExtractions = [];
+    const foreignQuestionsOnPage = [];
+    const foreignQuotesOnPage = [];
     const foreignEntityPages = [];
     const pageEntityPubkeys = new Set();
 
@@ -354,7 +385,9 @@ export function buildPageContext(url, {
 
         switch (ev.kind) {
             case 30023: {
-                const isEntityPage = allTags(ev, 't').some((t) => t[1] === ENTITY_PAGE_MARKER);
+                const tTags = allTags(ev, 't');
+                const isEntityPage = tTags.some((t) => t[1] === ENTITY_PAGE_MARKER);
+                const isCaseBriefArticle = tTags.some((t) => t[1] === CASE_BRIEF_MARKER);
                 const rUrl = firstTag(ev, 'r');
                 const capUrl = firstTag(ev, 'capture-url');
                 const xHash = firstTag(ev, 'x');
@@ -362,7 +395,14 @@ export function buildPageContext(url, {
                 const respondsTo = parseRespondsTo(ev);
                 const imeta = parseImetaTags(ev);
                 const pseudo = { url: rUrl, capture_url: capUrl || null };
-                const isSnapshotOfPage = candidates.some((c) => articleAnswersTo(pseudo, c));
+                // Match strictly on artifact-own URLs (primary `r`, `capture-url`,
+                // artifact-native web `i`), never outbound-link `r` tags.
+                const isSnapshotOfPage = !isEntityPage && !isCaseBriefArticle && (
+                    candidates.some((c) => articleAnswersTo(pseudo, c))
+                    || urlMatchesSet(rUrl, urlSet)
+                    || (capUrl && urlMatchesSet(capUrl, urlSet))
+                    || eventWebIMatchesSet(ev, urlSet)
+                );
                 if (isEntityPage) {
                     const subj = allTags(ev, 'p').find((t) => t[3] === 'subject') || allTags(ev, 'p')[0];
                     foreignEntityPages.push({
@@ -370,6 +410,8 @@ export function buildPageContext(url, {
                         contentPreview: String(ev.content || '').slice(0, 600),
                         createdAt: ev.created_at || 0, author: auth, ring
                     });
+                } else if (isCaseBriefArticle) {
+                    break;
                 } else if (isSnapshotOfPage) {
                     if (xHash) pageHashes.add(xHash);
                     for (const pt of allTags(ev, 'p')) {
@@ -404,6 +446,7 @@ export function buildPageContext(url, {
                 };
                 if (coord) foreignClaimsAll.set(coord, wrapped);
                 const matchesPage = urlMatchesSet(parsed.url, urlSet)
+                    || eventWebIMatchesSet(ev, urlSet)
                     || (parsed.articleHash && pageHashes.has(parsed.articleHash));
                 if (matchesPage) {
                     if (parsed.articleHash) pageHashes.add(parsed.articleHash);
@@ -498,7 +541,40 @@ export function buildPageContext(url, {
             }
             case 30070: {
                 const parsed = parseExtractionAnalysisEvent(ev);
-                if (parsed) foreignExtractions.push({ parsed, coord, eventId: ev.id, author: auth, ring });
+                if (parsed) foreignExtractions.push({ parsed, coord, eventId: ev.id, author: auth, ring, rawEvent: ev });
+                break;
+            }
+            case 30072: {
+                const parsed = parseQuestionEvent(ev);
+                if (!parsed || !parsed.verbatim) break;
+                const matchesPage = urlMatchesSet(parsed.source_url, urlSet)
+                    || eventWebIMatchesSet(ev, urlSet)
+                    || (parsed.article_hash && pageHashes.has(parsed.article_hash));
+                if (matchesPage) {
+                    if (parsed.article_hash) pageHashes.add(parsed.article_hash);
+                    for (const apk of parsed.aboutPubkeys || []) pageEntityPubkeys.add(apk);
+                    foreignQuestionsOnPage.push({
+                        ...parsed, coord, eventId: ev.id, author: auth, ring,
+                        membraneState: memState, rawEvent: ev
+                    });
+                }
+                break;
+            }
+            case 30073: {
+                const parsed = parseQuoteEvent(ev);
+                if (!parsed || !parsed.verbatim) break;
+                const matchesPage = urlMatchesSet(parsed.source_url, urlSet)
+                    || eventWebIMatchesSet(ev, urlSet)
+                    || (parsed.article_hash && pageHashes.has(parsed.article_hash));
+                if (matchesPage) {
+                    if (parsed.article_hash) pageHashes.add(parsed.article_hash);
+                    for (const apk of parsed.aboutPubkeys || []) pageEntityPubkeys.add(apk);
+                    if (parsed.speakerPubkey) pageEntityPubkeys.add(parsed.speakerPubkey);
+                    foreignQuotesOnPage.push({
+                        ...parsed, coord, eventId: ev.id, author: auth, ring,
+                        membraneState: memState, rawEvent: ev
+                    });
+                }
                 break;
             }
             default:
@@ -884,7 +960,7 @@ export function buildPageContext(url, {
         });
     }
     for (const f of foreignFindings) {
-        if (f.url && !urlMatchesSet(f.url, urlSet)) continue;
+        if (f.url && !urlMatchesSet(f.url, urlSet) && !eventWebIMatchesSet(f.rawEvent, urlSet)) continue;
         const anchors = Array.isArray(f.anchors) && f.anchors.length ? f.anchors : [{ quote: '', selector: null, timestamp: null }];
         anchors.forEach((a, i) => {
             const timing = resolveTiming({ anchor: a.selector, quote: a.quote, seconds: a.timestamp }, timingArticle, resolveTime);
@@ -1133,7 +1209,9 @@ export function buildPageContext(url, {
     for (const fe of foreignExtractions) {
         const p = fe.parsed;
         if (!p) continue;
-        if (p.articleHash && pageHashes.size > 0 && !pageHashes.has(p.articleHash) && !urlMatchesSet(p.url, urlSet)) continue;
+        const hashMatch = !!(p.articleHash && pageHashes.has(p.articleHash));
+        const urlMatch = urlMatchesSet(p.articleUrl || p.url, urlSet) || eventWebIMatchesSet(fe.rawEvent, urlSet);
+        if (!hashMatch && !urlMatch) continue;
         (p.assertions || []).forEach((a, idx) => {
             if (!a || !a.quote) return;
             const timing = resolveTiming({ quote: a.quote }, timingArticle, resolveTime);
@@ -1166,6 +1244,55 @@ export function buildPageContext(url, {
         for (const q of p.open_questions || []) {
             if (q && q.text) openQuestions.push({ text: q.text, status: EXTRACTION_REVIEW[q.status] || 'unreviewed', ring: fe.ring, author: fe.author });
         }
+    }
+
+    // Captured questions (kind 30072) & attributed quotes (kind 30073) — local + foreign
+    const pushAtom = (kind, rec, detail, meta) => {
+        const anchor = unwrapAtomAnchor(rec.anchor);
+        const timing = resolveTiming({ anchor, quote: rec.verbatim || '' }, timingArticle, resolveTime);
+        items.push({
+            id: meta.id, kind, family: kind, ring: meta.ring, allowFuzzy: meta.allowFuzzy, railOnly: false,
+            anchor, quote: rec.verbatim || '', seconds: timing.seconds, endSeconds: timing.endSeconds,
+            judgmentKinds: [], hasContradiction: false, hasPremiseAlert: false, reviewState: null,
+            author: meta.author, coord: meta.coord || null, eventId: meta.eventId || null,
+            membraneState: meta.membraneState || null, detail
+        });
+    };
+    const questionDetail = (q) => ({
+        verbatim: q.verbatim || '', canonical_question: q.canonical_question || q.verbatim || '',
+        question_type: q.question_type || 'factual', specificity: q.specificity || 'specific',
+        asker_role: q.asker_role || 'author', answer_status: q.answer_status || 'open',
+        asked_by: q.asked_by || '', directed_to: q.directed_to || '',
+        in_source_answer: q.in_source_answer || '', beats: Array.isArray(q.beats) ? q.beats : []
+    });
+    const quoteDetail = (q) => ({
+        verbatim: q.verbatim || '', normalized_summary: q.normalized_summary || '',
+        context_note: q.context_note || '', speaker: q.speaker || '', cited_by: q.cited_by || '',
+        attribution_chain: q.attribution_chain || 'firsthand_direct', quote_function: q.quote_function || 'aphorism',
+        verified_against_primary: q.verified_against_primary || 'unverified_secondary',
+        original_source_url: q.original_source_url || '', spoken_at: q.spoken_at || '',
+        requires_context: !!q.requires_context
+    });
+    const mineAuthor = authorInfo(null, 'mine', profiles, followLabels, selfSet);
+    const localQuestionIds = new Set();
+    for (const q of local.questions || []) {
+        if (!q || !q.id || !q.verbatim) continue;
+        localQuestionIds.add(q.id);
+        pushAtom('question', q, questionDetail(q), { id: `question:${q.id}`, ring: 'mine', allowFuzzy: true, author: mineAuthor, coord: q.published_coord || null });
+    }
+    for (const fq of foreignQuestionsOnPage) {
+        if (fq.ring === 'mine' && localQuestionIds.has(fq.id)) continue;
+        pushAtom('question', fq, questionDetail(fq), { id: `fquestion:${opaqueKey(fq.coord || fq.id || fq.eventId)}`, ring: fq.ring, allowFuzzy: false, author: fq.author, coord: fq.coord, eventId: fq.eventId, membraneState: fq.membraneState });
+    }
+    const localQuoteIds = new Set();
+    for (const q of local.quotes || []) {
+        if (!q || !q.id || !q.verbatim) continue;
+        localQuoteIds.add(q.id);
+        pushAtom('quote', q, quoteDetail(q), { id: `quote:${q.id}`, ring: 'mine', allowFuzzy: true, author: mineAuthor, coord: q.published_coord || null });
+    }
+    for (const fq of foreignQuotesOnPage) {
+        if (fq.ring === 'mine' && localQuoteIds.has(fq.id)) continue;
+        pushAtom('quote', fq, quoteDetail(fq), { id: `fquote:${opaqueKey(fq.coord || fq.id || fq.eventId)}`, ring: fq.ring, allowFuzzy: false, author: fq.author, coord: fq.coord, eventId: fq.eventId, membraneState: fq.membraneState });
     }
 
     // Personal notes (`page_notes`, local Mine ring)
@@ -1281,6 +1408,8 @@ export function buildPageContext(url, {
         claims: items.filter((i) => i.kind === 'claim').length,
         contradictions: spotlightContradictions.length,
         findings: items.filter((i) => i.kind === 'finding').length,
+        questions: items.filter((i) => i.kind === 'question').length,
+        quotes: items.filter((i) => i.kind === 'quote').length,
         audits: auditsPageList.length,
         briefs: caseBriefsList.length,
         responses: responses.length,

@@ -10,6 +10,8 @@ import {
     extractYouTubeVideoId,
     canonicalYouTubeUrl,
     canonicalUrlCandidates,
+    discoveryUrlKey,
+    discoveryUrlCandidates,
     normalizeForMatch,
     buildTextIndex,
     locate,
@@ -127,3 +129,56 @@ test('canonicalUrlCandidates yields canonical YouTube watch URL first and unwrap
     const wayback = canonicalUrlCandidates('https://web.archive.org/web/20250101000000/https://example.com/press-release?utm_source=x');
     assert.ok(wayback.includes('https://example.com/press-release'), 'Wayback mirror must yield original canonical URL');
 });
+
+test('discoveryUrlKey strips ordinary, W3C text, and combined fragments, canonicalizes YouTube, and rejects unsafe/invalid URLs', () => {
+    assert.equal(discoveryUrlKey('https://example.com/story#section-2'), 'https://example.com/story');
+    assert.equal(discoveryUrlKey('https://example.com/story#:~:text=excerpt'), 'https://example.com/story');
+    assert.equal(discoveryUrlKey('https://example.com/story#p:~:text=excerpt'), 'https://example.com/story');
+    assert.equal(discoveryUrlKey('https://EXAMPLE.COM/story/?utm_source=x#top'), 'https://example.com/story');
+    assert.equal(discoveryUrlKey('https://youtu.be/dQw4w9WgXcQ?t=30'), 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+    assert.equal(discoveryUrlKey('https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s#t=10'), 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+
+    assert.equal(discoveryUrlKey('https://bad host/story'), '');
+    assert.equal(discoveryUrlKey('https://user:pass@example.com/story'), '');
+    assert.equal(discoveryUrlKey('javascript:alert(1)'), '');
+    assert.equal(discoveryUrlKey('https://example.com/story\n'), '');
+});
+
+test('discoveryUrlCandidates expands safe www. toggle and same-host non-homepage canonicalHref without altering canonicalUrlCandidates', () => {
+    // canonicalUrlCandidates MUST stay tight (no www. toggle) so overlay sender auth is unchanged
+    assert.deepEqual(
+        canonicalUrlCandidates('https://example.com/story'),
+        ['https://example.com/story']
+    );
+
+    const disc = discoveryUrlCandidates('https://example.com/story?utm_source=ad#:~:text=foo');
+    assert.deepEqual(disc, ['https://example.com/story', 'https://www.example.com/story']);
+
+    // Same-host non-homepage rel=canonical is admitted; cross-host and root-homepage are rejected
+    const withSafeCanon = discoveryUrlCandidates('https://example.com/2026/story-amp', {
+        canonicalHref: 'https://www.example.com/2026/story'
+    });
+    assert.ok(withSafeCanon.includes('https://www.example.com/2026/story'));
+    assert.ok(withSafeCanon.includes('https://example.com/2026/story'));
+
+    const withCrossHost = discoveryUrlCandidates('https://example.com/story', {
+        canonicalHref: 'https://evil.example.org/story'
+    });
+    assert.equal(withCrossHost.some((u) => u.includes('evil.example.org')), false);
+
+    const withRootCanon = discoveryUrlCandidates('https://example.com/deep/story', {
+        canonicalHref: 'https://example.com/'
+    });
+    assert.equal(withRootCanon.includes('https://example.com'), false);
+    assert.equal(withRootCanon.includes('https://example.com/'), false);
+
+    // Localhost, IP, YouTube, and non-apex subdomains skip www. addition;
+    // common 2-part ccSLDs and explicit www. stripping still work.
+    assert.deepEqual(discoveryUrlCandidates('https://127.0.0.1/a'), ['https://127.0.0.1/a']);
+    assert.deepEqual(discoveryUrlCandidates('https://youtu.be/dQw4w9WgXcQ?t=30'), ['https://www.youtube.com/watch?v=dQw4w9WgXcQ']);
+    assert.deepEqual(discoveryUrlCandidates('https://blog.example.com/post'), ['https://blog.example.com/post']);
+    assert.deepEqual(discoveryUrlCandidates('https://en.wikipedia.org/wiki/Nostr'), ['https://en.wikipedia.org/wiki/Nostr']);
+    assert.deepEqual(discoveryUrlCandidates('https://bbc.co.uk/news/1'), ['https://bbc.co.uk/news/1', 'https://www.bbc.co.uk/news/1']);
+    assert.deepEqual(discoveryUrlCandidates('https://www.blog.example.com/post'), ['https://www.blog.example.com/post', 'https://blog.example.com/post']);
+});
+

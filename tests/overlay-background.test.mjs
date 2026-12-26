@@ -460,3 +460,103 @@ test('memory hygiene: pullCache is LRU-capped so browsing many pages cannot grow
     );
     assert.equal(evictedCard.absence.networkChecked, false, 'oldest URL evicted from bounded pullCache');
 });
+
+test('SECURITY GUARD (PR #2): senderAllowed stays strictly on canonicalUrlCandidates (rejects www. mismatch) while Tier 2 filters every derived candidate', async () => {
+    const io = makeMockIo();
+    // Card iframe on example.com MUST NOT be authorized to query www.example.com
+    const rWwwMismatch = await handleOverlayMessage(
+        { type: 'xray:overlay:card', url: 'https://www.example.com/press-release' },
+        cardSender('https://example.com/press-release'),
+        io
+    );
+    assert.equal(rWwwMismatch.ok, false);
+    assert.equal(rWwwMismatch.error, 'forbidden');
+
+    // Tier 2 liveUrlDiscovery must filter EVERY derived/alias candidate through isSafeForLiveDiscovery
+    const transmitted = [];
+    const tier2Io = makeMockIo({
+        flags: { inlineOverlay: true, networkOverlay: true, liveUrlDiscovery: true },
+        blocklist: ['blocked-partner.example'],
+        queryRelays: async (filter) => {
+            transmitted.push(filter);
+            return { events: [], relaysAnswered: 1, relaysFailed: 0 };
+        }
+    });
+    tier2Io.loadAliasMap = async () => ({
+        [PAGE_URL]: 'https://mail.google.com/mail/u/0/#inbox'
+    });
+
+    const res = await handleOverlayMessage(
+        { type: 'xray:overlay:lookup', url: PAGE_URL },
+        contentSender(PAGE_URL),
+        tier2Io
+    );
+    assert.equal(res.ok, true);
+    assert.ok(transmitted.length >= 1, 'safe base URL still triggers Tier 2 pull');
+    const serialized = JSON.stringify(transmitted);
+    assert.equal(serialized.includes('mail.google.com'), false, 'blocked alias target must NEVER be transmitted in Tier 2 filters');
+    for (const f of transmitted) {
+        for (const u of [...(f['#r'] || []), ...(f['#i'] || [])]) {
+            assert.equal(u.includes('#'), false, `Tier 2 filter URL must not contain fragment: ${u}`);
+        }
+    }
+
+    // Wayback URL wrapping Google Docs must transmit ZERO Tier 2 queries (neither wrapper nor embedded original)
+    const wbTransmitted = [];
+    const wbIo = makeMockIo({
+        flags: { inlineOverlay: true, networkOverlay: true, liveUrlDiscovery: true },
+        queryRelays: async (filter) => {
+            wbTransmitted.push(filter);
+            return { events: [], relaysAnswered: 1, relaysFailed: 0 };
+        }
+    });
+    const wbUrl = 'https://web.archive.org/web/20250101000000/https://docs.google.com/document/d/private123';
+    const wbRes = await handleOverlayMessage({ type: 'xray:overlay:lookup', url: wbUrl }, contentSender(wbUrl), wbIo);
+    assert.equal(wbRes.ok, true);
+    assert.equal(wbTransmitted.length, 0, 'Wayback wrapping Google Docs must NEVER transmit any Tier 2 relay query');
+});
+
+test('PR #2 overlay lookup + card surface 30072 question & 30073 quote across www. variant and update toolbar doorbell badge', async () => {
+    const { buildQuestionEvent, buildQuoteEvent } = await import('../src/shared/atom-builders.js');
+    const qEv = buildQuestionEvent({
+        id: 'q_overlay_1',
+        verbatim: 'Did the vendor disclose the conflict before signing?',
+        source_url: 'https://example.com/press-release'
+    }, { userPubkey: PK_ALICE, createdAt: 1730000100 });
+    qEv.id = 'ev_q_ov_1';
+    const qtEv = buildQuoteEvent({
+        id: 'qt_overlay_1',
+        verbatim: 'No prior disclosure was filed with procurement.',
+        speaker: 'Inspector General',
+        source_url: 'https://example.com/press-release'
+    }, { userPubkey: PK_ALICE, createdAt: 1730000110 });
+    qtEv.id = 'ev_qt_ov_1';
+
+    let seenCircleCands = null;
+    const io = makeMockIo({
+        circleResult: { events: [qEv, qtEv], profiles: { [PK_ALICE]: { display_name: 'Alice' } } }
+    });
+    const origQuery = io.circle.queryForUrl;
+    io.circle.queryForUrl = async (cands, hashes) => {
+        seenCircleCands = cands;
+        return origQuery(cands, hashes);
+    };
+
+    const wwwUrl = 'https://www.example.com/press-release?utm_source=social#lead';
+    const lookupRes = await handleOverlayMessage({ type: 'xray:overlay:lookup', url: wwwUrl }, contentSender(wwwUrl), io);
+    assert.equal(lookupRes.ok, true);
+    assert.ok(seenCircleCands.includes('https://example.com/press-release'), 'discovery candidates expand www. variant for Circle lookup');
+    assert.equal(lookupRes.items.length, 2);
+    assert.equal(lookupRes.summary.questions, 1);
+    assert.equal(lookupRes.summary.quotes, 1);
+    assert.equal(io._state.badges.length, 1);
+    assert.equal(io._state.badges[0].summary.questions, 1);
+    assert.equal(io._state.badges[0].summary.quotes, 1);
+    assert.equal(JSON.stringify(lookupRes).includes('Inspector General'), false, 'quote speaker metadata stays out of content-script lookup');
+
+    const cardRes = await handleOverlayMessage({ type: 'xray:overlay:card', url: wwwUrl }, cardSender(wwwUrl), io);
+    assert.equal(cardRes.ok, true);
+    assert.equal(cardRes.counts.questions, 1);
+    assert.equal(cardRes.counts.quotes, 1);
+});
+

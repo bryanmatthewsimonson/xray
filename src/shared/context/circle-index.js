@@ -17,10 +17,12 @@ import { Utils } from '../utils.js';
 import { normalize as normalizeUrl } from '../metadata/url-normalizer.js';
 import { dedupeReplaceable } from '../nostr-events.js';
 import { widenRelays } from '../network-feed.js';
-import { canonicalYouTubeUrl, canonicalUrlCandidates } from './anchor-resolve.js';
+import { canonicalYouTubeUrl, discoveryUrlKey, discoveryUrlCandidates } from './anchor-resolve.js';
+import { isArticleSnapshotOfUrls } from './relay-pull.js';
 
 export const CONTEXT_INDEX_DB = 'xray-context-index';
-const DB_VERSION = 1;
+export const CONTEXT_INDEX_DB_VERSION = 2;
+const DB_VERSION = CONTEXT_INDEX_DB_VERSION;
 const EVENTS_STORE = 'events';
 const PROFILES_STORE = 'profiles';
 const META_STORE = 'meta';
@@ -29,6 +31,7 @@ export const CIRCLE_SYNC_KINDS = Object.freeze([
     30023, 30040, 30054, 30055,
     30056, 30057, 30058, 30059, 30061,
     30062, 30063, 30064, 30068, 30070, 30071,
+    30072, 30073,
     1985
 ]);
 
@@ -67,8 +70,9 @@ export function openContextIndexDb() {
         try { open = idb().open(CONTEXT_INDEX_DB, DB_VERSION); }
         catch (err) { _dbPromise = null; reject(err); return; }
 
-        open.onupgradeneeded = () => {
+        open.onupgradeneeded = (event) => {
             const db = open.result;
+            const tx = open.transaction;
             if (!db.objectStoreNames.contains(EVENTS_STORE)) {
                 const store = db.createObjectStore(EVENTS_STORE, { keyPath: 'key' });
                 store.createIndex('byUrl', 'urls', { unique: false, multiEntry: true });
@@ -76,12 +80,18 @@ export function openContextIndexDb() {
                 store.createIndex('byCoord', 'coords', { unique: false, multiEntry: true });
                 store.createIndex('byEntity', 'entities', { unique: false, multiEntry: true });
                 store.createIndex('byAuthor', 'pubkey', { unique: false });
+            } else if (event && event.oldVersion > 0 && event.oldVersion < 2 && tx) {
+                // v1 -> v2: derived cache rebuild — drop stale v1 rows that indexed
+                // outbound 30023 links and reset sync cursor so 30072/30073 backfill.
+                tx.objectStore(EVENTS_STORE).clear();
             }
             if (!db.objectStoreNames.contains(PROFILES_STORE)) {
                 db.createObjectStore(PROFILES_STORE, { keyPath: 'pubkey' });
             }
             if (!db.objectStoreNames.contains(META_STORE)) {
                 db.createObjectStore(META_STORE, { keyPath: 'id' });
+            } else if (event && event.oldVersion > 0 && event.oldVersion < 2 && tx) {
+                tx.objectStore(META_STORE).clear();
             }
         };
         open.onsuccess = () => {
@@ -129,6 +139,8 @@ export function indexRowForEvent(ev) {
     const addUrl = (raw) => {
         const n = normUrlSafe(raw);
         if (n) urlSet.add(n);
+        const dKey = discoveryUrlKey(raw);
+        if (dKey) urlSet.add(dKey);
         const yt = canonicalYouTubeUrl(raw);
         if (yt) {
             const yn = normUrlSafe(yt);
@@ -141,11 +153,25 @@ export function indexRowForEvent(ev) {
     if (ownCoord) coordSet.add(ownCoord);
     const entitySet = new Set();
 
+    // On kind-30023 articles, only the FIRST `r` tag is the article's own URL;
+    // subsequent `r` tags are outbound links or responds-to copies (`responds-to`
+    // is indexed explicitly below). Skipping outbound `r` prevents citation-only
+    // articles from polluting URL lookups and Hop-2 hash joins.
+    let seenPrimaryArticleR = false;
     for (const t of ev.tags || []) {
         if (!Array.isArray(t) || !t[0] || !t[1]) continue;
         const name = t[0];
         const val = String(t[1]);
-        if (name === 'r' || name === 'i' || name === 'capture-url' || name === 'responds-to') {
+        if (name === 'r') {
+            if (ev.kind === 30023) {
+                if (!seenPrimaryArticleR) {
+                    seenPrimaryArticleR = true;
+                    addUrl(val);
+                }
+            } else {
+                addUrl(val);
+            }
+        } else if (name === 'i' || name === 'capture-url' || name === 'responds-to') {
             addUrl(val);
         } else if (name === 'x' && HEX64_RE.test(val)) {
             hashSet.add(val.toLowerCase());
@@ -272,9 +298,16 @@ export async function getCircleMeta() {
  * @param {string[]} [extraHashes]  optional known local article hashes
  */
 export async function queryCircleForUrl(urlOrCandidates, extraHashes = []) {
-    const candidates = Array.isArray(urlOrCandidates)
-        ? urlOrCandidates.filter(Boolean)
-        : canonicalUrlCandidates(urlOrCandidates);
+    const candSet = new Set();
+    const rawInputs = Array.isArray(urlOrCandidates)
+        ? urlOrCandidates
+        : (typeof urlOrCandidates === 'string' && urlOrCandidates ? [urlOrCandidates] : []);
+    for (const u of rawInputs) {
+        if (typeof u !== 'string' || !u) continue;
+        candSet.add(u);
+        for (const d of discoveryUrlCandidates(u)) candSet.add(d);
+    }
+    const candidates = [...candSet];
     const hashes = new Set((extraHashes || []).filter((h) => typeof h === 'string' && HEX64_RE.test(h)).map((h) => h.toLowerCase()));
     if (!candidates.length && hashes.size === 0) {
         return { events: [], profiles: {} };
@@ -302,11 +335,16 @@ export async function queryCircleForUrl(urlOrCandidates, extraHashes = []) {
         addRows(await req(byUrl.getAll(u)));
     }
 
-    // Collect discovered hashes, coordinates (including 30055 counterparts!), and entities
+    // Collect discovered hashes, coordinates (including 30055 counterparts!), and entities.
+    // Rebuttal (`responds-to`) and synthetic `30023` rows stay in `collected` for
+    // relationship rendering, but ONLY verified snapshots of `candSet` seed Hop-2 `#x` joins.
     const coords = new Set();
     const entities = new Set();
     for (const row of collected.values()) {
-        for (const h of row.hashes || []) hashes.add(h);
+        const maySeedHash = row.kind !== 30023 || isArticleSnapshotOfUrls(row.event, candSet);
+        if (maySeedHash) {
+            for (const h of row.hashes || []) hashes.add(h);
+        }
         for (const c of row.coords || []) coords.add(c);
         for (const e of row.entities || []) entities.add(e);
     }

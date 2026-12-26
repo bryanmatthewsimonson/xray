@@ -43,7 +43,7 @@ import {
 } from '../shared/incorporation.js';
 import { PageNotes, NOTE_ID_RE, MAX_NOTE_TEXT } from '../shared/page-notes.js';
 import { putSessionArticle } from '../shared/session-articles.js';
-import { canonicalUrlCandidates } from '../shared/context/anchor-resolve.js';
+import { canonicalUrlCandidates, discoveryUrlCandidates } from '../shared/context/anchor-resolve.js';
 import { resolveItemMediaTime } from '../shared/context/media-time.js';
 import { buildPageContext } from '../shared/context/projection.js';
 import { toLookupItems, toLookupSummary, sanitizeAnchor } from '../shared/context/lookup-strip.js';
@@ -53,7 +53,7 @@ import {
     getCircleMeta,
     upsertCircleEvents
 } from '../shared/context/circle-index.js';
-import { pullPageFromRelays, isSafeForLiveDiscovery } from '../shared/context/relay-pull.js';
+import { pullPageFromRelays, safeLiveDiscoveryCandidates } from '../shared/context/relay-pull.js';
 import { parseFollowPackInput } from '../shared/context/follow-packs.js';
 import { fromExtensionPage } from './llm-jobs.js';
 
@@ -267,6 +267,8 @@ function updateToolbarBadge(tabId, summary) {
     try {
         const total = (summary.claims || 0)
             + (summary.findings || 0)
+            + (summary.questions || 0)
+            + (summary.quotes || 0)
             + (summary.briefs || 0)
             + (summary.audits || 0)
             + (summary.notes || 0);
@@ -432,6 +434,22 @@ async function resolveArchived(url, io) {
     return { url: canonical, candidates: expanded, article, articleHash, priorHashes, aliasMap };
 }
 
+function buildDiscoveryCandidates(url, canonicalCandidates, aliasMap) {
+    const out = [];
+    const add = (u) => { if (u && !out.includes(u)) out.push(u); };
+    for (const d of discoveryUrlCandidates(url)) add(d);
+    for (const c of canonicalCandidates || []) {
+        add(c);
+        for (const d of discoveryUrlCandidates(c)) add(d);
+        const resolved = resolveWithMap(aliasMap, c);
+        if (resolved) {
+            add(resolved);
+            for (const d of discoveryUrlCandidates(resolved)) add(d);
+        }
+    }
+    return out;
+}
+
 function getFreshPullCache(canonicalUrl) {
     const entry = pullCache.get(canonicalUrl);
     if (!entry) return null;
@@ -564,6 +582,7 @@ async function assemble(url, io, { allowTier2AutoPull = false } = {}) {
     };
 
     if (io.isEnabled('networkOverlay')) {
+        const discoveryCandidates = buildDiscoveryCandidates(url, candidates, aliasMap);
         const [followSet, incorporated, dismissals, circleMeta] = await Promise.all([
             safeCall(() => io.follows.getGlobal(), []),
             safeCall(() => io.incorporation.loadIncorporated(), {}),
@@ -573,7 +592,7 @@ async function assemble(url, io, { allowTier2AutoPull = false } = {}) {
 
         // Tier 0: Zero-leak local Circle Index lookup (<5 ms)
         const circleHit = await safeCall(
-            () => io.circle.queryForUrl(candidates, allKnownHashes),
+            () => io.circle.queryForUrl(discoveryCandidates, allKnownHashes),
             { events: [], profiles: {} }
         );
 
@@ -584,11 +603,12 @@ async function assemble(url, io, { allowTier2AutoPull = false } = {}) {
         let cached = getFreshPullCache(canonical);
         if (!cached && allowTier2AutoPull && io.isEnabled('liveUrlDiscovery')) {
             const blocklist = await safeCall(() => io.readDiscoveryBlocklist(), []);
-            if (isSafeForLiveDiscovery(url, blocklist)) {
+            const safeCands = safeLiveDiscoveryCandidates(url, blocklist, { extraCandidates: discoveryCandidates });
+            if (safeCands.length > 0) {
                 const configuredRelays = await io.relays.configured();
                 const pulled = await safeCall(() => pullPageFromRelays({
                     url,
-                    urlCandidates: candidates,
+                    urlCandidates: safeCands,
                     ring: 'everyone',
                     followEntries: followSet,
                     configuredRelays,
@@ -717,7 +737,8 @@ async function handleCard(message, io) {
 async function handlePull(message, sender, io) {
     if (!io.isEnabled('networkOverlay')) return DISABLED;
     const ring = message.ring === 'everyone' ? 'everyone' : 'network';
-    const { url: canonical, candidates, articleHash, priorHashes } = await resolveArchived(message.url, io);
+    const { url: canonical, candidates, articleHash, priorHashes, aliasMap } = await resolveArchived(message.url, io);
+    const discoveryCandidates = buildDiscoveryCandidates(message.url, candidates, aliasMap);
     const knownHashes = [
         ...(articleHash ? [articleHash] : []),
         ...(priorHashes || [])
@@ -727,7 +748,7 @@ async function handlePull(message, sender, io) {
 
     const pulled = await pullPageFromRelays({
         url: message.url,
-        urlCandidates: candidates,
+        urlCandidates: discoveryCandidates,
         ring,
         followEntries,
         configuredRelays,

@@ -145,6 +145,8 @@ export function toLookupSummary(projection) {
         claims: Number(c.claims) || 0,
         contradictions: Number(c.contradictions) || 0,
         findings: Number(c.findings) || 0,
+        questions: Number(c.questions) || 0,
+        quotes: Number(c.quotes) || 0,
         audits: Number(c.audits) || 0,
         briefs: Number(c.briefs) || 0,
         responses: Number(c.responses) || 0,

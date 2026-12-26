@@ -101,6 +101,114 @@ export function canonicalUrlCandidates(url) {
     return out;
 }
 
+// eslint-disable-next-line no-control-regex
+const DISCOVERY_CTRL_RE = /[\x00-\x1f\x7f]/;
+const YOUTUBE_HOSTS = new Set(['youtube.com', 'm.youtube.com', 'youtu.be', 'youtube-nocookie.com']);
+const MAX_DISCOVERY_CANDIDATES = 8;
+
+function isBareIpOrLocalHost(host) {
+    const h = String(host || '').toLowerCase().replace(/^\[|\]$/g, '');
+    if (!h || h === 'localhost' || !h.includes('.') || h.includes(':')) return true;
+    return /^\d{1,3}(?:\.\d{1,3}){3}$/.test(h);
+}
+
+/**
+ * Strictly fragment-free canonical discovery key for an http(s) URL.
+ * Normalizes YouTube video variants to their canonical watch URL, strips
+ * ordinary and W3C `#:~:text=` fragments, and rejects invalid, credentialed,
+ * or control-character URLs. Dedicated to read-side discovery matching —
+ * NEVER alters archive identity or sender authorization.
+ */
+export function discoveryUrlKey(rawUrl) {
+    if (typeof rawUrl !== 'string' || !rawUrl || DISCOVERY_CTRL_RE.test(rawUrl)) return '';
+    let parsed;
+    try { parsed = new URL(rawUrl); } catch (_) { return ''; }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+    if (!parsed.hostname || parsed.username || parsed.password) return '';
+    const yt = canonicalYouTubeUrl(parsed.href);
+    if (yt) return normalizeUrl(yt);
+    parsed.hash = '';
+    const norm = normalizeUrl(parsed.href);
+    const hashIdx = norm.indexOf('#');
+    return hashIdx === -1 ? norm : norm.slice(0, hashIdx);
+}
+
+/**
+ * Fragment-free read-side URL discovery candidates for relay `#i`/`#r` and
+ * Circle Index lookups. Strictly separate from `canonicalUrlCandidates()` so
+ * `background/overlay.js` sender authorization and `archive-cache` keys stay
+ * tightly scoped.
+ *
+ * Includes:
+ *   - canonical YouTube watch URL & archive/mirror recovered originals
+ *   - fragment-free normalized tab URL
+ *   - safe same-host `www.` toggle (non-IP, non-localhost, non-YouTube)
+ *   - optional same-host non-homepage `<link rel="canonical">`
+ */
+export function discoveryUrlCandidates(url, {
+    canonicalHref = null,
+    includeWwwToggle = true,
+    maxCandidates = MAX_DISCOVERY_CANDIDATES
+} = {}) {
+    if (typeof url !== 'string' || !url) return [];
+    const cap = Math.max(1, Math.min(MAX_DISCOVERY_CANDIDATES, Number(maxCandidates) || MAX_DISCOVERY_CANDIDATES));
+    const out = [];
+    const push = (raw) => {
+        if (out.length >= cap) return;
+        const key = discoveryUrlKey(raw);
+        if (key && !out.includes(key)) out.push(key);
+    };
+
+    for (const c of canonicalUrlCandidates(url)) push(c);
+    push(url);
+
+    // Optional safe same-host non-homepage `<link rel="canonical">`
+    if (typeof canonicalHref === 'string' && canonicalHref) {
+        try {
+            const base = new URL(url);
+            const rel = new URL(canonicalHref, base.href);
+            const baseApex = base.hostname.toLowerCase().replace(/^www\./, '');
+            const relApex = rel.hostname.toLowerCase().replace(/^www\./, '');
+            const baseHasPath = base.pathname && base.pathname !== '/';
+            const relIsRootOnly = (!rel.pathname || rel.pathname === '/') && !rel.search;
+            if (baseApex && baseApex === relApex && !(baseHasPath && relIsRootOnly)) {
+                push(rel.href);
+            }
+        } catch (_) { /* ignore invalid canonicalHref */ }
+    }
+
+    // Safe `www.` toggle on already-accepted discovery candidates:
+    // always strip `www.` when present; only prepend `www.` on apex or
+    // common 2-part ccSLD domains (never `www.sub.example.com`).
+    if (includeWwwToggle && out.length < cap) {
+        const COMMON_CC_SLDS = new Set(['co', 'com', 'org', 'net', 'gov', 'edu', 'ac', 'mil', 'ne', 'or', 'go']);
+        const snapshot = [...out];
+        for (const cand of snapshot) {
+            if (out.length >= cap) break;
+            try {
+                const u = new URL(cand);
+                const host = u.hostname.toLowerCase();
+                const apex = host.replace(/^www\./, '');
+                if (isBareIpOrLocalHost(apex) || YOUTUBE_HOSTS.has(apex)) continue;
+                if (host.startsWith('www.')) {
+                    u.hostname = apex;
+                    push(u.href);
+                } else {
+                    const labels = apex.split('.');
+                    const isApex = labels.length === 2
+                        || (labels.length === 3 && labels[2].length === 2 && COMMON_CC_SLDS.has(labels[1]));
+                    if (isApex) {
+                        u.hostname = `www.${apex}`;
+                        push(u.href);
+                    }
+                }
+            } catch (_) { /* ignore */ }
+        }
+    }
+
+    return out;
+}
+
 // ------------------------------------------------------------------
 // Normalization (with a normalized-index -> raw-index map)
 // ------------------------------------------------------------------
