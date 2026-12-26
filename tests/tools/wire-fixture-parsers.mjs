@@ -70,6 +70,8 @@ export const PARSERS = {
         return { parsed: article, checks: [...checks,
             ['url', article.url, i.url], ['title', article.title, i.title], ['byline', article.byline, i.byline],
             ['siteName', article.siteName, i.siteName], ['publishedAt', article.publishedAt, i.publishedAt],
+            ['NIP-73 web i tag', tags(ev, 'i').some((t) => t[1] === i.url), true],
+            ['NIP-73 web k tag', tags(ev, 'k').some((t) => t[1] === 'web'), true],
             ['textContent is the body verbatim', article.textContent, i.content],
             ['stripMetadataHeader recovers the body', stripMetadataHeader(ev.content), i.content],
             ['x tag = articleHash(body)', tag(ev, 'x'), await articleHash(i.content)]
@@ -111,6 +113,8 @@ export const PARSERS = {
         const p = parseClaimEvent(ev);
         return { parsed: p, checks: [nonNull('parseClaimEvent', p),
             ['id', p.id, f.inputs.claim.id], ['text', p.text, f.inputs.claim.text], ['url', p.url, f.inputs.articleUrl],
+            ['NIP-73 web i tag', tags(ev, 'i').some((t) => t[1] === f.inputs.articleUrl), true],
+            ['NIP-73 web k tag', tags(ev, 'k').some((t) => t[1] === 'web'), true],
             ['isKey', p.isKey, true], ['articleHash', p.articleHash, f.inputs.claim.article_hash],
             ['about entity names', p.about, ['Jane Roe']], ['source', p.source, 'Jane Roe'],
             ['about p', ev.tags.find((t) => t[0] === 'p' && t[3] === 'about')[1], f.inputs.entities[f.inputs.claim.about[0]].keypair.pubkey]

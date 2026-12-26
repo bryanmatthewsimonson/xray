@@ -12,9 +12,50 @@ import { Crypto } from './crypto.js';
 import { Utils } from './utils.js';
 import { ContentExtractor } from './content-extractor.js';
 import { buildRespondsToTag, RESPONDS_TO_RELATIONSHIPS } from './metadata/builders.js';
+import { normalize as normalizeUrl } from './metadata/url-normalizer.js';
 import { articleHash } from './audit/article-hash.js';
 import { generateEntityId, canonicalIdOf } from './entity-model.js';
 import { buildImetaTag, parseImetaTags, isPublicBlossomUrl, findArchivedMediaForSource } from './blossom.js';
+
+// Strict NIP-73 web URL projection (fragment-free, http(s) only, no embedded
+// credentials, no ASCII control characters). Keeps `url-normalizer.js`
+// (which intentionally preserves W3C `#:~:text=` fragments for local anchoring)
+// and existing `r`/`d`/`x`/cache-key behavior completely unchanged.
+// eslint-disable-next-line no-control-regex
+const ASCII_CTRL_RE = /[\x00-\x1f\x7f]/;
+
+export function nip73WebId(raw) {
+  if (typeof raw !== 'string') return null;
+  if (!raw || ASCII_CTRL_RE.test(raw)) return null;
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch (_) {
+    return null;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+  if (!parsed.hostname || parsed.username || parsed.password) return null;
+  parsed.hash = '';
+  const normalized = normalizeUrl(parsed.href);
+  if (typeof normalized !== 'string' || !/^https?:\/\//i.test(normalized)) return null;
+  const hashIdx = normalized.indexOf('#');
+  return hashIdx === -1 ? normalized : normalized.slice(0, hashIdx);
+}
+
+function makeIkPusher(tags) {
+  const seenI = new Set();
+  const seenK = new Set();
+  return (iVal, kVal) => {
+    if (typeof iVal !== 'string' || !iVal || seenI.has(iVal)) return;
+    seenI.add(iVal);
+    tags.push(['i', iVal]);
+    const kv = typeof kVal === 'string' ? kVal.trim().toLowerCase() : '';
+    if (kv && !seenK.has(kv)) {
+      seenK.add(kv);
+      tags.push(['k', kv]);
+    }
+  };
+}
 
 // Phase 23.1 — the source-type whitelist, inlined (the `media` pattern)
 // to keep event-builder free of a truth-taxonomy import edge. Kept in
@@ -232,6 +273,16 @@ export const EventBuilder = {
       ['client', 'xray']
     ];
 
+    // NIP-73 additive web URL anchor (strictly fragment-free normalized http(s))
+    // + deduped i/k pusher so `{"kinds":[30023],"#i":["<canonical-url>"],"#k":["web"]}`
+    // discovers captures across tracking-param / trailing-slash / fragment variants
+    // without changing the primary `r` or `d` derivation.
+    const pushIK = makeIkPusher(tags);
+    const webId = nip73WebId(article.url);
+    if (webId) {
+      pushIK(webId, 'web');
+    }
+
     // Phase 18 C5 mirror (COMPLEX_CONTENT_DESIGN.md §6.3/§7): when the
     // capture carries an extraction provenance record, `method` and
     // `source_hash` publish as ADDITIVE tags so consumers can
@@ -285,11 +336,12 @@ export const EventBuilder = {
 
     // Phase 18 C2 — scholarly identity (additive/optional): a DOI rides
     // as a greppable `doi` tag plus its NIP-73 external-id form
-    // (['i', 'doi:<lowercase>']); an arXiv id as `arxiv`. Metadata the
-    // publisher embedded, never inferred.
+    // (['i', 'doi:<lowercase>'] + ['k', 'doi']); an arXiv id as `arxiv`.
+    // Metadata the publisher embedded, never inferred.
     if (article.scholar && article.scholar.doi) {
+      const doiNorm = String(article.scholar.doi).trim().toLowerCase();
       tags.push(['doi', article.scholar.doi]);
-      tags.push(['i', 'doi:' + article.scholar.doi.toLowerCase()]);
+      if (doiNorm) pushIK('doi:' + doiNorm, 'doi');
     }
     if (article.scholar && article.scholar.arxiv_id) {
       const v = article.scholar.arxiv_version ? 'v' + article.scholar.arxiv_version : '';
@@ -307,12 +359,15 @@ export const EventBuilder = {
       const pod = article.podcast;
       if (pod.show)  tags.push(['show', String(pod.show)]);
       if (pod.feed_guid) {
-        tags.push(['podcast_guid', String(pod.feed_guid)]);
-        tags.push(['i', 'podcast:guid:' + String(pod.feed_guid).toLowerCase()]);
+        const feedGuid = String(pod.feed_guid);
+        const feedGuidNorm = feedGuid.trim().toLowerCase();
+        tags.push(['podcast_guid', feedGuid]);
+        if (feedGuidNorm) pushIK('podcast:guid:' + feedGuidNorm, 'podcast:guid');
       }
       if (pod.episode_guid) {
-        tags.push(['podcast_episode_guid', String(pod.episode_guid)]);
-        tags.push(['i', 'podcast:item:guid:' + String(pod.episode_guid)]);
+        const episodeGuid = String(pod.episode_guid);
+        tags.push(['podcast_episode_guid', episodeGuid]);
+        if (episodeGuid.trim()) pushIK('podcast:item:guid:' + episodeGuid, 'podcast:item:guid');
       }
       if (pod.feed_url) {
         tags.push(['feed_url', String(pod.feed_url)]);
@@ -715,6 +770,11 @@ export const EventBuilder = {
       ['d', claim.id],
       ['r', articleUrl],
     ];
+    const pushIK = makeIkPusher(tags);
+    const webId = nip73WebId(articleUrl);
+    if (webId) {
+      pushIK(webId, 'web');
+    }
     if (articleTitle) tags.push(['title', articleTitle]);
     if (predictionRef && predictionRef.pred_d) {
       tags.push(['a', `30058:${userPubkey}:${predictionRef.pred_d}`, '', 'prediction']);

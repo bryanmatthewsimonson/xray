@@ -217,8 +217,8 @@ export const SPECS = [
         builder: { module: 'src/shared/event-builder.js', fn: 'EventBuilder.buildArticleEvent' },
         notes: 'Content bakes the wall-clock/locale `**Archived**` date (event-builder.js buildArticleEvent) and '
             + 'created_at is Date.now inline, so the event is pinned once; the test compares tags exactly and '
-            + 'content with the Published|Archived header line stripped (ARTICLE_DATE_LINE_RE). Entity tags never '
-            + 'emit today (Storage.entities.get is a dead stub); entities/claims are passed empty.',
+            + 'content with the Published|Archived header line stripped (ARTICLE_DATE_LINE_RE). Entities/claims are '
+            + 'passed empty here (Storage.entities is bridged at runtime by EntityModel in extension surfaces).',
         inputs: {
             article: {
                 url: ARTICLE_URL, title: 'The Story', domain: 'example.com', siteName: 'Example Daily',

@@ -65,14 +65,16 @@ test('30023 builder emits additive doi/i/arxiv tags from article.scholar', async
     const ev = await EventBuilder.buildArticleEvent(article, [], 'f'.repeat(64));
     assert.equal(ev.pubkey, 'f'.repeat(64));
     assert.deepEqual(ev.tags.find((t) => t[0] === 'doi'), ['doi', '10.1234/ABC.567']);
-    assert.deepEqual(ev.tags.find((t) => t[0] === 'i'), ['i', 'doi:10.1234/abc.567']);
+    assert.ok(ev.tags.some((t) => t[0] === 'i' && t[1] === 'doi:10.1234/abc.567'), 'doi NIP-73 i tag emitted');
+    assert.ok(ev.tags.some((t) => t[0] === 'k' && t[1] === 'doi'), 'doi NIP-73 k tag emitted');
     assert.deepEqual(ev.tags.find((t) => t[0] === 'arxiv'), ['arxiv', '2406.01234v2']);
 
-    // Absent scholar → no tags (additive means absent, not empty).
+    // Absent scholar → no scholarly tags (additive means absent, not empty).
     const bare = await EventBuilder.buildArticleEvent({ url: 'https://x.test/a', title: 'T', textContent: 'B' }, [], 'f'.repeat(64));
-    for (const name of ['doi', 'i', 'arxiv']) {
+    for (const name of ['doi', 'arxiv']) {
         assert.equal(bare.tags.find((t) => t[0] === name), undefined, `no ${name} tag`);
     }
+    assert.equal(bare.tags.some((t) => t[0] === 'i' && String(t[1]).startsWith('doi:')), false, 'no doi i tag');
 });
 
 test('arxiv: old-style (pre-2007) ids match from URLs — 7 digits, subject classes', () => {
