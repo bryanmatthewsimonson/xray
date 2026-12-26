@@ -45,6 +45,8 @@ const REL_LABELS = Object.freeze({
 const KIND_LABELS = Object.freeze({
     claim: 'Claim',
     finding: 'Forensic maneuver',
+    question: 'Question',
+    quote: 'Attributed quote',
     audit: 'Audit evidence',
     'brief-quote': 'Case brief quote',
     extraction: 'Extraction',
@@ -246,6 +248,33 @@ function renderItemBody(item) {
                 parts.push('<div class="xr-ov-subblock xr-ov-subblock--model">'
                     + '<div class="xr-ov-subhead"><span>Model note (unendorsed)</span></div>'
                     + `<p class="xr-ov-text">${esc(str(d.model_note))}</p></div>`);
+            }
+            return parts.join('');
+        }
+        case 'question': {
+            const parts = [];
+            if (d.canonical_question && d.canonical_question !== d.verbatim) {
+                parts.push(`<p class="xr-ov-text">${esc(str(d.canonical_question))}</p>`);
+            }
+            if (d.question_type) parts.push(row('Type', d.question_type));
+            if (d.answer_status) parts.push(row('Status', d.answer_status));
+            if (d.asked_by) parts.push(row('Asked by', d.asked_by));
+            if (d.directed_to) parts.push(row('Directed to', d.directed_to));
+            if (d.in_source_answer) parts.push(row('In-source answer', d.in_source_answer));
+            return parts.join('');
+        }
+        case 'quote': {
+            const parts = [];
+            if (d.speaker) parts.push(row('Speaker', d.speaker));
+            if (d.cited_by) parts.push(row('Cited by', d.cited_by));
+            if (d.attribution_chain) parts.push(row('Attribution', d.attribution_chain));
+            if (d.verified_against_primary) parts.push(row('Primary check', d.verified_against_primary));
+            if (d.normalized_summary) parts.push(`<p class="xr-ov-text">${esc(str(d.normalized_summary))}</p>`);
+            if (d.context_note) parts.push(row('Context', d.context_note));
+            const origHref = safeHref(d.original_source_url);
+            if (origHref) {
+                parts.push(`<div class="xr-ov-row"><span class="xr-ov-row-label">Primary source:</span>`
+                    + `<a class="xr-ov-link" href="${esc(origHref)}" target="_blank" rel="noopener">${esc(origHref)} ↗</a></div>`);
             }
             return parts.join('');
         }
