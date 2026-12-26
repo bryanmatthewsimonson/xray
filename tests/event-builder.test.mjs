@@ -17,7 +17,10 @@ globalThis.chrome = globalThis.chrome || {
     storage: { local: { get(_k, cb) { cb({}); }, set(_o, cb) { cb && cb(); }, remove(_k, cb) { cb && cb(); } } }
 };
 
-const { EventBuilder } = await import('../src/shared/event-builder.js');
+const { EventBuilder, nip73WebId } = await import('../src/shared/event-builder.js');
+const { Storage } = await import('../src/shared/storage.js');
+const { parseClaimEvent } = await import('../src/shared/claim-model.js');
+const { normalize: normalizeUrl } = await import('../src/shared/metadata/url-normalizer.js');
 
 const PUBKEY = '4ba5145ddce7322c3422096997fdf9d5cf9198312d7567b0dda275e580654a9f';
 
@@ -823,3 +826,210 @@ test('extractArticleUrl & reconstructArticleFromEvent handle nostr-article-captu
     assert.equal(EventBuilder.extractArticleUrl({ kind: 30023, tags: [['url', 'https://a.test/1']], content: '' }), 'https://a.test/1');
     assert.equal(EventBuilder.extractArticleUrl({ kind: 30023, tags: [['d', 'https://b.test/2']], content: '' }), 'https://b.test/2');
 });
+
+// --- NIP-73 i/k convergence on 30023 & 30040 -----------------------------
+
+test('nip73WebId strips all fragments (including W3C text fragments) and rejects invalid, credentialed, or non-web URLs', () => {
+    // Ordinary, W3C text, and combined fragments are all stripped on wire `i`.
+    assert.equal(nip73WebId('https://example.com/story#section'), 'https://example.com/story');
+    assert.equal(nip73WebId('https://example.com/story#:~:text=excerpt'), 'https://example.com/story');
+    assert.equal(nip73WebId('https://example.com/story#p:~:text=excerpt'), 'https://example.com/story');
+    assert.equal(
+        nip73WebId('HTTPS://Example.COM/story/?utm_source=x&b=2&a=1#:~:text=foo'),
+        'https://example.com/story?a=1&b=2'
+    );
+
+    // Existing shared url-normalizer still preserves W3C text fragments (unchanged contract).
+    assert.equal(
+        normalizeUrl('https://example.com/story#:~:text=excerpt'),
+        'https://example.com/story#:~:text=excerpt'
+    );
+
+    // Invalid, credential-bearing, control-char, and non-web URLs are strictly rejected.
+    for (const bad of [
+        null, undefined, '', '   ', 'not a url',
+        'https://bad host', 'http://',
+        'https://user:pass@example.com/story',
+        'https://user@example.com/story',
+        'https://example.com/story\ninjected',
+        'https://example.com/story\tfoo',
+        'ftp://example.com/file',
+        'urn:isbn:9780140449136',
+        'javascript:alert(1)'
+    ]) {
+        assert.equal(nip73WebId(bad), null, `expected null for ${JSON.stringify(bad)}`);
+    }
+});
+
+test('two raw URL variants produce equal NIP-73 web i tags while preserving distinct historical d and verbatim r', async () => {
+    const rawA = 'HTTPS://Example.COM/story/?utm_source=newsletter&b=2&a=1#section';
+    const rawB = 'https://example.com/story?a=1&b=2#:~:text=excerpt';
+    const expectedWebI = 'https://example.com/story?a=1&b=2';
+
+    const artA = await EventBuilder.buildArticleEvent({ url: rawA, title: 'S', markdown: 'Body.' }, [], PUBKEY, []);
+    const artB = await EventBuilder.buildArticleEvent({ url: rawB, title: 'S', markdown: 'Body.' }, [], PUBKEY, []);
+
+    assert.deepEqual(artA.tags.find((t) => t[0] === 'r'), ['r', rawA]);
+    assert.deepEqual(artB.tags.find((t) => t[0] === 'r'), ['r', rawB]);
+    assert.notEqual(
+        artA.tags.find((t) => t[0] === 'd')[1],
+        artB.tags.find((t) => t[0] === 'd')[1],
+        'historical d derivation stays over raw url'
+    );
+    assert.deepEqual(artA.tags.filter((t) => t[0] === 'i'), [['i', expectedWebI]]);
+    assert.deepEqual(artB.tags.filter((t) => t[0] === 'i'), [['i', expectedWebI]]);
+    assert.deepEqual(artA.tags.filter((t) => t[0] === 'k'), [['k', 'web']]);
+    assert.deepEqual(artB.tags.filter((t) => t[0] === 'k'), [['k', 'web']]);
+
+    const claimA = EventBuilder.buildClaimEvent({ id: 'claim_a', text: 'T', about: [] }, rawA, 'S', PUBKEY, {});
+    const claimB = EventBuilder.buildClaimEvent({ id: 'claim_b', text: 'T', about: [] }, rawB, 'S', PUBKEY, {});
+    assert.deepEqual(claimA.tags.find((t) => t[0] === 'r'), ['r', rawA]);
+    assert.deepEqual(claimB.tags.find((t) => t[0] === 'r'), ['r', rawB]);
+    assert.deepEqual(claimA.tags.filter((t) => t[0] === 'i'), [['i', expectedWebI]]);
+    assert.deepEqual(claimB.tags.filter((t) => t[0] === 'i'), [['i', expectedWebI]]);
+    assert.deepEqual(claimA.tags.filter((t) => t[0] === 'k'), [['k', 'web']]);
+    assert.deepEqual(claimB.tags.filter((t) => t[0] === 'k'), [['k', 'web']]);
+
+    // Invalid / credentialed / non-web URLs emit no i/k tags on 30023 or 30040.
+    for (const badUrl of ['https://bad host', 'https://u:p@example.com/a', 'urn:isbn:9780140449136']) {
+        const badArt = await EventBuilder.buildArticleEvent({ url: badUrl, title: 'B', markdown: 'Body.' }, [], PUBKEY, []);
+        assert.equal(badArt.tags.some((t) => t[0] === 'i' || t[0] === 'k'), false, `30023 skips i/k for ${badUrl}`);
+        const badClaim = EventBuilder.buildClaimEvent({ id: 'claim_bad', text: 'T', about: [] }, badUrl, '', PUBKEY, {});
+        assert.equal(badClaim.tags.some((t) => t[0] === 'i' || t[0] === 'k'), false, `30040 skips i/k for ${badUrl}`);
+    }
+});
+
+test('buildArticleEvent pairs native DOI/podcast i tags with k tags and rejects empty payloads', async () => {
+    const ev = await EventBuilder.buildArticleEvent({
+        url: 'https://example.com/paper',
+        title: 'Native Scholar + Podcast',
+        markdown: 'Body.',
+        scholar: { doi: '10.1000/XYZ-123' },
+        podcast: { feed_guid: 'AAA-BBB-CCC', episode_guid: 'Ep-Case-42' }
+    }, [], PUBKEY, []);
+
+    const iVals = ev.tags.filter((t) => t[0] === 'i').map((t) => t[1]);
+    const kVals = ev.tags.filter((t) => t[0] === 'k').map((t) => t[1]);
+    assert.deepEqual(iVals, [
+        'https://example.com/paper',
+        'doi:10.1000/xyz-123',
+        'podcast:guid:aaa-bbb-ccc',
+        'podcast:item:guid:Ep-Case-42'
+    ]);
+    assert.deepEqual(kVals, ['web', 'doi', 'podcast:guid', 'podcast:item:guid']);
+
+    // Whitespace-only payloads never emit dangling empty NIP-73 identifiers.
+    const blank = await EventBuilder.buildArticleEvent({
+        url: 'https://example.com/ep',
+        title: 'Blank IDs',
+        markdown: 'Body.',
+        scholar: { doi: '   ' },
+        podcast: { feed_guid: '  ', episode_guid: '   ' }
+    }, [], PUBKEY, []);
+    assert.deepEqual(blank.tags.filter((t) => t[0] === 'i'), [['i', 'https://example.com/ep']]);
+    assert.deepEqual(blank.tags.filter((t) => t[0] === 'k'), [['k', 'web']]);
+});
+
+test('entity external_ids NEVER pollute 30023 or 30040 i/k tags, and alias order produces identical tags', async () => {
+    const entities = {
+        entity_canon: {
+            id: 'entity_canon',
+            name: 'Study Alpha',
+            type: 'thing',
+            keypair: { pubkey: 'a'.repeat(64) },
+            external_ids: ['doi:10.1234/abc', 'wikidata:Q1']
+        },
+        entity_alias: {
+            id: 'entity_alias',
+            name: 'Alpha Paper',
+            type: 'thing',
+            canonical_id: 'entity_canon',
+            keypair: { pubkey: 'b'.repeat(64) },
+            external_ids: ['wikidata:Q2', 'isbn:9780765382030']
+        },
+        entity_src: {
+            id: 'entity_src',
+            name: 'Dr. Source',
+            type: 'person',
+            keypair: { pubkey: 'c'.repeat(64) },
+            external_ids: ['orcid:0000-0002-1825-0097']
+        }
+    };
+
+    // 1. Ordinary news article mentioning a study entity with a DOI must NOT emit doi i/k.
+    const origEntities = Storage.entities;
+    Storage.entities = { get: async (id) => entities[id] || null };
+    try {
+        const newsArt = await EventBuilder.buildArticleEvent(
+            { url: 'https://news.example/story', title: 'News Story', markdown: 'Reports on Study Alpha.' },
+            [{ entity_id: 'entity_alias', context: 'subject' }],
+            PUBKEY,
+            []
+        );
+        assert.deepEqual(newsArt.tags.filter((t) => t[0] === 'i'), [['i', 'https://news.example/story']]);
+        assert.deepEqual(newsArt.tags.filter((t) => t[0] === 'k'), [['k', 'web']]);
+        assert.ok(newsArt.tags.some((t) => t[0] === 'p' && t[1] === 'a'.repeat(64)), 'canonical entity p-tag still emitted');
+    } finally {
+        Storage.entities = origEntities;
+    }
+
+    // 2. Claims with [canonical, alias] vs [alias, canonical] and a source entity produce identical
+    // tags and emit ONLY the source article's web i/k (never entity external_ids or alias leakage).
+    const c1 = EventBuilder.buildClaimEvent(
+        { id: 'claim_perm', text: 'Study Alpha found X.', about: ['entity_canon', 'entity_alias'], source: 'entity_src' },
+        'https://news.example/story#:~:text=Study',
+        'News Story',
+        PUBKEY,
+        entities
+    );
+    const c2 = EventBuilder.buildClaimEvent(
+        { id: 'claim_perm', text: 'Study Alpha found X.', about: ['entity_alias', 'entity_canon'], source: 'entity_src' },
+        'https://news.example/story#:~:text=Study',
+        'News Story',
+        PUBKEY,
+        entities
+    );
+    assert.deepEqual(c1.tags, c2.tags, 'alias permutation order must produce identical claim tags');
+    assert.deepEqual(c1.tags.filter((t) => t[0] === 'i'), [['i', 'https://news.example/story']]);
+    assert.deepEqual(c1.tags.filter((t) => t[0] === 'k'), [['k', 'web']]);
+});
+
+test('historical 30023 and 30040 events without NIP-73 i/k tags remain readable', () => {
+    const legacyArticle = {
+        id: '3'.repeat(64),
+        kind: 30023,
+        pubkey: PUBKEY,
+        created_at: 1700000000,
+        tags: [
+            ['d', 'ab116c15d8ac8b52'],
+            ['title', 'Pre-NIP73 Article'],
+            ['published_at', '1699913600'],
+            ['r', 'https://example.com/legacy'],
+            ['client', 'xray']
+        ],
+        content: '# Pre-NIP73 Article\n\nStill readable without i/k.'
+    };
+    const art = EventBuilder.reconstructArticleFromEvent(legacyArticle);
+    assert.equal(art.url, 'https://example.com/legacy');
+    assert.equal(art.title, 'Pre-NIP73 Article');
+
+    const legacyClaim = {
+        id: '4'.repeat(64),
+        kind: 30040,
+        pubkey: PUBKEY,
+        created_at: 1700000000,
+        tags: [
+            ['d', 'claim_legacy0000000001'],
+            ['r', 'https://example.com/legacy'],
+            ['title', 'Pre-NIP73 Article'],
+            ['client', 'xray']
+        ],
+        content: 'A historical claim with no i/k tags.'
+    };
+    const claim = parseClaimEvent(legacyClaim);
+    assert.equal(claim.id, 'claim_legacy0000000001');
+    assert.equal(claim.url, 'https://example.com/legacy');
+    assert.equal(claim.text, 'A historical claim with no i/k tags.');
+});
+
+

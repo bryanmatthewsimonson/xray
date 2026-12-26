@@ -134,21 +134,25 @@ Addressable. An atomized assertion extracted from web content: the claim text pl
   "tags": [
     ["d", "claim_<sha256(source_url + '|' + normalized_text).slice(0,16)>"],
     ["r", "<source-url>"],
+    ["i", "<fragment-free-normalized-source-url>"], // additive NIP-73 web URL anchor
+    ["k", "web"],                                   // event-level NIP-73 discovery facet
     ["title", "<source title>"],
-    ["p", "<entity-pubkey>", "", "about"],     // one per entity the claim concerns
-    ["entity", "<entity name>", "about"],      // human-readable mirror per entity
-    ["p", "<source-pubkey>", "", "source"],    // who asserts it, when a quoted entity
-    ["source", "<who said it>"],               // entity name or free text
-    ["anchor", "<selector-json>"],             // W3C selector array for the exact span
-    ["key", "true"],                           // present only on key claims
-    ["quote", "<verbatim article span>"],      // optional — the exact text the claim is drawn from
-    ["x", "<canonical article hash>"],         // optional — binds the quote to the exact article version
-    ["captured_at", "<unix seconds>"],         // optional — when the human captured the claim
+    ["p", "<entity-pubkey>", "", "about"],          // one per entity the claim concerns
+    ["entity", "<entity name>", "about"],           // human-readable mirror per entity
+    ["p", "<source-pubkey>", "", "source"],         // who asserts it, when a quoted entity
+    ["source", "<who said it>"],                    // entity name or free text
+    ["anchor", "<selector-json>"],                  // W3C selector array for the exact span
+    ["key", "true"],                                // present only on key claims
+    ["quote", "<verbatim article span>"],           // optional — the exact text the claim is drawn from
+    ["x", "<canonical article hash>"],              // optional — binds the quote to the exact article version
+    ["captured_at", "<unix seconds>"],              // optional — when the human captured the claim
     ["client", "<client>"]
   ],
   "content": "<the claim text>"
 }
 ```
+
+**NIP-73 web URL tags** (additive): Every claim targeting a valid `http(s)://` URL (without embedded credentials or ASCII control characters) emits `["i", nip73WebId(source_url)]` + `["k", "web"]` alongside verbatim `r`. The `i` value is strictly **fragment-free** per NIP-73 (stripping both ordinary `#section` and W3C `#:~:text=` fragments while leaving `r`, `d`, and `anchor` selectors unchanged). Uppercase `I`/`K` (NIP-22 comment root tags) are intentionally omitted on `30040`. Entity external identifiers are **never** emitted as `i` tags on `30040` — they live exclusively on `kind 30071` `EntityRecord` events and resolve via `30071 → p(entity) → #p` so `about`/`source` roles and artifact identity stay unambiguous. Consumers MUST tolerate historical `30040` events that carry only `r` without `i`/`k`.
 
 **Text provenance tags** (all optional, additive): `quote` is the
 verbatim span of the source article the claim is drawn from —
@@ -1227,15 +1231,21 @@ returns both captures OF that URL and articles LINKING to it; the `link`/`captur
 
 History: this tag first shipped as `cites` (2026-07, briefly). "Citation" overstated the semantics — the tag asserts a hyperlink, not a scholarly citation — so it was renamed before any tagged release. Consumers MAY read `cites` tags with identical positions from events published in that window; publishers MUST emit `link`.
 
-## Kind 30023 — `x` tag (extension)
+## Kind 30023 — `d`, `x`, and NIP-73 `i`/`k` tags (extensions)
 
-A long-form article (kind 30023) SHOULD carry the canonical article hash of its own body as an indexed `x` tag (NIP-94 precedent: the SHA-256 of the thing):
+Captured web articles publish as standard NIP-23 `kind: 30023` events with:
+
+- **`d` tag derivation:** `sha256(article.url).slice(0, 16)` (lowercase hex) over the primary `r` URL as captured (after archive/mirror original-URL recovery when applicable). Retained unchanged for coordinate stability across historical events.
+- **NIP-73 `i`/`k` tags (additive, artifact-native only):** Every capture targeting a valid `http(s)://` URL (no embedded credentials or control characters) co-emits `["i", nip73WebId(article.url)]` (strictly **fragment-free**, stripping ordinary `#` and W3C `#:~:text=` fragments) and `["k", "web"]` alongside the primary `r` tag so NIP-73 URL queries converge across tracking-parameter, trailing-slash, and fragment variants. Uppercase `I`/`K` (NIP-22 comment root tags) are intentionally omitted on `30023`. Artifact-native scholarly `doi:` and podcast `podcast:guid:` / `podcast:item:guid:` `i` tags pair with deduplicated `["k", "doi"]` / `["k", "podcast:guid"]` / `["k", "podcast:item:guid"]` tags. Mentioned entities' external identifiers are **never** emitted as `i` tags on `30023`, so `#i` always denotes the captured artifact itself rather than referenced entities. Because NIP-01 evaluates `#i` and `#k` independently across an event (tag adjacency creates no binding), treat `k` as an event-level discovery facet, inspect each `i` value independently, and tolerate historical events lacking `i` or `k`.
+- **`x` tag (canonical article hash):** A captured article SHOULD carry the canonical article hash of its own body as an indexed `x` tag (NIP-94 precedent: the SHA-256 of the thing):
 
 ```
 ["x", "<sha256 of the normalized article body markdown>"]
 ```
 
 The hash input is the event `content` after stripping the client metadata header (the leading `---…---` block), normalized exactly as specified in the kind-30056 section — so any consumer can verify the tag from the event alone, and `{"kinds":[30023],"#x":["<hash>"]}` finds the article a set of audit events scored. Additive and optional: events published before this extension carry no `x` tag and join audit queries by `r`/`d` instead; a re-published edit derives a NEW hash, which is the point — the audit kinds anchor to the exact text they scored, and a hash change between captures of one URL is a detected content change, not an error.
+
+**Disambiguation on briefs and entity pages:** On a `kind: 30023` carrying `["t", "xray-case-brief"]` or `["t", "xray-entity-page"]`, `x` tags carry the hashes of **cited member articles**, never the hash of the brief or entity page's own prose. Consumers treating `#x` as article-body identity MUST filter out events tagged `xray-case-brief` or `xray-entity-page`.
 
 ## Kind 1985 — label mirrors (NIP-32)
 
@@ -1358,6 +1368,7 @@ A client wishing to display all metadata for a URL SHOULD issue these filters in
 ```jsonc
 [
   { "kinds": [30040, 30050, 30051, 30052, 30054, 30055, 30072, 30073], "#r": ["<url>"], "limit": 200 },
+  { "kinds": [30023, 30040, 30054, 30055, 30056, 30057, 30062, 30063, 30064, 30072, 30073], "#i": ["<normalized-url>"], "limit": 200 },
   { "kinds": [30056, 30057, 30058, 30062, 30063], "#r": ["<url>"], "limit": 100 },
   { "kinds": [9802], "#r": ["<url>"], "limit": 100 },
   { "kinds": [1111], "#i": ["<url>"], "limit": 200 },
@@ -1374,6 +1385,7 @@ Other standard queries:
 
 ```jsonc
 { "kinds": [30040, 30054], "#p": ["<entity-pubkey>"], "limit": 200 }   // claims about an entity + their assessments
+{ "kinds": [30071], "#i": ["wikidata:Q7817"], "limit": 100 }           // cross-researcher entity records asserting an external ID (resolve via p(entity) → #p)
 { "kinds": [30054, 30055], "#a": ["30040:<pubkey>:<d>"], "limit": 100 } // judgments + links targeting one claim
 { "kinds": [30054], "#l": ["misleading"], "limit": 100 }                // everything labeled `misleading`
 { "kinds": [30056, 30057, 30058], "#x": ["<article-hash>"], "limit": 100 } // every audit of this exact text

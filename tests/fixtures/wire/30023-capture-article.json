@@ -5,12 +5,12 @@
   },
   "createdAt": 1700000000,
   "event": {
-    "content": "---\n**Source**: [The Story](https://example.com/story)\n**Publisher**: Example Daily | **Author**: Jane Reporter\n**Published**: November 13, 2023 | **Archived**: September 14, 2026\n---\n\n# The Story\n\nThe agency moved slowly in January, the Times reported.\n\nA second paragraph with a [link](https://example.org/ref).\n",
+    "content": "---\n**Source**: [The Story](https://example.com/story)\n**Publisher**: Example Daily | **Author**: Jane Reporter\n**Published**: November 13, 2023 | **Archived**: December 26, 2026\n---\n\n# The Story\n\nThe agency moved slowly in January, the Times reported.\n\nA second paragraph with a [link](https://example.org/ref).\n",
     "created_at": 1700000000,
-    "id": "b7c208eb2847b20842d604381389cfeacc3eba254d92e0a8e88ca864e3f2f252",
+    "id": "9c029503580dddac22dec90c0e534a3c123f35fab26b92a2ca1f66115ca9337a",
     "kind": 30023,
     "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
-    "sig": "0f6dff881dfd7b9e63129b44cda03e075136ab822e89e6f291277bce333363d844a38d2bfb52751d777465977f1bf59732665b92414f0e04f673b7a205a51db1",
+    "sig": "f41832763aa2ba6e6c1ffacbde151770260a92b63d61ba8ac34c453d5726d0e9952d0e8e234bc91062e37e15762682a45fad92a88fc3e9826dc94d69adac496e",
     "tags": [
       [
         "d",
@@ -35,6 +35,14 @@
       [
         "client",
         "xray"
+      ],
+      [
+        "i",
+        "https://example.com/story"
+      ],
+      [
+        "k",
+        "web"
       ],
       [
         "author",
@@ -70,7 +78,7 @@
     "userPubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
   },
   "kind": 30023,
-  "notes": "Content bakes the wall-clock/locale `**Archived**` date (event-builder.js buildArticleEvent) and created_at is Date.now inline, so the event is pinned once; the test compares tags exactly and content with the Published|Archived header line stripped (ARTICLE_DATE_LINE_RE). Entity tags never emit today (Storage.entities.get is a dead stub); entities/claims are passed empty.",
+  "notes": "Content bakes the wall-clock/locale `**Archived**` date (event-builder.js buildArticleEvent) and created_at is Date.now inline, so the event is pinned once; the test compares tags exactly and content with the Published|Archived header line stripped (ARTICLE_DATE_LINE_RE). Entities/claims are passed empty here (Storage.entities is bridged at runtime by EntityModel in extension surfaces).",
   "rebuild": "verify-only",
   "shape": "capture-article",
   "signer": "TV1"

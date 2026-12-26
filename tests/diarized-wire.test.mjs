@@ -175,10 +175,10 @@ test('30040 claim: video URL + start/end offsets ride existing r/anchor tags', a
     const parsed = JSON.parse(anchorTag[1]);
     assert.deepEqual(timeRangeFromAnchor(parsed), { startSec: 4.5, endSec: 9.25 },
         'start/end read back from the Media-Fragments selector');
-    // No new tag names anywhere on the claim event.
+    // No diarization-specific tag names on the claim event (only core + NIP-73 i/k URL tags).
     const names = new Set(ev.tags.map((t) => t[0]));
     for (const n of names) {
-        assert.ok(['d', 'r', 'title', 'quote', 'anchor', 'x', 'captured_at', 'client', 'key'].includes(n),
+        assert.ok(['d', 'r', 'i', 'k', 'title', 'quote', 'anchor', 'x', 'captured_at', 'client', 'key'].includes(n),
             `unexpected new claim tag: ${n}`);
     }
 });

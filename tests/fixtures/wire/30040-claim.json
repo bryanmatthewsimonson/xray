@@ -7,10 +7,10 @@
   "event": {
     "content": "Jane Roe runs Acme Corp.",
     "created_at": 1700000000,
-    "id": "4ea008775496229ddc089861f527627129caeff119b1e27b54cd65b79d7e3e9a",
+    "id": "465a2a5454bdadc1b512ae27c3f0290a020283aac713d6d465b30d8680431762",
     "kind": 30040,
     "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
-    "sig": "3247d487246d96151cfe4ddfa2059f4bf20108248b2829932e77fc0858581c1c8de5c9bf81411b5030c2907577fe1b7593b15998e2ca9156b6ee57c9ae31c15d",
+    "sig": "2bc30db93f9267e672191457ca89f09ac96832fe03361205cc68b766428e8f6be7fb1f8a3be3d5d7a6f465e5d3f58306c5b924b5b296fb4097786a55b2f06a54",
     "tags": [
       [
         "d",
@@ -19,6 +19,14 @@
       [
         "r",
         "https://example.com/story"
+      ],
+      [
+        "i",
+        "https://example.com/story"
+      ],
+      [
+        "k",
+        "web"
       ],
       [
         "title",
