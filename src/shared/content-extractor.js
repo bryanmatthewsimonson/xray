@@ -528,14 +528,16 @@ export const ContentExtractor = {
   },
 
   // Get canonical URL with validation and cleaning
-  getCanonicalUrl: () => {
+  getCanonicalUrl: () => ContentExtractor.normalizeUrl(ContentExtractor.getRawCanonicalUrl()),
+  // Discovery needs the original parameter order before normalization.
+  getRawCanonicalUrl: () => {
     // 1. Canonical URL — most authoritative
     const canonical = document.querySelector('link[rel="canonical"]');
     if (canonical && canonical.href) {
       try {
         const url = new URL(canonical.href);
         if (url.protocol === 'http:' || url.protocol === 'https:') {
-          return ContentExtractor.normalizeUrl(canonical.href);
+          return canonical.href;
         }
       } catch (e) { /* invalid URL, skip */ }
     }
@@ -546,13 +548,13 @@ export const ContentExtractor = {
       try {
         const url = new URL(ogUrl.content);
         if (url.protocol === 'http:' || url.protocol === 'https:') {
-          return ContentExtractor.normalizeUrl(ogUrl.content);
+          return ogUrl.content;
         }
       } catch (e) { /* invalid URL, skip */ }
     }
 
     // 3. Current page URL — fallback, clean tracking params
-    return ContentExtractor.normalizeUrl(window.location.href);
+    return window.location.href;
   },
 
   // Extract domain from URL

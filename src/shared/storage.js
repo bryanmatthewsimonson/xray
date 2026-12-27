@@ -92,6 +92,11 @@ export const Storage = (() => {
      *  Absent still resolves to `defaultValue`. */
     getStrict: async (key, defaultValue = null) => decode(await rawGetStrict(key), defaultValue),
     set:    async (key, value) => { try { return await rawSet(key, JSON.stringify(value)); } catch (e) { Utils.error('Storage set error:', e); return false; } },
+    setMany: (entries) => new Promise((resolve, reject) => {
+      const encoded = Object.fromEntries(Object.entries(entries).map(([k, v]) => [k, JSON.stringify(v)]));
+      const pending = area.set(encoded, () => resolve(!lastError()));
+      if (pending && typeof pending.catch === 'function') pending.catch(reject);
+    }),
     delete: async (key)        => { try { return await rawDelete(key); }                     catch (e) { Utils.error('Storage delete error:', e); return false; } },
     // Logical key view: excludes any un-cleaned legacy `ws:*` workspace
     // keys that may still be sitting on disk awaiting consolidation.

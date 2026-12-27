@@ -169,12 +169,14 @@ export async function enrichArticleForPlatform(article, platform) {
     // original can't be verified, only archive_host is noted (the
     // reader chip says "original URL not recovered") and identity stays
     // with the address actually fetched.
-    if (typeof document !== 'undefined' && typeof window !== 'undefined' && window.location) {
+    const captureDoc = typeof document === 'undefined' ? null : document;
+    if (captureDoc && typeof window !== 'undefined' && window.location) {
         try {
             // Pass the extractor's canonical pick too: archive.today's
             // rel=canonical is the LONG form embedding the original,
             // recoverable by pure URL structure even on short-code tabs.
-            const identity = resolveUrlIdentity(document, window.location.href, enriched.url || null);
+            const canonical = enriched.url || null;
+            const identity = resolveUrlIdentity(captureDoc, window.location.href, canonical);
             if (identity) {
                 enriched.archive_host = identity.archiveHost;
                 if (identity.original) {
@@ -183,7 +185,12 @@ export async function enrichArticleForPlatform(article, platform) {
                     // A successful recovery IS an alias observation —
                     // record it so URL-keyed joins heal through either
                     // address (url-aliases.js). Fire-and-forget.
-                    recordAlias(identity.captureUrl, identity.original).catch(() => {});
+                    let hint = canonical;
+                    if (typeof captureDoc.querySelector === 'function') {
+                        const raw = ContentExtractor.getRawCanonicalUrl();
+                        hint = ContentExtractor.normalizeUrl(raw) === canonical ? raw : null;
+                    }
+                    recordAlias(identity.captureUrl, identity.original, hint).catch(() => {});
                     // Everything derived from the pre-identity URL must
                     // re-key with it. domain fed the links' internal
                     // classification; the links themselves were
