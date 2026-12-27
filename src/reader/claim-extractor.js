@@ -41,7 +41,7 @@ import { AssessmentModel } from '../shared/assessment-model.js';
 import { makeClaimRefCanonicalizer, isLocalClaimId } from '../shared/claim-ref.js';
 import { collectClaimCandidates, candidateHay, matchesCandidateQuery } from '../shared/claim-candidates.js';
 import { resolveEventWebIdentity } from '../shared/context/anchor-resolve.js';
-import { buildClaimLookupFilters, filterClaimsForPage, mergeRelayQueryResponses } from '../shared/context/relay-pull.js';
+import { buildClaimLookupFilters, filterClaimsForPage, mergeRelayQueryResponses, isImportedDocumentUrl } from '../shared/context/relay-pull.js';
 
 // ------------------------------------------------------------------
 // Modal — used for create AND edit
@@ -951,6 +951,7 @@ export function openOthersClaimsModal({ url, relays }) {
         document.body.appendChild(modal);
 
         let anyAssessed = false;
+        let childOpen = false;
         const close = () => {
             document.removeEventListener('keydown', esc);
             if (modal.parentNode) modal.parentNode.removeChild(modal);
@@ -959,7 +960,7 @@ export function openOthersClaimsModal({ url, relays }) {
             // be one of ours seen from the network).
             resolve(anyAssessed ? { assessed: true } : null);
         };
-        function esc(ev) { if (ev.key === 'Escape') close(); }
+        function esc(ev) { if (ev.key === 'Escape' && !childOpen) close(); }
         document.addEventListener('keydown', esc);
         modal.querySelector('.xr-claim-modal__close').addEventListener('click', close);
         modal.querySelector('.xr-claim-modal__backdrop').addEventListener('click', close);
@@ -969,20 +970,28 @@ export function openOthersClaimsModal({ url, relays }) {
 
         // Render + wire the foreign-claim cards (re-run after each
         // assessment so badges update in place).
-        const paint = async (events, byRelay) => {
-            body.innerHTML = await renderOthersClaims(events, byRelay);
+        const paint = async (events, byRelay, partialFailure = false) => {
+            body.innerHTML = await renderOthersClaims(events, byRelay, { partialFailure });
             body.querySelectorAll('[data-action="assess-foreign"]').forEach((btn) => {
                 btn.addEventListener('click', async () => {
                     const ref = lastSeenForeignClaims()[Number(btn.dataset.fidx)];
                     if (!ref) return;
-                    const result = await openAssessModal({ doc: document,
-                        claimRef: { coord: ref.coord, url: ref.url, text: ref.text, event_id: ref.event_id, about_pubkeys: ref.about_pubkeys },
-                        claimText: ref.text
-                        // no anchorContext: the article DOM isn't this page's
-                    });
+                    childOpen = true;
+                    if (modal.style) modal.style.display = 'none';
+                    let result = null;
+                    try {
+                        result = await openAssessModal({ doc: document,
+                            claimRef: { coord: ref.coord, url: ref.url, text: ref.text, event_id: ref.event_id, about_pubkeys: ref.about_pubkeys },
+                            claimText: ref.text
+                            // no anchorContext: the article DOM isn't this page's
+                        });
+                    } finally {
+                        childOpen = false;
+                        if (modal.style) modal.style.display = '';
+                    }
                     if (result) {
                         anyAssessed = true;
-                        await paint(events, byRelay);
+                        await paint(events, byRelay, partialFailure);
                     }
                 });
             });
@@ -990,17 +999,25 @@ export function openOthersClaimsModal({ url, relays }) {
 
         // Kick off `#r` + NIP-73 `#i` queries via the SW — it owns the relay pool.
         const filters = buildClaimLookupFilters(url, { limit: 200 });
+        if (filters.length === 0) {
+            body.innerHTML = `<div class="xr-others-modal__empty xr-others-modal__empty--err">Query failed: ${escapeHtml(url ? 'invalid url' : 'missing url')}</div>`;
+            return;
+        }
         const queryOne = (filter) => new Promise((resolveQuery) => {
-            chrome.runtime.sendMessage({
-                type: 'xray:relay:query',
-                relays,
-                filter,
-                timeoutMs: 6000
-            }, (resp) => {
-                const lastErr = chrome.runtime && chrome.runtime.lastError;
-                if (lastErr) resolveQuery({ ok: false, error: lastErr.message || String(lastErr) });
-                else resolveQuery(resp);
-            });
+            try {
+                chrome.runtime.sendMessage({
+                    type: 'xray:relay:query',
+                    relays,
+                    filter,
+                    timeoutMs: 6000
+                }, (resp) => {
+                    const lastErr = chrome.runtime && chrome.runtime.lastError;
+                    if (lastErr) resolveQuery({ ok: false, error: lastErr.message || String(lastErr) });
+                    else resolveQuery(resp || { ok: false, error: 'no response from service worker' });
+                });
+            } catch (err) {
+                resolveQuery({ ok: false, error: (err && err.message) || String(err) });
+            }
         });
         Promise.all(filters.map(queryOne)).then((responses) => {
             const merged = mergeRelayQueryResponses(responses);
@@ -1009,9 +1026,11 @@ export function openOthersClaimsModal({ url, relays }) {
                 return;
             }
             const pageClaims = filterClaimsForPage(merged.events, url);
-            paint(pageClaims, merged.byRelay).catch((err) => {
+            paint(pageClaims, merged.byRelay, merged.partialFailure).catch((err) => {
                 body.innerHTML = `<div class="xr-others-modal__empty xr-others-modal__empty--err">Render failed: ${escapeHtml(err.message || String(err))}</div>`;
             });
+        }).catch((err) => {
+            body.innerHTML = `<div class="xr-others-modal__empty xr-others-modal__empty--err">Query failed: ${escapeHtml((err && err.message) || String(err))}</div>`;
         });
     });
 }
@@ -1022,7 +1041,7 @@ export function openOthersClaimsModal({ url, relays }) {
  * canonical-keyed assessment map so already-judged foreign claims
  * render their badges.
  */
-async function renderOthersClaims(events, byRelay) {
+async function renderOthersClaims(events, byRelay, { partialFailure = false } = {}) {
     const [assessMap, canon] = await Promise.all([
         assessmentsByCanonicalRef(),
         makeClaimRefCanonicalizer()
@@ -1030,10 +1049,11 @@ async function renderOthersClaims(events, byRelay) {
     foreignClaimRefs = [];
     const relayCount = Object.keys(byRelay || {}).length;
     const eventCount = (events || []).length;
+    const partialCue = partialFailure ? ' <span class="xr-others-modal__partial">(partial — some queries failed)</span>' : '';
 
     // Summary strip: how many events came from how many relays.
     const summary = `<div class="xr-others-modal__summary">
-      ${eventCount} claim${eventCount === 1 ? '' : 's'} across ${relayCount} relay${relayCount === 1 ? '' : 's'}.
+      ${eventCount} claim${eventCount === 1 ? '' : 's'} across ${relayCount} relay${relayCount === 1 ? '' : 's'}.${partialCue}
       ${Object.entries(byRelay || {}).map(([url, s]) => {
         const dot = s.received > 0 ? '🟢' : ((!s.failed && s.eose) ? '⚪' : '🔴');
         return `<span class="xr-others-modal__relay" title="${escapeHtml(url)} — ${s.received} event deliver${s.received === 1 ? 'y' : 'ies'}">${dot} ${escapeHtml(url.replace(/^wss?:\/\//, ''))}</span>`;
@@ -1113,7 +1133,8 @@ function renderForeignClaim(event, assessMap, canon) {
     // Assessability needs a coordinate (d + author pubkey) and the
     // url/text snapshots the assessment record stores.
     const dTag = firstOf('d');
-    const url = resolveEventWebIdentity(event).primaryUrl || firstOf('r');
+    const firstR = firstOf('r');
+    const url = isImportedDocumentUrl(firstR) ? firstR : (resolveEventWebIdentity(event).primaryUrl || firstR);
     let assessBlock = '';
     let badges = '';
     if (dTag && event.pubkey && text && url) {

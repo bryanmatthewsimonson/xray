@@ -18,7 +18,7 @@
 
 import { replaceableKey } from '../nostr-events.js';
 import { widenRelays } from '../network-feed.js';
-import { extractRawMirrorTarget, decodeEmbeddedMirrorTarget, stripMirrorDirective, mirrorDiscoverySource, matchesDiscoverySource } from '../url-identity.js';
+import { extractRawMirrorTarget, decodeEmbeddedMirrorTarget, stripMirrorDirective, mirrorDiscoverySource, matchesDiscoverySource, articleAnswersTo } from '../url-identity.js';
 import { CASE_BRIEF_MARKER } from '../corpus-publish.js';
 import { ENTITY_PAGE_MARKER } from '../entity-page-publish.js';
 import { exactWebDiscoveryKey, discoveryUrlKey, discoveryUrlCandidates, eventMatchesPageUrls } from './anchor-resolve.js';
@@ -398,20 +398,44 @@ export async function pullPageFromRelays({
 // Caller helpers: Archive reconstruction (30023) & Reader claims (30040)
 // ------------------------------------------------------------------
 
+// X-Ray's bounded synthetic identities for local PDFs, URL-less transcripts, and EPUB chapters.
+// eslint-disable-next-line no-control-regex
+const IMPORTED_DOC_URL_RE = /^file:\/\/\/imported\/(?:epub\/)?[0-9a-f]{16}\/(?!\.\.?$)[^/?#\s\x00-\x1f\x7f]+$/;
+
+/** True iff `url` matches X-Ray's synthetic local-import identity format (never arbitrary `file://` paths). */
+export function isImportedDocumentUrl(url) {
+    return typeof url === 'string' && IMPORTED_DOC_URL_RE.test(url);
+}
+
+function firstRTag(ev) {
+    const r = Array.isArray(ev?.tags) ? ev.tags.find((t) => Array.isArray(t) && t[0] === 'r' && typeof t[1] === 'string' && t[1].trim()) : null;
+    return r ? r[1].trim() : '';
+}
+
+function cleanCallerWebSource(url) {
+    if (typeof url !== 'string' || !url || !exactWebDiscoveryKey(url)) return '';
+    const cleaned = mirrorDiscoverySource(url);
+    if (!cleaned) return '';
+    const h = cleaned.indexOf('#'), noHash = h === -1 ? cleaned : cleaned.slice(0, h);
+    return exactWebDiscoveryKey(noHash) ? noHash : '';
+}
+
 function buildSingleKindUrlFilters(url, kind, limit) {
-    if (typeof url !== 'string' || !url) return [];
+    if (isImportedDocumentUrl(url)) return [{ kinds: [kind], '#r': [url], limit }];
+    const src = cleanCallerWebSource(url);
+    if (!src) return [];
     const rUrls = [];
     const iUrls = [];
     const addR = (u) => { if (u && !rUrls.includes(u)) rUrls.push(u); };
     const addI = (u) => { if (u && !iUrls.includes(u)) iUrls.push(u); };
-    addR(url);
-    const exact = exactWebDiscoveryKey(url);
-    const disc = discoveryUrlKey(url);
+    addR(src);
+    const exact = exactWebDiscoveryKey(src);
+    const disc = discoveryUrlKey(src);
     addR(exact);
     addR(disc);
     addI(exact);
     addI(disc);
-    for (const cand of discoveryUrlCandidates(url)) {
+    for (const cand of discoveryUrlCandidates(src)) {
         addR(cand);
         addI(exactWebDiscoveryKey(cand));
         addI(discoveryUrlKey(cand));
@@ -432,44 +456,79 @@ export function buildClaimLookupFilters(url, { limit = 200 } = {}) {
     return buildSingleKindUrlFilters(url, 30040, limit);
 }
 
-function pageUrlMatchSet(url) {
-    return new Set([url, exactWebDiscoveryKey(url), discoveryUrlKey(url), ...discoveryUrlCandidates(url)].filter(Boolean));
+function pageUrlMatchSets(url) {
+    const src = cleanCallerWebSource(url);
+    if (!src) return null;
+    const exactSet = new Set([exactWebDiscoveryKey(src), discoveryUrlKey(src), ...discoveryUrlCandidates(src, { includeWwwToggle: false })].filter(Boolean));
+    const pageSet = new Set([...exactSet, ...discoveryUrlCandidates(src, { includeWwwToggle: true })].filter(Boolean));
+    return exactSet.size ? { exactSet, pageSet } : null;
+}
+
+function articleMatchesUrlSet(article, urlSet) {
+    if (!article || !urlSet?.size) return false;
+    for (const raw of [article.url, article.capture_url]) {
+        if (typeof raw !== 'string' || !raw) continue;
+        const exact = exactWebDiscoveryKey(raw), disc = discoveryUrlKey(raw);
+        if ((exact && urlSet.has(exact)) || (disc && urlSet.has(disc))) return true;
+    }
+    return [...urlSet].some((cand) => articleAnswersTo(article, cand));
+}
+
+function compareEventIdAsc(a, b) {
+    const aId = String(a?.id || '').toLowerCase(), bId = String(b?.id || '').toLowerCase();
+    return aId < bId ? -1 : (aId > bId ? 1 : 0);
 }
 
 /**
  * Select the canonical reconstructed `kind 30023` capture for `url`.
- * Rejects outbound citations, `responds-to` rebuttals, conflicting `r`/`i`
- * captures, and synthetic case-brief/entity-page articles, deduplicating
- * replaceable coordinates before counting alternatives and breaking equal
- * `created_at` ties deterministically by lowest lexical event `id` (NIP-01).
+ * Enforces both event-level and post-reconstruction address agreement,
+ * prefers exact-host captures over guessed `www.` fallbacks, preserves
+ * exact `r` matches for synthetic imported documents, deduplicates
+ * replaceable coordinates before counting alternatives, and breaks equal
+ * `created_at` ties deterministically by lowest code-unit event `id` (NIP-01).
  */
 export function pickReconstructedArticle(events, url, reconstructFn) {
     if (!Array.isArray(events) || !events.length || typeof reconstructFn !== 'function' || typeof url !== 'string' || !url) {
         return null;
     }
-    const pageSet = pageUrlMatchSet(url);
+    const imported = isImportedDocumentUrl(url);
+    const sets = imported ? null : pageUrlMatchSets(url);
+    if (!imported && !sets) return null;
     const unique = dedupeReplaceableDeterministic(events.filter((ev) => ev && ev.kind === 30023));
     const candidates = [];
     for (const ev of unique) {
-        if (!isArticleSnapshotOfUrls(ev, pageSet)) continue;
+        if (imported) {
+            if (isSyntheticArticleEvent(ev) || firstRTag(ev) !== url) continue;
+            const rebuilt = reconstructFn(ev);
+            if (!rebuilt || rebuilt.url !== url) continue;
+            candidates.push({ ev, article: rebuilt, isExact: true });
+            continue;
+        }
+        if (!isArticleSnapshotOfUrls(ev, sets.pageSet)) continue;
         const rebuilt = reconstructFn(ev);
-        if (!rebuilt) continue;
-        candidates.push({ ev, article: rebuilt });
+        if (!rebuilt || !articleMatchesUrlSet(rebuilt, sets.pageSet)) continue;
+        const isExact = isArticleSnapshotOfUrls(ev, sets.exactSet) && articleMatchesUrlSet(rebuilt, sets.exactSet);
+        candidates.push({ ev, article: rebuilt, isExact });
     }
     if (!candidates.length) return null;
-    candidates.sort((a, b) => {
+    const exact = candidates.filter((c) => c.isExact);
+    const pool = exact.length ? exact : candidates;
+    pool.sort((a, b) => {
         const dt = (b.ev.created_at || 0) - (a.ev.created_at || 0);
-        if (dt !== 0) return dt;
-        return String(a.ev.id || '').localeCompare(String(b.ev.id || ''));
+        return dt !== 0 ? dt : compareEventIdAsc(a.ev, b.ev);
     });
-    return { pick: candidates[0].ev, article: candidates[0].article, altCount: candidates.length - 1 };
+    return { pick: pool[0].ev, article: pool[0].article, altCount: pool.length - 1 };
 }
 
-/** Deduplicate `kind 30040` claims and keep only those whose own web identity matches `url`. */
+/** Deduplicate `kind 30040` claims and keep only those whose own identity matches `url`. */
 export function filterClaimsForPage(events, url) {
     if (!Array.isArray(events) || !events.length || typeof url !== 'string' || !url) return [];
-    const pageSet = pageUrlMatchSet(url);
-    return dedupeReplaceableDeterministic(events.filter((ev) => ev && ev.kind === 30040 && eventMatchesPageUrls(ev, pageSet)));
+    if (isImportedDocumentUrl(url)) {
+        return dedupeReplaceableDeterministic(events.filter((ev) => ev && ev.kind === 30040 && firstRTag(ev) === url));
+    }
+    const sets = pageUrlMatchSets(url);
+    if (!sets) return [];
+    return dedupeReplaceableDeterministic(events.filter((ev) => ev && ev.kind === 30040 && !isImportedDocumentUrl(firstRTag(ev)) && eventMatchesPageUrls(ev, sets.pageSet)));
 }
 
 /**
@@ -478,16 +537,19 @@ export function filterClaimsForPage(events, url) {
  * `eose: true` and `failed: true`, so `!stat.failed` must be checked first).
  */
 export function mergeRelayQueryResponses(responses) {
+    const list = Array.isArray(responses) ? responses : [];
     const okResps = [];
     let firstError = '';
-    for (const r of responses || []) {
+    for (const r of list) {
         if (r && r.ok !== false && Array.isArray(r.events)) okResps.push(r);
         else if (!firstError && r && r.error) firstError = String(r.error);
     }
     const events = dedupeReplaceableDeterministic(okResps.flatMap((r) => r.events));
     const byRelay = {};
+    let hadFailedStat = false;
     for (const r of okResps) {
         for (const [relayUrl, stat] of Object.entries(r.byRelay || {})) {
+            if (stat && stat.failed) hadFailedStat = true;
             const prev = byRelay[relayUrl] || { received: 0, eose: false, answered: false, failed: false };
             const answeredNow = !!(stat && !stat.failed && (stat.eose || stat.received > 0));
             const answered = prev.answered || answeredNow;
@@ -506,14 +568,18 @@ export function mergeRelayQueryResponses(responses) {
         if (stat.answered) relaysAnswered += 1;
         else relaysFailed += 1;
     }
-    const allUnreachable = okResps.length === 0 || (relaysAnswered === 0 && relaysFailed > 0 && events.length === 0);
+    const failedFilters = list.length - okResps.length;
+    const allUnreachable = okResps.length === 0 || (relaysAnswered === 0 && events.length === 0);
+    const partialFailure = !allUnreachable && (failedFilters > 0 || relaysFailed > 0 || hadFailedStat);
     return {
         events,
         byRelay,
         okCount: okResps.length,
+        failedFilters,
         relaysAnswered,
         relaysFailed,
+        partialFailure,
         allUnreachable,
-        error: allUnreachable ? (firstError || 'All relays unreachable') : null
+        error: allUnreachable ? (firstError || (okResps.length > 0 && relaysFailed === 0 ? 'no relay responses' : 'All relays unreachable')) : null
     };
 }

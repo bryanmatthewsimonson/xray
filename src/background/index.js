@@ -1236,6 +1236,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message.type === 'xray:archive:reconstruct') {
         const url = message.url;
         if (!url) { sendResponse({ ok: false, error: 'missing url' }); return false; }
+        const filters = buildArchiveReconstructFilters(url, { limit: 50 });
+        if (filters.length === 0) { sendResponse({ ok: false, error: 'invalid url' }); return false; }
         (async () => {
             try {
                 const prefs = await new Promise((r) => {
@@ -1248,9 +1250,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 const relays = Array.isArray(prefs.default_relays) && prefs.default_relays.length > 0
                     ? prefs.default_relays
                     : ['wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.nostr.band'];
-                const filters = buildArchiveReconstructFilters(url, { limit: 50 });
                 const settled = await Promise.allSettled(
-                    filters.map((f) => NostrClient.queryRelays(relays, f, 6000))
+                    filters.map((f) => Promise.resolve().then(() => NostrClient.queryRelays(relays, f, 6000)))
                 );
                 const merged = mergeRelayQueryResponses(settled.map((s) => (
                     s.status === 'fulfilled'

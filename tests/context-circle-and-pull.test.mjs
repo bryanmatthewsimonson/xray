@@ -35,7 +35,8 @@ const {
     pickReconstructedArticle,
     buildClaimLookupFilters,
     filterClaimsForPage,
-    mergeRelayQueryResponses
+    mergeRelayQueryResponses,
+    isImportedDocumentUrl
 } = await import('../src/shared/context/relay-pull.js');
 const { discoveryUrlCandidates } = await import('../src/shared/context/anchor-resolve.js');
 const { EventBuilder } = await import('../src/shared/event-builder.js');
@@ -965,4 +966,114 @@ test('PR #2c P0/P1 (B2 + B5 + D4 + outage): archive reconstruction, Reader claim
     ]);
     assert.equal(genuineEmpty.allUnreachable, false);
     assert.equal(genuineEmpty.relaysAnswered, 1);
+    assert.equal(genuineEmpty.partialFailure, false);
+});
+
+test('PR #523 review regressions (B1/B2/F1/F2/F3/M1/M2): post-reconstruction address check, imported docs, code-unit ties, mirror/fragment cleanup, exact-host precedence, strict input validation, and missing-stats/partial-failure reporting', async () => {
+    const { syntheticTranscriptUrl } = await import('../src/shared/transcript-article.js');
+    const { CASE_BRIEF_MARKER } = await import('../src/shared/corpus-publish.js');
+    const urlA = 'https://alpha.example/post';
+    const urlB = 'https://beta.example/story';
+    const urlW = 'https://www.beta.example/story';
+
+    // B1: newer url=A, source=A, or non-web first r + i=B must NOT displace a genuine B capture or inflate altCount
+    const genuineB = {
+        id: '1'.repeat(64), kind: 30023, pubkey: PK_ALICE, created_at: 100,
+        tags: [['d', 'good-b'], ['i', 'doi:10.1/test'], ['i', 'isbn:123'], ['i', urlB], ['title', 'B']], content: 'Correct B'
+    };
+    for (const tags of [[['url', urlA], ['i', urlB]], [['source', urlA], ['i', urlB]], [['r', 'doi:10.1/x'], ['i', urlB]]]) {
+        const conflicting = {
+            id: '2'.repeat(64), kind: 30023, pubkey: PK_BOB, created_at: 200,
+            tags: [['d', 'foreign'], ...tags, ['title', 'A']], content: 'Foreign A'
+        };
+        const chosen = pickReconstructedArticle([genuineB, conflicting], urlB, EventBuilder.reconstructArticleFromEvent);
+        assert.equal(chosen.article.url, urlB);
+        assert.equal(chosen.article.textContent, 'Correct B');
+        assert.equal(chosen.altCount, 0);
+        assert.equal(pickReconstructedArticle([conflicting], urlB, EventBuilder.reconstructArticleFromEvent), null);
+    }
+    // Control: capture-url mirror stays eligible
+    const mirror = 'https://archive.ph/AbC12';
+    const mirrorEv = {
+        id: '3'.repeat(64), kind: 30023, pubkey: PK_ALICE, created_at: 100,
+        tags: [['d', 'mir'], ['r', urlA], ['capture-url', mirror], ['r', mirror], ['title', 'Mirror']], content: 'Mirror body'
+    };
+    const mirrorPick = pickReconstructedArticle([mirrorEv], mirror, EventBuilder.reconstructArticleFromEvent);
+    assert.equal(mirrorPick.article.url, urlA);
+    assert.equal(mirrorPick.article.capture_url, mirror);
+
+    // B2: bounded synthetic imported documents (transcript, PDF, EPUB) recover exact r-only archive & claims while rejecting arbitrary file:// and secondary citations
+    const transcriptUrl = await syntheticTranscriptUrl('Text', 'Fixture');
+    for (const importedUrl of [
+        transcriptUrl,
+        'file:///imported/0123456789abcdef/report.pdf',
+        'file:///imported/epub/0123456789abcdef/ch1'
+    ]) {
+        assert.equal(isImportedDocumentUrl(importedUrl), true);
+        const archF = buildArchiveReconstructFilters(importedUrl);
+        const claimF = buildClaimLookupFilters(importedUrl);
+        assert.deepEqual(archF, [{ kinds: [30023], '#r': [importedUrl], limit: 50 }]);
+        assert.deepEqual(claimF, [{ kinds: [30040], '#r': [importedUrl], limit: 200 }]);
+
+        const capture = await EventBuilder.buildArticleEvent({ url: importedUrl, title: 'Imp', markdown: 'Body', content: 'Body' }, [], PK_ALICE);
+        const claim = EventBuilder.buildClaimEvent({ id: 'imp-c', text: 'Imported claim', about: [] }, importedUrl, 'Imp', PK_ALICE, {});
+        capture.id = '4'.repeat(64);
+        claim.id = '5'.repeat(64);
+        assert.equal(pickReconstructedArticle([capture], importedUrl, EventBuilder.reconstructArticleFromEvent)?.article.url, importedUrl);
+        assert.deepEqual(filterClaimsForPage([claim], importedUrl).map((e) => e.id), [claim.id]);
+
+        // Secondary r citation, synthetic case-brief, and cross-leaking onto web urlB are rejected
+        const secondaryRef = { id: '6'.repeat(64), kind: 30023, pubkey: PK_BOB, created_at: 300, tags: [['d', 'sec'], ['r', urlA], ['r', importedUrl]], content: 'Ref' };
+        const syntheticImp = { id: '7'.repeat(64), kind: 30023, pubkey: PK_BOB, created_at: 300, tags: [['d', 'syn'], ['r', importedUrl], ['t', CASE_BRIEF_MARKER]], content: 'Brief' };
+        assert.equal(pickReconstructedArticle([secondaryRef, syntheticImp], importedUrl, EventBuilder.reconstructArticleFromEvent), null);
+        assert.deepEqual(filterClaimsForPage([{ ...secondaryRef, kind: 30040 }], importedUrl), []);
+        const impWithWebI = { id: '8'.repeat(64), kind: 30040, pubkey: PK_BOB, created_at: 300, tags: [['d', 'imp-i'], ['r', importedUrl], ['i', urlB]], content: 'Imported' };
+        assert.deepEqual(filterClaimsForPage([impWithWebI], urlB), [], 'imported-doc primary r must not leak onto web urlB via i');
+    }
+    for (const badFile of ['file:///etc/passwd', 'file:///imported/0123456789abcdef/..', 'file:///imported/nothex/doc.pdf']) {
+        assert.equal(isImportedDocumentUrl(badFile), false);
+        assert.deepEqual(buildArchiveReconstructFilters(badFile), []);
+        assert.deepEqual(buildClaimLookupFilters(badFile), []);
+    }
+
+    // F1: locale-independent code-unit tie-break ('aa' < 'b0' regardless of locale or case)
+    const aaEv = { id: 'aa'.padEnd(64, '0'), kind: 30023, pubkey: PK_ALICE, created_at: 500, tags: [['d', 'd1'], ['r', urlB]], content: 'AA' };
+    const b0Ev = { id: 'b0'.padEnd(64, '0'), kind: 30023, pubkey: PK_BOB, created_at: 500, tags: [['d', 'd2'], ['r', urlB]], content: 'B0' };
+    assert.equal(pickReconstructedArticle([b0Ev, aaEv], urlB, EventBuilder.reconstructArticleFromEvent).pick.id, aaEv.id);
+    assert.equal(pickReconstructedArticle([aaEv, b0Ev], urlB, EventBuilder.reconstructArticleFromEvent).pick.id, aaEv.id);
+
+    // F2: strip W3C text fragments and Wayback-encoded directives before emitting #r/#i, preserving literal %23 paths
+    const wayback = 'https://web.archive.org/web/20250101/';
+    for (const dirty of [urlB + '#:~:text=SELECTION', wayback + urlB + '%23:~:text=SELECTION']) {
+        for (const build of [buildArchiveReconstructFilters, buildClaimLookupFilters]) {
+            const [rF, iF] = build(dirty);
+            assert.ok(rF['#r'].includes(urlB) && iF['#i'].includes(urlB), `clean URL missing for ${dirty}`);
+            assert.ok([...rF['#r'], ...iF['#i']].every((u) => !u.includes('SELECTION')), `SELECTION leaked for ${dirty}`);
+        }
+    }
+    const literalPath = urlB + '/issue%2312';
+    assert.ok(buildArchiveReconstructFilters(wayback + literalPath)[0]['#r'].includes(literalPath));
+
+    // F3: exact host capture beats newer guessed www. capture with altCount=0; www. still works as fallback when alone
+    const exactOld = { id: 'a'.repeat(64), kind: 30023, pubkey: PK_ALICE, created_at: 100, tags: [['d', 'ex'], ['r', urlB]], content: 'Exact' };
+    const wwwNew = { id: 'b'.repeat(64), kind: 30023, pubkey: PK_BOB, created_at: 200, tags: [['d', 'ww'], ['r', urlW]], content: 'WWW' };
+    const exactWin = pickReconstructedArticle([wwwNew, exactOld], urlB, EventBuilder.reconstructArticleFromEvent);
+    assert.deepEqual([exactWin.article.url, exactWin.altCount], [urlB, 0]);
+    const wwwFallback = pickReconstructedArticle([wwwNew], urlB, EventBuilder.reconstructArticleFromEvent);
+    assert.deepEqual([wwwFallback.article.url, wwwFallback.altCount], [urlW, 0]);
+
+    // M1 & M2: invalid/non-HTTP(S) inputs emit [] filters; empty byRelay with zero events is allUnreachable; partial failure flagged
+    for (const invalid of ['', null, 42, 'not-a-url', 'ftp://example.test/a', 'ftp://youtu.be/abcdef12345', 'javascript:alert(1)']) {
+        assert.deepEqual(buildArchiveReconstructFilters(invalid), []);
+        assert.deepEqual(buildClaimLookupFilters(invalid), []);
+    }
+    const missingStats = mergeRelayQueryResponses([{ ok: true, events: [], byRelay: {} }]);
+    assert.equal(missingStats.allUnreachable, true);
+    assert.equal(missingStats.error, 'no relay responses');
+    const partialEmpty = mergeRelayQueryResponses([
+        { ok: false, error: 'r failed' },
+        { ok: true, events: [], byRelay: { 'wss://live.example': { received: 0, eose: true, failed: false } } }
+    ]);
+    assert.equal(partialEmpty.allUnreachable, false);
+    assert.equal(partialEmpty.partialFailure, true);
 });
