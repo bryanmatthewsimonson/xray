@@ -45,7 +45,7 @@ globalThis.chrome = {
     }
 };
 
-const { handleOverlayMessage, _resetOverlayCachesForTests } = await import('../src/background/overlay.js');
+const { handleOverlayMessage, summarizeByRelayStats, _resetOverlayCachesForTests } = await import('../src/background/overlay.js');
 const { LOOKUP_FORBIDDEN_KEYS } = await import('../src/shared/context/lookup-strip.js');
 const { FLAGS_DEFAULTS } = await import('../src/shared/metadata/feature-flags.js');
 const { saveArticle, _resetForTests: resetArchiveDb } = await import('../src/shared/archive-cache.js');
@@ -565,7 +565,7 @@ test('Tier 2 counts failed connections separately from successful empty replies'
         const { absence } = await handleOverlayMessage({ type: 'xray:overlay:card', url }, cardSender(url));
         return [absence.everyoneChecked, absence.relaysAnswered, absence.relaysFailed];
     };
-    assert.deepEqual(await counts(), [true, 0, 1]);
+    assert.deepEqual(await counts(), [false, 0, 1]);
     assert.equal(connect.mock.callCount(), 2, 'one connection attempt per URL filter');
     t.mock.method(NostrClient, 'queryRelays', async ([relay]) => ({
         events: [], byRelay: { [relay]: { received: 0, eose: true } }
@@ -768,4 +768,95 @@ test('Tier 2 F1/F2: short archive.ph canonical capture, sorted mirror aliases, c
     // Non-mirror direct literal path and alias remain addressable
     const literalTags = await runLookup(OTHER_URL, { alias: PAGE_URL + plain });
     assert.ok(literalTags.r.includes(PAGE_URL + plain) && literalTags.i.includes(PAGE_URL + plain));
+});
+
+test('PR #2b P0/P1 (B1 + B4 + outage + sender-auth): Tier 2 lookup blocks unsafe mirrors/aliases, stat.failed counts as failed, and total outage is never cached', async () => {
+    // 1. B4: NostrClient sets BOTH eose:true and failed:true on connect failure
+    assert.deepEqual(
+        summarizeByRelayStats({
+            'wss://dead.example': { eose: true, failed: true, received: 0, error: 'connect failed' },
+            'wss://live.example': { eose: true, failed: false, received: 0 }
+        }),
+        { relaysAnswered: 1, relaysFailed: 1 }
+    );
+    assert.deepEqual(
+        summarizeByRelayStats({
+            'wss://dead.example': { eose: true, failed: true, received: 0 }
+        }),
+        { relaysAnswered: 0, relaysFailed: 1 }
+    );
+
+    // 2. B1 via real handleOverlayMessage: unsafe wrappers transmit ZERO outgoing relay filters
+    const unsafeUrls = [
+        'https://12ft.io/proxy?q=https%3A%2F%2Flocalhost%2Fsample',
+        'https://12ft.io/proxy?q=https%3A%2F%2F%5B%3A%3A1%5D%2Fsecret',
+        'https://example-com.cdn.ampproject.org/c/s/localhost/secret',
+        'https://archive.ph/20260101/https://docs.google.com/document/d/1',
+        'https://web.archive.org/web/20260101/https://web.archive.org/web/20250101/https://web.archive.org/web/20240101/https://web.archive.org/web/20230101/https://example.com/deep'
+    ];
+    for (const badUrl of unsafeUrls) {
+        _resetOverlayCachesForTests();
+        const sent = [];
+        const io = makeMockIo({
+            flags: { liveUrlDiscovery: true },
+            queryRelays: async (filter) => { sent.push(filter); return { events: [], relaysAnswered: 1, relaysFailed: 0 }; }
+        });
+        const res = await handleOverlayMessage({ type: 'xray:overlay:lookup', url: badUrl }, contentSender(badUrl), io);
+        assert.equal(res.ok, true);
+        assert.equal(sent.length, 0, `Tier 2 lookup MUST transmit zero filters for unsafe URL: ${badUrl}`);
+    }
+
+    // 3. B1 blocked alias: www.private.example blocked -> neither www.private.example nor private.example transmitted!
+    _resetOverlayCachesForTests();
+    const aliasFilters = [];
+    const aliasIo = makeMockIo({
+        flags: { liveUrlDiscovery: true },
+        blocklist: ['www.private.example'],
+        aliasMap: { 'https://example.com/public': 'https://www.private.example/sample' },
+        queryRelays: async (filter) => { aliasFilters.push(filter); return { events: [], relaysAnswered: 1, relaysFailed: 0 }; }
+    });
+    await handleOverlayMessage({ type: 'xray:overlay:lookup', url: 'https://example.com/public' }, contentSender('https://example.com/public'), aliasIo);
+    assert.ok(aliasFilters.length > 0, 'public base URL still queries relays');
+    const serializedAliasFilters = JSON.stringify(aliasFilters);
+    assert.equal(serializedAliasFilters.includes('private.example'), false, 'blocked www. alias MUST NOT expand to bare private.example');
+
+    // Public mirror control stays green
+    _resetOverlayCachesForTests();
+    const pubFilters = [];
+    const pubIo = makeMockIo({
+        flags: { liveUrlDiscovery: true },
+        queryRelays: async (filter) => { pubFilters.push(filter); return { events: [], relaysAnswered: 1, relaysFailed: 0 }; }
+    });
+    await handleOverlayMessage(
+        { type: 'xray:overlay:lookup', url: 'https://web.archive.org/web/20260101/https://example.org/story' },
+        contentSender('https://web.archive.org/web/20260101/https://example.org/story'),
+        pubIo
+    );
+    assert.ok(pubFilters.length > 0, 'public Wayback mirror wrapping public article stays allowed');
+
+    // 4. Total relay outage is NOT cached in pullCache -> next lookup retries and succeeds on recovery
+    _resetOverlayCachesForTests();
+    let attempt = 0;
+    const outageIo = makeMockIo({
+        flags: { liveUrlDiscovery: true },
+        queryRelays: async (filter) => {
+            if (filter['#r'] || filter['#i']) attempt += 1;
+            if (attempt <= 2) return { events: [], relaysAnswered: 0, relaysFailed: 2 };
+            return { events: [], relaysAnswered: 1, relaysFailed: 0 };
+        }
+    });
+    const outRes1 = await handleOverlayMessage({ type: 'xray:overlay:lookup', url: 'https://example.com/outage' }, contentSender('https://example.com/outage'), outageIo);
+    assert.equal(outRes1.summary.everyoneChecked, false, 'total outage must not claim everyoneChecked');
+    const callsAfterOutage = attempt;
+    const outRes2 = await handleOverlayMessage({ type: 'xray:overlay:lookup', url: 'https://example.com/outage' }, contentSender('https://example.com/outage'), outageIo);
+    assert.ok(attempt > callsAfterOutage, 'second lookup MUST retry because total outage was not cached');
+    assert.equal(outRes2.summary.everyoneChecked, true, 'recovered lookup reports everyoneChecked');
+
+    // 5. Sender auth boundary remains strictly canonical (rejects www swap)
+    const wwwSwap = await handleOverlayMessage(
+        { type: 'xray:overlay:card', url: 'https://www.example.com/press-release' },
+        cardSender('https://example.com/press-release'),
+        makeMockIo()
+    );
+    assert.equal(wwwSwap.ok, false, 'card senderAllowed must still reject www host swap');
 });

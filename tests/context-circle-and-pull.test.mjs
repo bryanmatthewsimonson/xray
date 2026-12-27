@@ -13,6 +13,8 @@ globalThis.chrome = globalThis.chrome || {
 };
 
 const {
+    CONTEXT_INDEX_DB,
+    CONTEXT_INDEX_DB_VERSION,
     indexRowForEvent,
     upsertCircleEvents,
     queryCircleForUrl,
@@ -698,4 +700,156 @@ test('PR #517 Round 4 regressions (F1-F4): combined/multi-directive fragments, u
         assert.equal(isSafeForLiveDiscovery(PRESS_URL, bad), false, `malformed blocklist must fail closed: ${JSON.stringify(bad)}`);
         assert.deepEqual(safeLiveDiscoveryCandidates(PRESS_URL, bad), [], `malformed blocklist must emit []: ${JSON.stringify(bad)}`);
     }
+});
+
+test('PR #2b P0/P1 (B4 + v2 rebuild + B2 + B5): v1->v2 upgrade with open v1 handle preserves profiles, offline/partial first sync keeps cursor at 0, and Circle isolates conflicting r/i & outbound citations', async () => {
+    assert.equal(CONTEXT_INDEX_DB_VERSION, 2);
+    _resetCircleIndexForTests();
+
+    // 1. Delete DB and seed a populated v1 database while keeping a live v1 handle open
+    await new Promise((resolve, reject) => {
+        const del = globalThis.indexedDB.deleteDatabase(CONTEXT_INDEX_DB);
+        del.onsuccess = () => resolve();
+        del.onerror = () => reject(del.error);
+    });
+    const v1Db = await new Promise((resolve, reject) => {
+        const open = globalThis.indexedDB.open(CONTEXT_INDEX_DB, 1);
+        open.onupgradeneeded = () => {
+            const db = open.result;
+            const store = db.createObjectStore('events', { keyPath: 'key' });
+            store.createIndex('byUrl', 'urls', { unique: false, multiEntry: true });
+            store.createIndex('byHash', 'hashes', { unique: false, multiEntry: true });
+            store.createIndex('byCoord', 'coords', { unique: false, multiEntry: true });
+            store.createIndex('byEntity', 'entities', { unique: false, multiEntry: true });
+            store.createIndex('byAuthor', 'pubkey', { unique: false });
+            db.createObjectStore('profiles', { keyPath: 'pubkey' });
+            db.createObjectStore('meta', { keyPath: 'id' });
+        };
+        open.onsuccess = () => resolve(open.result);
+        open.onerror = () => reject(open.error);
+    });
+    let v1ClosedOnVersionChange = false;
+    v1Db.onversionchange = () => { v1ClosedOnVersionChange = true; v1Db.close(); };
+
+    await new Promise((resolve, reject) => {
+        const tx = v1Db.transaction(['events', 'profiles', 'meta'], 'readwrite');
+        tx.objectStore('events').put({
+            key: `30023:${PK_ALICE}:stale-v1`, id: 'stale_v1', kind: 30023, pubkey: PK_ALICE, created_at: 50,
+            urls: ['https://example.org/cited-v1'], hashes: [HASH_DOC], coords: [], entities: [],
+            event: { id: 'stale_v1', kind: 30023, pubkey: PK_ALICE, created_at: 50, tags: [['d', 'stale-v1'], ['r', 'https://example.com/other']], content: 'stale' }
+        });
+        tx.objectStore('profiles').put({ pubkey: PK_ALICE, name: 'alice_kept', display_name: 'Alice Kept', created_at: 50 });
+        tx.objectStore('meta').put({ id: 'sync', lastSyncedAt: 1700000000, authorCount: 1, relaysAnswered: 1, relaysFailed: 0 });
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+    });
+
+    // Opening v2 closes v1 handle, purges stale events & meta, and retains profiles
+    const metaAfterUpgrade = await getCircleMeta();
+    assert.equal(v1ClosedOnVersionChange, true, 'open v1 handle closes cleanly on v2 upgrade');
+    assert.equal(metaAfterUpgrade.eventCount, 0, 'stale v1 events purged on v2 upgrade');
+    assert.equal(metaAfterUpgrade.lastSyncedAt, 0, 'v1 sync cursor reset on v2 upgrade');
+
+    // 2. B4: First sync after v2 upgrade fails offline (relaysAnswered: 0, relaysFailed: 1) -> cursor MUST stay 0!
+    const failedSync = await syncCircleIndex({
+        followEntries: [{ pubkey: PK_ALICE }],
+        configuredRelays: ['wss://dead.example.com'],
+        since: metaAfterUpgrade.lastSyncedAt,
+        queryRelays: async () => ({ events: [], relaysAnswered: 0, relaysFailed: 1 })
+    });
+    assert.equal(failedSync.ok, false);
+    assert.equal(failedSync.lastSyncedAt, 0, 'offline sync must NOT advance lastSyncedAt');
+    assert.ok(failedSync.lastAttemptAt > 0, 'lastAttemptAt recorded for throttling');
+    const metaAfterFail = await getCircleMeta();
+    assert.equal(metaAfterFail.lastSyncedAt, 0);
+    assert.ok(metaAfterFail.lastAttemptAt > 0);
+
+    // Partial failure (Filter 0 succeeds, Filter 1 throws) MUST ALSO preserve lastSyncedAt === 0
+    const partialFail = await syncCircleIndex({
+        followEntries: [{ pubkey: PK_ALICE }],
+        configuredRelays: ['wss://relay.example.com'],
+        since: metaAfterFail.lastSyncedAt,
+        queryRelays: async (filter) => {
+            if (filter.kinds.includes(30040)) return { events: [], relaysAnswered: 1, relaysFailed: 0 };
+            if (filter.kinds.includes(30072)) throw new Error('second query failed');
+            return { events: [], relaysAnswered: 1, relaysFailed: 0 };
+        }
+    });
+    assert.equal(partialFail.ok, false);
+    assert.equal((await getCircleMeta()).lastSyncedAt, 0, 'partial event-query failure must NOT advance cursor');
+
+    // 3. Retry incrementally with meta.lastSyncedAt (still 0!) recovers historical 30072/30073 + retains Alice profile
+    const targetUrl = 'https://example.org/recovery-target';
+    const seenSince = [];
+    const histQ = {
+        id: 'hist_q', kind: 30072, pubkey: PK_ALICE, created_at: 1600000000,
+        tags: [['d', 'hq1'], ['i', targetUrl]], content: JSON.stringify({ verbatim: 'Historical question?' })
+    };
+    const histQt = {
+        id: 'hist_qt', kind: 30073, pubkey: PK_ALICE, created_at: 1600000001,
+        tags: [['d', 'hqt1'], ['i', targetUrl]], content: JSON.stringify({ verbatim: 'Historical quote.' })
+    };
+    const recoveredSync = await syncCircleIndex({
+        followEntries: [{ pubkey: PK_ALICE }],
+        configuredRelays: ['wss://relay.example.com'],
+        since: (await getCircleMeta()).lastSyncedAt,
+        queryRelays: async (filter) => {
+            seenSince.push(filter.since ?? null);
+            if (filter.kinds.includes(30072)) return { events: [histQ, histQt], relaysAnswered: 1, relaysFailed: 0 };
+            return { events: [], relaysAnswered: 1, relaysFailed: 0 };
+        }
+    });
+    assert.equal(recoveredSync.ok, true);
+    assert.ok(seenSince.every((s) => s === null), 'retry after failed sync queries full history (no since cutoff)');
+    assert.ok((await getCircleMeta()).lastSyncedAt > 0, 'cursor advances once both required queries succeed');
+
+    const hitRecovered = await queryCircleForUrl(targetUrl);
+    assert.ok(hitRecovered.events.some((e) => e.id === 'hist_q'));
+    assert.ok(hitRecovered.events.some((e) => e.id === 'hist_qt'));
+    assert.equal(hitRecovered.profiles[PK_ALICE].name, 'alice_kept', 'v1 profile preserved across v2 upgrade');
+
+    // 4. B2 + Hop-2 overfetch + B5 YouTube exact wire match inside Circle Index
+    const pageB = 'https://example.org/isolated-b';
+    const otherA = 'https://example.com/other-a';
+    const leakHash = '9'.repeat(64);
+    const citing30023 = await EventBuilder.buildArticleEvent(
+        { url: otherA, title: 'Other A', markdown: 'Body A', content: 'Body A', links: [{ url: pageB, text: 'cite B' }] },
+        [],
+        PK_ALICE
+    );
+    citing30023.id = 'c_citing_real';
+    assert.ok(citing30023.tags.some((t) => t[0] === 'r' && t[1] === pageB), 'fixture emits secondary outbound r tag');
+    const conflict30023 = {
+        id: 'c_cf_23', kind: 30023, pubkey: PK_ALICE, created_at: 200,
+        tags: [['d', 'cf23'], ['r', otherA], ['i', pageB], ['x', leakHash], ['title', 'Other']], content: 'Other'
+    };
+    const conflict30040 = {
+        id: 'c_cf_40', kind: 30040, pubkey: PK_ALICE, created_at: 201,
+        tags: [['d', 'cf40'], ['r', otherA], ['i', pageB], ['x', leakHash]], content: 'Other claim'
+    };
+    const rebuttal30023 = {
+        id: 'c_rebut', kind: 30023, pubkey: PK_ALICE, created_at: 202,
+        tags: [['d', 'reb'], ['r', otherA], ['responds-to', pageB, 'rebuts'], ['x', leakHash], ['title', 'Rebuttal']], content: 'Rebuttal'
+    };
+    const leakBrief = {
+        id: 'c_leak_brief', kind: 30068, pubkey: PK_ALICE, created_at: 203,
+        tags: [['d', 'lb'], ['x', leakHash], ['title', 'Unrelated Brief']], content: '{}'
+    };
+    const ytWireClaim = {
+        id: 'c_yt_exact', kind: 30040, pubkey: PK_ALICE, created_at: 204,
+        tags: [['d', 'yt1'], ['i', 'https://youtu.be/abcdef12345?t=95']], content: 'YT claim'
+    };
+    await upsertCircleEvents([citing30023, conflict30023, conflict30040, rebuttal30023, leakBrief, ytWireClaim]);
+
+    const hitB = await queryCircleForUrl(pageB);
+    const idsB = new Set(hitB.events.map((e) => e.id));
+    assert.equal(idsB.has(citing30023.id), false, 'outbound citation 30023 must NOT index onto page B');
+    assert.equal(idsB.has('c_cf_23'), false, 'conflicting r/i 30023 must NOT index onto page B');
+    assert.equal(idsB.has('c_cf_40'), false, 'conflicting r/i 30040 must NOT index onto page B');
+    assert.equal(idsB.has('c_leak_brief'), false, 'rebuttal/conflicting hashes must NOT seed Hop-2 byHash');
+    assert.equal(idsB.has('c_rebut'), true, 'rebuttal 30023 remains discoverable without seeding its hash');
+
+    // B5: YouTube exact wire URL matches both exact short URL and canonical watch URL
+    assert.ok((await queryCircleForUrl('https://youtu.be/abcdef12345?t=95')).events.some((e) => e.id === 'c_yt_exact'));
+    assert.ok((await queryCircleForUrl('https://www.youtube.com/watch?v=abcdef12345')).events.some((e) => e.id === 'c_yt_exact'));
 });

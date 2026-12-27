@@ -495,3 +495,204 @@ test('media-time.js resolves W3C FragmentSelector with ZERO local capture, then 
     const elapsedMs = Date.now() - t0;
     assert.ok(elapsedMs < 1500, `Expected cached WeakMap media-time resolution < 1500ms, took ${elapsedMs}ms`);
 });
+
+test('PR #2b P0/P1: order-independent pageHashes, B2 conflicting r/i, B3 two-page 30055 + i-only 30062, 30070 camelCase, and 30072/30073 privacy/XSS/timed rendering', async () => {
+    const { renderCard } = await import('../src/overlay/render.js');
+    const { buildChipLabel } = await import('../src/content/overlay.js');
+    const { buildExtractionAnalysisEvent } = await import('../src/shared/extraction-publish.js');
+    const { buildBehavioralFindingEvent } = await import('../src/shared/metadata/builders.js');
+    const { buildQuestionEvent, buildQuoteEvent } = await import('../src/shared/atom-builders.js');
+    const { CASE_BRIEF_MARKER } = await import('../src/shared/corpus-publish.js');
+
+    const urlA = 'https://example.com/page-alpha';
+    const urlB = 'https://example.org/page-beta';
+    const hashA = '1'.repeat(64);
+    const hashB = '2'.repeat(64);
+    const foreignHash = '3'.repeat(64);
+    const authorPk = PK_CIRCLE_A;
+
+    // 1. Order-independent projection: 30040/30072/30073 from mirror URL with snapshot hash H
+    const snapA = {
+        id: 'snap_a', kind: 30023, pubkey: authorPk, created_at: 200,
+        tags: [['d', 'snap-a'], ['r', urlA], ['x', hashA], ['title', 'Alpha']],
+        content: 'Alpha body text'
+    };
+    const mirrorClaim = {
+        id: 'mc_1', kind: 30040, pubkey: authorPk, created_at: 201,
+        tags: [['d', 'mc1'], ['r', 'https://syndicated.example.net/copy'], ['x', hashA]],
+        content: JSON.stringify({ text: 'Mirrored claim by hash', quote: 'Alpha body text' })
+    };
+    const q30072 = {
+        id: 'ev_q_timed',
+        pubkey: authorPk,
+        ...buildQuestionEvent({
+            id: 'q_timed',
+            verbatim: 'Who approved <script>alert(1)</script> the release?',
+            canonical_question: 'Who approved the release?',
+            question_type: 'factual',
+            answer_status: 'open',
+            asked_by: 'Reporter <b>X</b>',
+            source_url: 'https://syndicated.example.net/copy',
+            article_hash: hashA,
+            anchor: { selector: [{ type: 'FragmentSelector', value: 't=12,16' }] }
+        }, { userPubkey: authorPk })
+    };
+    const qt30073 = {
+        id: 'ev_qt_timed',
+        pubkey: authorPk,
+        ...buildQuoteEvent({
+            id: 'qt_timed',
+            verbatim: 'We archived every draft verbatim.',
+            speaker: 'Witness <img src=x onerror=alert(1)>',
+            original_source_url: 'javascript:alert(1)',
+            source_url: urlA,
+            article_hash: hashA,
+            anchor: { selector: [{ type: 'FragmentSelector', value: 't=12,16' }] }
+        }, { userPubkey: authorPk })
+    };
+    const unfollowedQ = { ...q30072, id: 'q_unfollowed', pubkey: PK_STRANGER };
+
+    const projSnapFirst = buildPageContext(urlA, {
+        foreign: { circleEvents: [snapA, mirrorClaim, q30072, qt30073], everyoneEvents: [unfollowedQ], followSet: [{ pubkey: authorPk }] },
+        resolveTime: resolveItemMediaTime
+    });
+    const projSnapLast = buildPageContext(urlA, {
+        foreign: { circleEvents: [mirrorClaim, q30072, qt30073, snapA], everyoneEvents: [unfollowedQ], followSet: [{ pubkey: authorPk }] },
+        resolveTime: resolveItemMediaTime
+    });
+    assert.equal(projSnapFirst.counts.claims, 1);
+    assert.equal(projSnapLast.counts.claims, 1, 'order-independent claim hash match when snapshot arrives last');
+    assert.equal(projSnapFirst.counts.questions, 1);
+    assert.equal(projSnapLast.counts.questions, 1, 'order-independent 30072 question hash match when snapshot arrives last');
+    assert.equal(projSnapFirst.counts.quotes, 1);
+    assert.equal(projSnapLast.counts.quotes, 1, 'order-independent 30073 quote hash match when snapshot arrives last');
+
+    // Privacy strip + timed anchors (12-16s) + XSS escaping + javascript: rejection + chip labels
+    const qItem = projSnapLast.items.find((i) => i.kind === 'question');
+    const qtItem = projSnapLast.items.find((i) => i.kind === 'quote');
+    assert.equal(qItem.allowFuzzy, false);
+    assert.equal(qtItem.allowFuzzy, false);
+    assert.ok(qItem.id.startsWith('fquestion:') && !qItem.id.includes(authorPk));
+    assert.equal(qItem.seconds, 12);
+    assert.equal(qItem.endSeconds, 16);
+    assert.equal(qtItem.seconds, 12);
+    assert.equal(qtItem.endSeconds, 16);
+    const stripped = toLookupItems(projSnapLast.items);
+    for (const s of stripped) {
+        for (const k of LOOKUP_FORBIDDEN_KEYS) assert.equal(k in s, false, `lookup item must not expose ${k}`);
+    }
+    const summary = toLookupSummary(projSnapLast);
+    assert.equal(summary.questions, 1);
+    assert.equal(summary.quotes, 1);
+    assert.equal(summary.unfollowedAuthors, 1, 'unfollowed question remains collapsed');
+    assert.match(buildChipLabel(summary), /1 question/);
+    assert.match(buildChipLabel(summary), /1 quote/);
+    const qHtml = renderCard(qItem);
+    assert.equal(qHtml.includes('<script>'), false, 'question card must escape script tags');
+    const qtHtml = renderCard(qtItem);
+    assert.equal(qtHtml.includes('<img '), false, 'quote card must escape img tags');
+    assert.equal(qtHtml.includes('javascript:'), false, 'quote card must reject javascript: original_source_url');
+
+    // 2. B2: Conflicting r=A, i=B on 30023/30040/30072/30073 + synthetic case-brief 30023 MUST NOT attach records to B
+    const conflictSnap = {
+        id: 'cf_snap', kind: 30023, pubkey: authorPk, created_at: 300,
+        tags: [['d', 'cf-a'], ['r', urlA], ['i', urlB], ['x', foreignHash], ['title', 'Alpha']],
+        content: 'Alpha body'
+    };
+    const syntheticBrief30023 = {
+        id: 'syn_b', kind: 30023, pubkey: authorPk, created_at: 305,
+        tags: [['d', 'cb-b'], ['r', urlB], ['t', CASE_BRIEF_MARKER], ['x', foreignHash], ['title', 'Synthetic']],
+        content: 'Synthetic narrative'
+    };
+    const conflictClaim = {
+        id: 'cf_c', kind: 30040, pubkey: authorPk, created_at: 301,
+        tags: [['d', 'cf-c'], ['r', urlA], ['i', urlB], ['x', foreignHash]],
+        content: JSON.stringify({ text: 'Alpha claim' })
+    };
+    const foreignBrief = {
+        id: 'fb_1', kind: 30068, pubkey: authorPk, created_at: 302,
+        tags: [['d', 'fb1'], ['x', foreignHash], ['title', 'Foreign Brief']],
+        content: JSON.stringify({ summary: 'Foreign', load_bearing: [] })
+    };
+    const foreignPred = {
+        id: 'fp_1', kind: 30058, pubkey: authorPk, created_at: 303,
+        tags: [['d', 'fp1'], ['x', foreignHash], ['resolution-date', '2027-01-01']],
+        content: JSON.stringify({ claim: 'Foreign pred' })
+    };
+    const projBConflict = buildPageContext(urlB, {
+        foreign: {
+            circleEvents: [conflictSnap, syntheticBrief30023, conflictClaim, foreignBrief, foreignPred],
+            followSet: [{ pubkey: authorPk }]
+        }
+    });
+    assert.equal(projBConflict.stealthEdit, null, 'conflicting and synthetic 30023 must NEVER become stealthEdit snapshot');
+    assert.equal(projBConflict.counts.claims, 0);
+    assert.equal(projBConflict.counts.briefs, 0);
+    assert.equal(projBConflict.pageContext.predictions.length, 0);
+
+    // 3. B3: Two-page 30055 + real 30062 finding with r stripped (web i=B only) stays strictly on B, never leaks to A
+    const relAB = {
+        id: 'rel_ab', kind: 30055, pubkey: authorPk, created_at: 400,
+        tags: [['d', 'rel-ab'], ['r', urlA], ['r', urlB], ['rel', 'contradicts']],
+        content: JSON.stringify({ relationship: 'contradicts', note: 'A contradicts B' })
+    };
+    const builtFindingB = {
+        id: 'ev_find_b',
+        pubkey: authorPk,
+        ...(await buildBehavioralFindingEvent({
+            subjectPubkey: PK_ENTITY,
+            maneuver: 'framing/selective-omission',
+            role: 'official',
+            basis: 'quoted',
+            sourceUrl: urlB,
+            relationshipCoord: `30055:${authorPk}:rel-ab`,
+            anchors: [{ quote: 'Page B specific quote' }],
+            note: 'Observed only on page B',
+            counterNote: 'Alternative benign reading on page B'
+        })).event
+    };
+    // Strip `r` while retaining web `i` (simulating NIP-73 i-only finding)
+    const iOnlyFindingB = {
+        ...builtFindingB,
+        tags: builtFindingB.tags.filter((t) => t[0] !== 'r')
+    };
+    assert.ok(iOnlyFindingB.tags.some((t) => t[0] === 'i' && t[1] === urlB), 'finding retains web i for page B');
+    const projA = buildPageContext(urlA, {
+        foreign: { circleEvents: [relAB, iOnlyFindingB], followSet: [{ pubkey: authorPk }] }
+    });
+    const projB = buildPageContext(urlB, {
+        foreign: { circleEvents: [relAB, iOnlyFindingB], followSet: [{ pubkey: authorPk }] }
+    });
+    assert.equal(projA.counts.findings, 0, 'B3: page B web-i-only 30062 finding must NEVER leak onto page A');
+    assert.equal(projB.counts.findings, 1, 'B3: page B web-i-only 30062 finding MUST display on page B');
+    assert.equal(projB.items.find((i) => i.kind === 'finding').detail.counter_note, 'Alternative benign reading on page B');
+
+    // 4. 30070 camelCase preservation (openQuestions, modelNote, modelProposedText)
+    const ext30070 = {
+        id: 'ev_ext_b',
+        pubkey: authorPk,
+        ...buildExtractionAnalysisEvent({
+            articleTitle: 'Beta',
+            articleUrl: urlB,
+            record: {
+                articleHash: hashB,
+                assertions: [{
+                    quote: 'Exact verbatim quote from Beta',
+                    status: 'unreviewed',
+                    text: 'Proposed normalized claim text',
+                    why: 'Model quarantine note'
+                }],
+                open_questions: [{ text: 'Where is the raw appendix?', status: 'unreviewed' }]
+            }
+        })
+    };
+    const projBExt = buildPageContext(urlB, {
+        foreign: { circleEvents: [ext30070], followSet: [{ pubkey: authorPk }] }
+    });
+    assert.equal(projBExt.counts.extractions, 1);
+    const extItem = projBExt.items.find((i) => i.kind === 'extraction');
+    assert.equal(extItem.detail.text, 'Proposed normalized claim text');
+    assert.equal(extItem.detail.model_note, 'Model quarantine note');
+    assert.equal(projBExt.pageContext.openQuestions.length, 1, '30070 openQuestions must survive projection');
+    assert.equal(projBExt.pageContext.openQuestions[0].text, 'Where is the raw appendix?');
+});

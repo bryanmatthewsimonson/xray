@@ -14,13 +14,14 @@
 // reset clears it cleanly, never included in backups.
 
 import { Utils } from '../utils.js';
-import { normalize as normalizeUrl } from '../metadata/url-normalizer.js';
 import { dedupeReplaceable } from '../nostr-events.js';
 import { widenRelays } from '../network-feed.js';
-import { canonicalYouTubeUrl, canonicalUrlCandidates } from './anchor-resolve.js';
+import { exactWebDiscoveryKey, discoveryUrlKey, discoveryUrlCandidates, resolveEventWebIdentity, eventMatchesPageUrls } from './anchor-resolve.js';
+import { isArticleSnapshotOfUrls, isSyntheticArticleEvent } from './relay-pull.js';
 
 export const CONTEXT_INDEX_DB = 'xray-context-index';
-const DB_VERSION = 1;
+export const CONTEXT_INDEX_DB_VERSION = 2;
+const DB_VERSION = CONTEXT_INDEX_DB_VERSION;
 const EVENTS_STORE = 'events';
 const PROFILES_STORE = 'profiles';
 const META_STORE = 'meta';
@@ -28,12 +29,13 @@ const META_STORE = 'meta';
 export const CIRCLE_SYNC_KINDS = Object.freeze([
     30023, 30040, 30054, 30055,
     30056, 30057, 30058, 30059, 30061,
-    30062, 30063, 30064, 30068, 30070, 30071,
+    30062, 30063, 30064, 30068, 30070, 30071, 30072, 30073,
     1985
 ]);
 
 const MAX_EVENTS_PER_AUTHOR = 400;
 const HEX64_RE = /^[0-9a-f]{64}$/i;
+const HASH_SEED_ATOM_KINDS = new Set([30040, 30072, 30073]);
 
 function idb() {
     if (typeof indexedDB === 'undefined') {
@@ -67,8 +69,10 @@ export function openContextIndexDb() {
         try { open = idb().open(CONTEXT_INDEX_DB, DB_VERSION); }
         catch (err) { _dbPromise = null; reject(err); return; }
 
-        open.onupgradeneeded = () => {
+        open.onupgradeneeded = (event) => {
             const db = open.result;
+            const tx = open.transaction;
+            const needsV2Reset = event && event.oldVersion > 0 && event.oldVersion < 2;
             if (!db.objectStoreNames.contains(EVENTS_STORE)) {
                 const store = db.createObjectStore(EVENTS_STORE, { keyPath: 'key' });
                 store.createIndex('byUrl', 'urls', { unique: false, multiEntry: true });
@@ -76,12 +80,18 @@ export function openContextIndexDb() {
                 store.createIndex('byCoord', 'coords', { unique: false, multiEntry: true });
                 store.createIndex('byEntity', 'entities', { unique: false, multiEntry: true });
                 store.createIndex('byAuthor', 'pubkey', { unique: false });
+            } else if (needsV2Reset && tx) {
+                // Purge v1 rows that indexed outbound citation r tags and
+                // conflicting web i tags; backfill cleanly on next author sync.
+                tx.objectStore(EVENTS_STORE).clear();
             }
             if (!db.objectStoreNames.contains(PROFILES_STORE)) {
                 db.createObjectStore(PROFILES_STORE, { keyPath: 'pubkey' });
             }
             if (!db.objectStoreNames.contains(META_STORE)) {
                 db.createObjectStore(META_STORE, { keyPath: 'id' });
+            } else if (needsV2Reset && tx) {
+                tx.objectStore(META_STORE).clear();
             }
         };
         open.onsuccess = () => {
@@ -108,13 +118,11 @@ function firstTag(ev, name) {
     return t ? (t[1] || '') : '';
 }
 
-function normUrlSafe(raw) {
-    if (typeof raw !== 'string' || !/^https?:\/\//i.test(raw)) return '';
-    try { return normalizeUrl(raw); } catch (_) { return ''; }
-}
-
 /**
  * Derive all local lookup keys for one verified NOSTR event. Pure.
+ * Single-source kinds index ONLY their resolved own web identity (plus
+ * explicit `responds-to` targets on `kind 30023`), preventing outbound
+ * citations and conflicting web `i` tags from polluting `byUrl`.
  */
 export function indexRowForEvent(ev) {
     if (!ev || typeof ev.kind !== 'number' || !ev.pubkey) return null;
@@ -127,14 +135,22 @@ export function indexRowForEvent(ev) {
 
     const urlSet = new Set();
     const addUrl = (raw) => {
-        const n = normUrlSafe(raw);
-        if (n) urlSet.add(n);
-        const yt = canonicalYouTubeUrl(raw);
-        if (yt) {
-            const yn = normUrlSafe(yt);
-            if (yn) urlSet.add(yn);
-        }
+        const exact = exactWebDiscoveryKey(raw);
+        if (exact) urlSet.add(exact);
+        const disc = discoveryUrlKey(raw);
+        if (disc) urlSet.add(disc);
     };
+
+    const isSynthetic = ev.kind === 30023 && isSyntheticArticleEvent(ev);
+    if (ev.kind === 30055) {
+        for (const t of ev.tags || []) {
+            if (!Array.isArray(t) || !t[0] || !t[1]) continue;
+            if (t[0] === 'r' || (t[0] === 'i' && /^https?:\/\//i.test(String(t[1])))) addUrl(String(t[1]));
+        }
+    } else if (!isSynthetic) {
+        const { ownUrls } = resolveEventWebIdentity(ev);
+        for (const u of ownUrls) addUrl(u);
+    }
 
     const hashSet = new Set();
     const coordSet = new Set();
@@ -145,7 +161,7 @@ export function indexRowForEvent(ev) {
         if (!Array.isArray(t) || !t[0] || !t[1]) continue;
         const name = t[0];
         const val = String(t[1]);
-        if (name === 'r' || name === 'i' || name === 'capture-url' || name === 'responds-to') {
+        if (name === 'responds-to' && ev.kind === 30023 && !isSynthetic) {
             addUrl(val);
         } else if (name === 'x' && HEX64_RE.test(val)) {
             hashSet.add(val.toLowerCase());
@@ -247,13 +263,14 @@ export async function getCircleMeta() {
         const eventCount = await req(evStore.count());
         return {
             lastSyncedAt: (rec && rec.lastSyncedAt) || 0,
+            lastAttemptAt: (rec && rec.lastAttemptAt) || 0,
             authorCount: (rec && rec.authorCount) || 0,
             relaysAnswered: (rec && rec.relaysAnswered) || 0,
             relaysFailed: (rec && rec.relaysFailed) || 0,
             eventCount: Number(eventCount) || 0
         };
     } catch (_) {
-        return { lastSyncedAt: 0, authorCount: 0, relaysAnswered: 0, relaysFailed: 0, eventCount: 0 };
+        return { lastSyncedAt: 0, lastAttemptAt: 0, authorCount: 0, relaysAnswered: 0, relaysFailed: 0, eventCount: 0 };
     }
 }
 
@@ -272,9 +289,9 @@ export async function getCircleMeta() {
  * @param {string[]} [extraHashes]  optional known local article hashes
  */
 export async function queryCircleForUrl(urlOrCandidates, extraHashes = []) {
-    const candidates = Array.isArray(urlOrCandidates)
-        ? urlOrCandidates.filter(Boolean)
-        : canonicalUrlCandidates(urlOrCandidates);
+    const raw = Array.isArray(urlOrCandidates) ? urlOrCandidates.filter(Boolean) : discoveryUrlCandidates(urlOrCandidates);
+    const candidates = [...new Set(raw.flatMap((u) => [u, exactWebDiscoveryKey(u), discoveryUrlKey(u)]).filter(Boolean))];
+    const candSet = new Set(candidates);
     const hashes = new Set((extraHashes || []).filter((h) => typeof h === 'string' && HEX64_RE.test(h)).map((h) => h.toLowerCase()));
     if (!candidates.length && hashes.size === 0) {
         return { events: [], profiles: {} };
@@ -302,13 +319,20 @@ export async function queryCircleForUrl(urlOrCandidates, extraHashes = []) {
         addRows(await req(byUrl.getAll(u)));
     }
 
-    // Collect discovered hashes, coordinates (including 30055 counterparts!), and entities
+    // Collect discovered hashes ONLY from verified page snapshots and page-matched source atoms
     const coords = new Set();
     const entities = new Set();
     for (const row of collected.values()) {
-        for (const h of row.hashes || []) hashes.add(h);
-        for (const c of row.coords || []) coords.add(c);
-        for (const e of row.entities || []) entities.add(e);
+        const isSnap = row.kind === 30023 && isArticleSnapshotOfUrls(row.event, candSet);
+        const isAtom = HASH_SEED_ATOM_KINDS.has(row.kind) && eventMatchesPageUrls(row.event, candSet);
+        if (isSnap || isAtom) {
+            for (const h of row.hashes || []) hashes.add(h);
+        }
+        const isPageMatched = row.kind === 30055 || isSnap || (row.kind !== 30023 && eventMatchesPageUrls(row.event, candSet));
+        if (isPageMatched) {
+            for (const c of row.coords || []) coords.add(c);
+            for (const e of row.entities || []) entities.add(e);
+        }
     }
 
     // Hop 2: Hash joins (CaseBriefs 30068, Audits 30056/30057, Extractions 30070)
@@ -394,6 +418,7 @@ export async function syncCircleIndex({
         return { ok: false, error: 'No relays configured', authors: authors.length, stored: 0, profiles: 0, relaysAnswered: 0, relaysFailed: 0 };
     }
 
+    const prevMeta = await getCircleMeta();
     const baseFilter = since > 0 ? { since: Math.max(0, Math.floor(since) - 60) } : {};
     const filters = [
         { kinds: [30040], authors, limit: Math.min(1000, authors.length * MAX_EVENTS_PER_AUTHOR), ...baseFilter },
@@ -404,38 +429,54 @@ export async function syncCircleIndex({
     const allEvents = [];
     let relaysAnswered = 0;
     let relaysFailed = 0;
+    let requiredOk = 0;
+    let requiredFailed = false;
 
-    for (const filter of filters) {
+    for (let idx = 0; idx < filters.length; idx += 1) {
+        const isRequired = idx < 2;
         try {
-            const res = await queryRelays(filter, relays, timeoutMs);
+            const res = await queryRelays(filters[idx], relays, timeoutMs);
             if (res && Array.isArray(res.events)) allEvents.push(...res.events);
             const ans = (res && typeof res.relaysAnswered === 'number') ? res.relaysAnswered : 0;
             const fail = (res && typeof res.relaysFailed === 'number') ? res.relaysFailed : 0;
             relaysAnswered = Math.max(relaysAnswered, ans);
             relaysFailed = Math.max(relaysFailed, fail);
+            if (isRequired) {
+                if (ans > 0) requiredOk += 1;
+                else requiredFailed = true;
+            }
             if (ans === 0 && fail > 0) break;
         } catch (err) {
             Utils.error('circle-index: sync filter failed', err);
+            relaysFailed = Math.max(relaysFailed, relays.length);
+            if (isRequired) requiredFailed = true;
         }
     }
 
     const { stored, profiles } = await upsertCircleEvents(allEvents);
     const now = Math.floor(Date.now() / 1000);
+    // B4: Advance `lastSyncedAt` ONLY when both required event queries got at
+    // least one usable relay answer without throwing; record `lastAttemptAt`
+    // separately so auto-sync still throttles retries without stranding backfill.
+    const syncSucceeded = requiredOk === 2 && !requiredFailed && relaysAnswered > 0;
+    const nextLastSyncedAt = syncSucceeded ? now : (prevMeta.lastSyncedAt || 0);
     await saveCircleMeta({
-        lastSyncedAt: now,
+        lastSyncedAt: nextLastSyncedAt,
+        lastAttemptAt: now,
         authorCount: authors.length,
         relaysAnswered,
         relaysFailed
     });
 
     return {
-        ok: true,
+        ok: syncSucceeded,
         authors: authors.length,
         stored,
         profiles,
         relaysAnswered,
         relaysFailed,
-        lastSyncedAt: now
+        lastSyncedAt: nextLastSyncedAt,
+        lastAttemptAt: now
     };
 }
 

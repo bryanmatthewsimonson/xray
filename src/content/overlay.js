@@ -32,7 +32,7 @@ const OVERLAY_PREFS_KEY = 'overlay_prefs';
 const CONTEXT_CHARS = 32;
 const MAX_QUOTE = 2000;
 const STYLE_ID = 'xr-ov-style';
-const KINDS = new Set(['claim', 'finding', 'audit', 'brief-quote', 'extraction', 'note']);
+const KINDS = new Set(['claim', 'finding', 'question', 'quote', 'audit', 'brief-quote', 'extraction', 'note']);
 const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'SVG', 'TEXTAREA', 'INPUT', 'SELECT', 'NAV']);
 const UI_SELECTOR = '.xr-ov-pin, .xr-ov-gutter, .xr-ov-chip, .xr-ov-frame, .xr-ov-yt-strip, .xr-ov-yt-dock';
 
@@ -169,6 +169,8 @@ export function buildChipLabel(summary, unlocatedCount = 0) {
     if (s.claims > 0) parts.push(`${s.claims} ${s.claims === 1 ? 'claim' : 'claims'}`);
     if (s.contradictions > 0) parts.push(`${s.contradictions} ${s.contradictions === 1 ? 'contradiction' : 'contradictions'}`);
     if (s.findings > 0) parts.push(`${s.findings} ${s.findings === 1 ? 'forensic' : 'forensic'}`);
+    if (s.questions > 0) parts.push(`${s.questions} ${s.questions === 1 ? 'question' : 'questions'}`);
+    if (s.quotes > 0) parts.push(`${s.quotes} ${s.quotes === 1 ? 'quote' : 'quotes'}`);
     if (s.briefs > 0) parts.push(`${s.briefs} ${s.briefs === 1 ? 'brief' : 'briefs'}`);
     if (s.audits > 0) parts.push(`${s.audits} ${s.audits === 1 ? 'audit' : 'audits'}`);
     if (s.responses > 0) parts.push(`${s.responses} ${s.responses === 1 ? 'rebuttal' : 'rebuttals'}`);
