@@ -253,13 +253,14 @@ function unwrapMirror(url) {
     return null;
 }
 
-/**
- * Raw single-step mirror inspection BEFORE `isPlausibleOriginal` filtering.
- * Returns `null` for non-mirror hosts; otherwise `{ family, target, hasWrapperPath }`
- * so Tier 2 live discovery can inspect unsafe embedded targets (e.g. `localhost`,
- * IPv6, `http://`, blocked domains) and fail closed on unresolved proxy routes
- * while still admitting opaque public snapshots (`archive.ph/AbC12`).
- */
+const WRAPPER_PATH_RE = {
+    wayback: /^\/web\//i,
+    'google-cache': /^\/search/i,
+    'amp-cache': /^\/[cv]\//i,
+    'archive.today': /^\/(?:newest|oldest|\d{4,14}|\d{4}\.\d{2}\.\d{2}-\d{6})\//i
+};
+
+/** Raw single-step mirror inspection before `isPlausibleOriginal` filtering for Tier 2 fail-closed checks. */
 export function extractRawMirrorTarget(url) {
     if (typeof url !== 'string' || !url) return null;
     const host = hostOf(url);
@@ -270,17 +271,11 @@ export function extractRawMirrorTarget(url) {
         let hasWrapperPath = target !== null;
         if (!hasWrapperPath) {
             try {
-                const u = new URL(url);
-                if (rule.name === 'wayback') hasWrapperPath = /^\/web\//i.test(u.pathname);
-                else if (rule.name === '12ft') hasWrapperPath = u.pathname === '/proxy' || u.pathname.length > 1;
-                else if (rule.name === 'google-cache') hasWrapperPath = /^\/search/i.test(u.pathname);
-                else if (rule.name === 'amp-cache') hasWrapperPath = /^\/[cv]\//i.test(u.pathname);
-                else if (rule.name === 'archive.today') {
-                    hasWrapperPath = /^\/(?:newest|oldest|\d{4,14}|\d{4}\.\d{2}\.\d{2}-\d{6})\//i.test(u.pathname);
-                }
-            } catch (_) {
-                hasWrapperPath = true;
-            }
+                const p = new URL(url).pathname;
+                hasWrapperPath = rule.name === '12ft'
+                    ? (p === '/proxy' || p.length > 1)
+                    : !!(WRAPPER_PATH_RE[rule.name] && WRAPPER_PATH_RE[rule.name].test(p));
+            } catch (_) { hasWrapperPath = true; }
         }
         return { family: rule.name, target, hasWrapperPath };
     }

@@ -135,32 +135,24 @@ export function discoveryUrlKey(rawUrl) {
 }
 
 /** Fragment-free read-side URL discovery candidates (strictly separate from `canonicalUrlCandidates`). */
-export function discoveryUrlCandidates(url, {
-    canonicalHref = null,
-    includeWwwToggle = true,
-    maxCandidates = MAX_DISCOVERY_CANDIDATES
-} = {}) {
+export function discoveryUrlCandidates(url, { canonicalHref = null, includeWwwToggle = true, maxCandidates = MAX_DISCOVERY_CANDIDATES } = {}) {
     if (typeof url !== 'string' || !url) return [];
     const cap = Math.max(1, Math.min(MAX_DISCOVERY_CANDIDATES, Number(maxCandidates) || MAX_DISCOVERY_CANDIDATES));
     const out = [];
     const pushKey = (key) => { if (out.length < cap && key && !out.includes(key)) out.push(key); };
     const pushUrl = (raw) => { pushKey(discoveryUrlKey(raw)); pushKey(exactWebDiscoveryKey(raw)); };
-
     for (const c of canonicalUrlCandidates(url)) pushUrl(c);
     pushUrl(url);
-
     if (typeof canonicalHref === 'string' && canonicalHref) {
         try {
             const base = new URL(url);
             const rel = new URL(canonicalHref, base.href);
             const baseApex = base.hostname.toLowerCase().replace(/^www\./, '');
             const relApex = rel.hostname.toLowerCase().replace(/^www\./, '');
-            const baseHasPath = base.pathname && base.pathname !== '/';
             const relIsRootOnly = (!rel.pathname || rel.pathname === '/') && !rel.search;
-            if (baseApex && baseApex === relApex && !(baseHasPath && relIsRootOnly)) pushUrl(rel.href);
+            if (baseApex && baseApex === relApex && !((base.pathname && base.pathname !== '/') && relIsRootOnly)) pushUrl(rel.href);
         } catch (_) { /* ignore invalid canonicalHref */ }
     }
-
     if (includeWwwToggle && out.length < cap) {
         for (const cand of [...out]) {
             if (out.length >= cap) break;
@@ -174,8 +166,10 @@ export function discoveryUrlCandidates(url, {
                     pushKey(exactWebDiscoveryKey(u.href));
                 } else {
                     const labels = apex.split('.');
-                    const isApex = labels.length === 2 || (labels.length === 3 && labels[2].length === 2 && COMMON_CC_SLDS.has(labels[1]));
-                    if (isApex) { u.hostname = `www.${apex}`; pushKey(exactWebDiscoveryKey(u.href)); }
+                    if (labels.length === 2 || (labels.length === 3 && labels[2].length === 2 && COMMON_CC_SLDS.has(labels[1]))) {
+                        u.hostname = `www.${apex}`;
+                        pushKey(exactWebDiscoveryKey(u.href));
+                    }
                 }
             } catch (_) { /* ignore */ }
         }
@@ -183,11 +177,7 @@ export function discoveryUrlCandidates(url, {
     return out;
 }
 
-/**
- * Single-source event web identity resolver (B2/B3/D3): honors first `r` tag
- * and `kind 30023` `capture-url`; falls back to first HTTP(S) `i` tag only when
- * primary is absent; secondary conflicting web `i` tags never hijack `ownUrls`.
- */
+/** Single-source event web identity resolver (first `r`, 30023 `capture-url`, fallback first web `i` only when primary absent). */
 export function resolveEventWebIdentity(ev) {
     const tags = Array.isArray(ev && ev.tags) ? ev.tags : [];
     const firstRTag = tags.find((t) => Array.isArray(t) && t[0] === 'r');
@@ -200,8 +190,7 @@ export function resolveEventWebIdentity(ev) {
         else if (t[0] === 'i' && /^https?:\/\//i.test(t[1]) && exactWebDiscoveryKey(t[1])) webIs.push(t[1]);
     }
     const primaryUrl = primaryR || webIs[0] || captureUrl || '';
-    const ownUrls = [];
-    if (primaryUrl) ownUrls.push(primaryUrl);
+    const ownUrls = primaryUrl ? [primaryUrl] : [];
     if (ev && ev.kind === 30023 && captureUrl && !ownUrls.includes(captureUrl)) ownUrls.push(captureUrl);
     return { primaryUrl, captureUrl, ownUrls, webIs, fromFallbackI: !primaryR && webIs.length > 0 };
 }
@@ -214,17 +203,10 @@ export function eventMatchesPageUrls(ev, pageUrlSet) {
     const normSet = new Set();
     for (const u of pageUrlSet) {
         if (typeof u !== 'string' || !u) continue;
-        normSet.add(u);
-        const ek = exactWebDiscoveryKey(u);
-        const dk = discoveryUrlKey(u);
-        if (ek) normSet.add(ek);
-        if (dk) normSet.add(dk);
+        for (const k of [u, exactWebDiscoveryKey(u), discoveryUrlKey(u)]) { if (k) normSet.add(k); }
     }
     for (const own of ownUrls) {
-        if (normSet.has(own)) return true;
-        const ek = exactWebDiscoveryKey(own);
-        const dk = discoveryUrlKey(own);
-        if ((ek && normSet.has(ek)) || (dk && normSet.has(dk))) return true;
+        if (normSet.has(own) || normSet.has(exactWebDiscoveryKey(own)) || normSet.has(discoveryUrlKey(own))) return true;
     }
     if (ev.kind === 30023) {
         const pseudo = { url: primaryUrl, capture_url: captureUrl || null };

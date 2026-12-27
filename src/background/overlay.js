@@ -53,7 +53,7 @@ import {
     getCircleMeta,
     upsertCircleEvents
 } from '../shared/context/circle-index.js';
-import { pullPageFromRelays, isSafeForLiveDiscovery } from '../shared/context/relay-pull.js';
+import { pullPageFromRelays, safeLiveDiscoveryCandidates } from '../shared/context/relay-pull.js';
 import { parseFollowPackInput } from '../shared/context/follow-packs.js';
 import { fromExtensionPage } from './llm-jobs.js';
 
@@ -394,10 +394,12 @@ async function resolveArchived(url, io) {
     const candidates = canonicalUrlCandidates(url);
     const aliasMap = await safeCall(() => io.loadAliasMap(), {});
     const expanded = [];
+    const rawAliases = [];
     for (const c of candidates) {
         if (!expanded.includes(c)) expanded.push(c);
         const resolved = resolveWithMap(aliasMap, c);
         if (resolved && !expanded.includes(resolved)) expanded.push(resolved);
+        if (resolved && resolved !== c && !rawAliases.includes(resolved)) rawAliases.push(resolved);
     }
 
     let rawHit = null;
@@ -429,7 +431,7 @@ async function resolveArchived(url, io) {
         || expanded[0]
         || normalizeUrl(url);
     if (canonical && !expanded.includes(canonical)) expanded.unshift(canonical);
-    return { url: canonical, candidates: expanded, article, articleHash, priorHashes, aliasMap };
+    return { url: canonical, candidates: expanded, rawAliases, article, articleHash, priorHashes, aliasMap };
 }
 
 function getFreshPullCache(canonicalUrl) {
@@ -465,7 +467,7 @@ async function maybeTriggerBackgroundCircleSync(io) {
 }
 
 async function assemble(url, io, { allowTier2AutoPull = false } = {}) {
-    const { url: canonical, candidates, article, articleHash, priorHashes, aliasMap } = await resolveArchived(url, io);
+    const { url: canonical, candidates, rawAliases, article, articleHash, priorHashes, aliasMap } = await resolveArchived(url, io);
     const allKnownHashes = [
         ...(articleHash ? [articleHash] : []),
         ...(priorHashes || [])
@@ -584,11 +586,12 @@ async function assemble(url, io, { allowTier2AutoPull = false } = {}) {
         let cached = getFreshPullCache(canonical);
         if (!cached && allowTier2AutoPull && io.isEnabled('liveUrlDiscovery')) {
             const blocklist = await safeCall(() => io.readDiscoveryBlocklist(), []);
-            if (isSafeForLiveDiscovery(url, blocklist)) {
+            const safeCands = safeLiveDiscoveryCandidates(url, blocklist, { rawAliases });
+            if (safeCands.length > 0) {
                 const configuredRelays = await io.relays.configured();
                 const pulled = await safeCall(() => pullPageFromRelays({
                     url,
-                    urlCandidates: candidates,
+                    urlCandidates: safeCands,
                     ring: 'everyone',
                     followEntries: followSet,
                     configuredRelays,

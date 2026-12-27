@@ -73,7 +73,7 @@ function makeMockIo(overrides = {}) {
         readSiteOff: async () => overrides.siteOff || [],
         readDiscoveryBlocklist: async () => overrides.blocklist || [],
         getArticle: async () => overrides.article || null,
-        loadAliasMap: async () => ({}),
+        loadAliasMap: async () => overrides.aliasMap || {},
         claims: {
             getBySourceUrl: async () => overrides.claims || [],
             getAll: async () => overrides.claims || []
@@ -459,4 +459,53 @@ test('memory hygiene: pullCache is LRU-capped so browsing many pages cannot grow
         io
     );
     assert.equal(evictedCard.absence.networkChecked, false, 'oldest URL evicted from bounded pullCache');
+});
+
+test('PRIVACY GUARD (Tier 2): overlay lookup honors blocklist across dotted mirrors, short YouTube links, and saved aliases', async () => {
+    const short = 'https://youtu.be/abcdef12345?t=95';
+    const watch = 'https://www.youtube.com/watch?v=abcdef12345';
+    const archive = 'https://web.archive.org./web/20250101/';
+    const proxy = 'https://12ft.io./proxy?q=';
+    const google = 'https://webcache.googleusercontent.com./search?q=cache:';
+
+    const lookupUrls = async (url, { blocklist = [], aliasMap = {} } = {}) => {
+        _resetOverlayCachesForTests();
+        const sent = [];
+        const io = makeMockIo({
+            flags: { inlineOverlay: true, networkOverlay: true, liveUrlDiscovery: true },
+            blocklist,
+            aliasMap,
+            queryRelays: async (f) => {
+                sent.push(...(f['#r'] || []), ...(f['#i'] || []));
+                return { events: [], relaysAnswered: 1, relaysFailed: 0 };
+            }
+        });
+        const res = await handleOverlayMessage({ type: 'xray:overlay:lookup', url }, contentSender(url), io);
+        assert.equal(res.ok, true);
+        return sent;
+    };
+
+    // Dotted mirrors wrapping short YouTube link + direct short YouTube must NEVER emit blocked youtube.com watch URL
+    for (const u of [
+        proxy + encodeURIComponent(short),
+        archive + short,
+        google + encodeURIComponent(short),
+        short
+    ]) {
+        const sent = await lookupUrls(u, { blocklist: ['youtube.com'] });
+        assert.ok(sent.includes(short), `allowed short URL retained for ${u}`);
+        assert.equal(sent.includes(watch), false, `blocked watch URL must not be sent for ${u}`);
+    }
+
+    // Allowed short YouTube alias on another page keeps short URL without leaking blocked watch host
+    const aliasSent = await lookupUrls(PAGE_URL, { blocklist: ['youtube.com'], aliasMap: { [PAGE_URL]: short } });
+    assert.ok(aliasSent.includes(short) && !aliasSent.includes(watch));
+
+    // Private/blocked saved alias on public page is dropped cleanly
+    const privateAliasSent = await lookupUrls(PAGE_URL, { aliasMap: { [PAGE_URL]: 'https://localhost/internal' } });
+    assert.equal(privateAliasSent.some((u) => u.includes('localhost')), false);
+
+    // Control: with no blocklist, dotted Wayback mirror still discovers both short and canonical watch keys
+    const unblocked = await lookupUrls(archive + short);
+    assert.ok(unblocked.includes(short) && unblocked.includes(watch));
 });

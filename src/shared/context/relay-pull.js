@@ -16,7 +16,7 @@
 //           (so contradicting court-testimony quotes render immediately!),
 //           and kind-0 author profiles.
 
-import { dedupeReplaceable } from '../nostr-events.js';
+import { replaceableKey } from '../nostr-events.js';
 import { widenRelays } from '../network-feed.js';
 import { extractRawMirrorTarget } from '../url-identity.js';
 import { CASE_BRIEF_MARKER } from '../corpus-publish.js';
@@ -27,10 +27,7 @@ export const HOP1_URL_KINDS = Object.freeze([
     30023, 30040, 30054, 30055,
     30056, 30057, 30062, 30063, 30064, 30072, 30073, 1985
 ]);
-export const HOP1_NIP73_KINDS = Object.freeze([
-    30023, 30040, 30054, 30055,
-    30056, 30057, 30062, 30063, 30064, 30072, 30073
-]);
+export const HOP1_NIP73_KINDS = Object.freeze([30023, 30040, 30054, 30055, 30056, 30057, 30062, 30063, 30064, 30072, 30073]);
 export const HOP2_HASH_KINDS = Object.freeze([30056, 30057, 30058, 30068, 30070, 30072, 30073]);
 export const HOP2_CLAIM_KINDS = Object.freeze([30054, 30055, 30061, 30063, 30064, 1985]);
 
@@ -78,30 +75,56 @@ function isPrivateOrLocalIp(host) {
 function normalizeBlocklistHost(raw) {
     const cleaned = String(raw || '').trim().toLowerCase().replace(/^\*\./, '').replace(/\.+$/, '');
     if (!cleaned) return '';
-    try {
-        return new URL(`https://${cleaned}`).hostname.toLowerCase().replace(/\.+$/, '');
-    } catch (_) {
-        return cleaned;
-    }
+    try { return new URL(`https://${cleaned}`).hostname.toLowerCase().replace(/\.+$/, ''); }
+    catch (_) { return cleaned; }
 }
 
 function decodeEmbeddedTarget(rawTarget) {
     let cur = String(rawTarget || '').trim();
-    for (let i = 0; i < 2; i++) {
-        if (!/^https?%3a/i.test(cur)) break;
+    for (let i = 0; i < 2 && /^https?%3a/i.test(cur); i++) {
         try { cur = decodeURIComponent(cur); } catch (_) { break; }
     }
-    if (!cur) return '';
-    if (!/^[a-z][a-z0-9+.-]*:/i.test(cur)) cur = `https://${cur.replace(/^\/+/, '')}`;
-    return cur;
+    return !cur ? '' : (/^[a-z][a-z0-9+.-]*:/i.test(cur) ? cur : `https://${cur.replace(/^\/+/, '')}`);
+}
+
+function hasEmbeddedMirrorFragment(rawUrl, depth = 0) {
+    if (depth >= MAX_WRAPPER_DEPTH) return false;
+    const info = extractRawMirrorTarget(rawUrl);
+    if (!info || !info.target) return false;
+    const inner = decodeEmbeddedTarget(info.target);
+    if (!inner) return false;
+    if (inner.includes('#') || /%23/i.test(inner)) return true;
+    return inner !== rawUrl && hasEmbeddedMirrorFragment(inner, depth + 1);
+}
+
+function dedupeReplaceableDeterministic(events) {
+    const best = new Map();
+    for (const ev of events || []) {
+        if (!ev) continue;
+        const key = replaceableKey(ev);
+        if (key === null) continue;
+        const seen = best.get(key);
+        const evTs = ev.created_at || 0;
+        const seenTs = seen ? (seen.created_at || 0) : -Infinity;
+        if (!seen || evTs > seenTs || (evTs === seenTs && String(ev.id || '').toLowerCase() < String(seen.id || '').toLowerCase())) {
+            best.set(key, ev);
+        }
+    }
+    const out = [];
+    const emitted = new Set();
+    for (const ev of events || []) {
+        if (!ev) continue;
+        const key = replaceableKey(ev);
+        if (key === null) { out.push(ev); continue; }
+        if (!emitted.has(key) && best.get(key) === ev) { out.push(ev); emitted.add(key); }
+    }
+    return out;
 }
 
 /**
  * Tier 2 opt-in Live Open-Web Discovery URL safety gate.
  * Strictly admits public `https://` pages without embedded credentials,
- * non-local hosts, outside the default + user-configured blocklist (IDN and
- * trailing-dot normalized), and recursively validates every mirror/proxy
- * wrapper layer (failing closed on unresolved targets or exhausted depth).
+ * non-local hosts, and outside the default + user-configured blocklist.
  */
 export function isSafeForLiveDiscovery(rawUrl, userBlocklist = [], _depth = 0) {
     if (typeof rawUrl !== 'string' || !rawUrl) return false;
@@ -122,30 +145,16 @@ export function isSafeForLiveDiscovery(rawUrl, userBlocklist = [], _depth = 0) {
     }
 
     const mirrorInfo = extractRawMirrorTarget(rawUrl);
-    if (mirrorInfo) {
-        if (mirrorInfo.hasWrapperPath) {
-            if (_depth >= MAX_WRAPPER_DEPTH) return false;
-            if (!mirrorInfo.target) return false;
-            const innerUrl = decodeEmbeddedTarget(mirrorInfo.target);
-            if (!innerUrl || innerUrl === rawUrl) return false;
-            if (!isSafeForLiveDiscovery(innerUrl, userBlocklist, _depth + 1)) return false;
-        }
+    if (mirrorInfo && mirrorInfo.hasWrapperPath) {
+        if (_depth >= MAX_WRAPPER_DEPTH || !mirrorInfo.target) return false;
+        const innerUrl = decodeEmbeddedTarget(mirrorInfo.target);
+        if (!innerUrl || innerUrl === rawUrl || !isSafeForLiveDiscovery(innerUrl, userBlocklist, _depth + 1)) return false;
     }
     return true;
 }
 
-/**
- * Build Tier 2 Live Discovery candidates where the base URL, optional
- * `canonicalHref`, and EVERY raw alias are validated BEFORE expansion, and
- * every derived output is re-validated after expansion. Never transmits an
- * unchecked or alias-leaked URL to a relay.
- */
-export function safeLiveDiscoveryCandidates(url, userBlocklist = [], {
-    canonicalHref = null,
-    includeWwwToggle = true,
-    rawAliases = [],
-    extraCandidates = []
-} = {}) {
+/** Validate base URL, canonicalHref, and raw aliases before expansion; re-validate and strip embedded mirror fragments after. */
+export function safeLiveDiscoveryCandidates(url, userBlocklist = [], { canonicalHref = null, includeWwwToggle = true, rawAliases = [], extraCandidates = [] } = {}) {
     if (!isSafeForLiveDiscovery(url, userBlocklist)) return [];
     let safeCanonical = null;
     if (typeof canonicalHref === 'string' && canonicalHref) {
@@ -155,21 +164,32 @@ export function safeLiveDiscoveryCandidates(url, userBlocklist = [], {
         } catch (_) { /* ignore */ }
     }
     const out = [];
-    const pushSafe = (cand) => {
-        if (!cand || out.includes(cand)) return;
-        if (isSafeForLiveDiscovery(cand, userBlocklist)) out.push(cand);
+    const seen = new Set();
+    const pushSafe = (cand, depth = 0) => {
+        if (!cand || seen.has(cand) || depth > MAX_WRAPPER_DEPTH) return;
+        seen.add(cand);
+        if (!isSafeForLiveDiscovery(cand, userBlocklist)) return;
+        if (hasEmbeddedMirrorFragment(cand)) {
+            const info = extractRawMirrorTarget(cand);
+            const inner = info && info.target ? decodeEmbeddedTarget(info.target) : '';
+            if (inner && isSafeForLiveDiscovery(inner, userBlocklist)) {
+                for (const c of discoveryUrlCandidates(inner, { includeWwwToggle })) pushSafe(c, depth + 1);
+            }
+            return;
+        }
+        out.push(cand);
     };
-    for (const c of discoveryUrlCandidates(url, { canonicalHref: safeCanonical, includeWwwToggle })) {
-        pushSafe(c);
-    }
+    for (const c of discoveryUrlCandidates(url, { canonicalHref: safeCanonical, includeWwwToggle })) pushSafe(c);
     for (const rawAlias of Array.isArray(rawAliases) ? rawAliases : []) {
-        if (!isSafeForLiveDiscovery(rawAlias, userBlocklist)) continue;
-        for (const c of discoveryUrlCandidates(rawAlias, { includeWwwToggle })) pushSafe(c);
+        if (isSafeForLiveDiscovery(rawAlias, userBlocklist)) {
+            for (const c of discoveryUrlCandidates(rawAlias, { includeWwwToggle })) pushSafe(c);
+        }
     }
     for (const rawExtra of Array.isArray(extraCandidates) ? extraCandidates : []) {
-        if (!isSafeForLiveDiscovery(rawExtra, userBlocklist)) continue;
-        pushSafe(exactWebDiscoveryKey(rawExtra));
-        pushSafe(discoveryUrlKey(rawExtra));
+        if (isSafeForLiveDiscovery(rawExtra, userBlocklist)) {
+            pushSafe(exactWebDiscoveryKey(rawExtra));
+            pushSafe(discoveryUrlKey(rawExtra));
+        }
     }
     return out;
 }
@@ -179,9 +199,8 @@ export function safeLiveDiscoveryCandidates(url, userBlocklist = [], {
 // ------------------------------------------------------------------
 
 /**
- * Hop 1 filters: query by URL candidates across `#r` (verbatim + fragment-free)
- * and `#i` (strictly fragment-free NIP-73 web identifiers preserving BOTH exact
- * publisher URLs like `youtu.be/<id>?t=95` and canonical YouTube watch URLs).
+ * Hop 1 filters: query by canonical URL candidates across both `#r` (verbatim)
+ * and `#i` (NIP-73 normalized URL identifier).
  */
 export function buildUrlLookupFilters(urlCandidates, { authors = null, limit = 150 } = {}) {
     const rUrls = [];
@@ -213,11 +232,7 @@ export function isSyntheticArticleEvent(ev) {
     );
 }
 
-/**
- * Return true iff `ev` is an authentic (non-synthetic) `kind 30023` capture
- * whose resolved OWN web identity agrees with `urlSet` (strictly rejecting
- * outbound-link `r`, conflicting secondary web `i`, and `responds-to` rebuttals).
- */
+/** True iff `ev` is a non-synthetic `30023` capture whose own web identity matches `urlSet`. */
 export function isArticleSnapshotOfUrls(ev, urlSet) {
     if (!ev || ev.kind !== 30023 || isSyntheticArticleEvent(ev) || !urlSet || urlSet.size === 0) return false;
     return eventMatchesPageUrls(ev, urlSet);
@@ -225,11 +240,10 @@ export function isArticleSnapshotOfUrls(ev, urlSet) {
 
 /**
  * Hop 2 filters derived from Hop 1 events + any locally known hashes:
- *   - `#x` ONLY from deduplicated, verified page snapshots (`30023`) and
- *     page-matched source atoms (`30040`/`30072`/`30073`), taking at most the
- *     single primary `x` tag per event so extra tags cannot crowd the cap
+ *   - `#x` for CaseBriefs (30068), Audits (30056/30057), Extractions (30070)
  *   - `#a` for judgments/links on discovered 30040 claims
- *   - paired counterpart 30040 claims referenced by 30055 edges
+ *   - paired counterpart 30040 claims referenced by 30055 edges (so
+ *     cross-document contradictions show the paired quote immediately!)
  *   - kind-0 author profiles for attribution
  */
 export function buildGraphJoinFilters(hop1Events, { authors = null, knownHashes = [], urlCandidates = null, limit = 150 } = {}) {
@@ -242,18 +256,18 @@ export function buildGraphJoinFilters(hop1Events, { authors = null, knownHashes 
     const discSet = Array.isArray(urlCandidates) && urlCandidates.length
         ? new Set(urlCandidates.flatMap((u) => [u, exactWebDiscoveryKey(u), discoveryUrlKey(u)]).filter(Boolean))
         : null;
-    const uniqueHop1 = dedupeReplaceable((hop1Events || []).filter((e) => e && typeof e.kind === 'number' && e.pubkey));
+    const uniqueHop1 = dedupeReplaceableDeterministic((hop1Events || []).filter((e) => e && typeof e.kind === 'number' && e.pubkey));
 
     for (const ev of uniqueHop1) {
         const pk = ev.pubkey.toLowerCase();
         signerPubkeys.add(pk);
         const tags = Array.isArray(ev.tags) ? ev.tags : [];
-        const mayHarvestHash = ev.kind === 30023
-            ? !!(discSet && isArticleSnapshotOfUrls(ev, discSet))
-            : (HASH_SEED_ATOM_KINDS.has(ev.kind) && (!discSet || eventMatchesPageUrls(ev, discSet)));
+        const mayHarvestHash = !!discSet && (ev.kind === 30023
+            ? isArticleSnapshotOfUrls(ev, discSet)
+            : (HASH_SEED_ATOM_KINDS.has(ev.kind) && eventMatchesPageUrls(ev, discSet)));
         if (mayHarvestHash) {
-            const firstX = tags.find((t) => Array.isArray(t) && t[0] === 'x' && HEX64_RE.test(t[1]));
-            if (firstX) hashes.add(firstX[1].toLowerCase());
+            const firstX = tags.find((t) => Array.isArray(t) && t[0] === 'x');
+            if (firstX && HEX64_RE.test(String(firstX[1] || ''))) hashes.add(firstX[1].toLowerCase());
         }
         if (ev.kind === 30040 && (!discSet || eventMatchesPageUrls(ev, discSet))) {
             const dTag = (tags.find((t) => t[0] === 'd') || [])[1];
@@ -289,6 +303,7 @@ export function buildGraphJoinFilters(hop1Events, { authors = null, knownHashes 
         filters.push({ kinds: [...HOP2_CLAIM_KINDS], '#a': [...claimCoords].slice(0, 40), limit, ...authorFilter });
     }
     if (counterpartD.size > 0 && counterpartAuthors.size > 0) {
+        // Fetch paired 30040 claims (e.g., prior court testimony linked by a 30055 contradiction).
         filters.push({
             kinds: [30040],
             authors: [...counterpartAuthors].slice(0, 20),
@@ -354,7 +369,6 @@ export async function pullPageFromRelays({
             return (res && Array.isArray(res.events)) ? res.events : [];
         } catch (_) {
             filterFailures += 1;
-            relaysFailed = Math.max(relaysFailed, relays.length);
             return [];
         }
     };
@@ -369,6 +383,7 @@ export async function pullPageFromRelays({
         for (const chunk of hop2Chunks) hop2Events.push(...chunk);
     }
 
+    // Also resolve any counterpart 30040s discovered inside Hop 2 30055 links
     const extraCounterpartFilters = buildGraphJoinFilters(
         hop2Events.filter((e) => e && e.kind === 30055),
         { authors: null, knownHashes: [] }
@@ -378,7 +393,7 @@ export async function pullPageFromRelays({
         for (const chunk of extraChunks) hop2Events.push(...chunk);
     }
 
-    const all = dedupeReplaceable([...hop1Events, ...hop2Events]);
+    const all = dedupeReplaceableDeterministic([...hop1Events, ...hop2Events]);
     const profiles = {};
     const contentEvents = [];
     for (const ev of all) {
@@ -399,9 +414,12 @@ export async function pullPageFromRelays({
         }
     }
 
-    const relayPoolSize = Math.max(relays.length, relaysAnswered, relaysFailed);
-    const boundedFailed = Math.min(relayPoolSize, relaysFailed);
-    const boundedAnswered = Math.min(Math.max(0, relayPoolSize - boundedFailed), relaysAnswered);
+    const effectiveFailed = (relaysAnswered === 0 && filterFailures > 0)
+        ? Math.max(relaysFailed, relays.length)
+        : relaysFailed;
+    const relayPoolSize = Math.max(relays.length, relaysAnswered, effectiveFailed);
+    const boundedAnswered = Math.min(relayPoolSize, relaysAnswered);
+    const boundedFailed = Math.min(Math.max(0, relayPoolSize - boundedAnswered), effectiveFailed);
     return {
         events: contentEvents,
         profiles,

@@ -32,6 +32,7 @@ const {
 } = await import('../src/shared/context/relay-pull.js');
 const { discoveryUrlCandidates } = await import('../src/shared/context/anchor-resolve.js');
 const { EventBuilder } = await import('../src/shared/event-builder.js');
+const { parseQuestionEvent, parseQuoteEvent } = await import('../src/shared/atom-builders.js');
 const {
     parseNip51FollowSetEvent,
     parseFollowPackInput
@@ -174,7 +175,7 @@ test('Tier 1 relay-pull builds two-hop filters including paired counterpart 3004
             tags: [['d', 'l1'], ['a', pressCoord], ['a', courtCoord], ['rel', 'contradicts'], ['r', PRESS_URL]], content: '{}'
         }
     ];
-    const hop2 = buildGraphJoinFilters(hop1Events, { authors: [PK_ALICE] });
+    const hop2 = buildGraphJoinFilters(hop1Events, { authors: [PK_ALICE], urlCandidates: [PRESS_URL] });
     assert.ok(hop2.some((f) => f['#x'] && f['#x'].includes(HASH_DOC)), 'queries #x hash');
     assert.ok(hop2.some((f) => f['#a'] && f['#a'].includes(pressCoord)), 'queries #a claim coord');
     assert.ok(hop2.some((f) => f.kinds.includes(30040) && f['#d'] && f['#d'].includes('claim-court') && f.authors.includes(PK_BOB)),
@@ -513,4 +514,72 @@ test('PR #2a P0/P1 review fixes: trailing DNS dots on mirrors, duplicate q param
         [h1],
         'standalone buildGraphJoinFilters without urlCandidates keeps only explicitly knownHashes for 30023'
     );
+});
+
+test('PR #517 Round 2 regressions: mirror text-fragment suppression, Hop-2 edge guards, and partial relay failure accounting', async () => {
+    const page = 'https://example.com/story';
+    const h1 = 'a'.repeat(64);
+    const h2 = 'c'.repeat(64);
+
+    // 1. Encoded W3C text-fragment selections never survive inside serialized mirror wrappers
+    const selection = `${page}#:~:text=PRIVATE-SELECTION`;
+    const wrappedVariants = [
+        selection,
+        `https://12ft.io./proxy?q=${encodeURIComponent(selection)}`,
+        `https://webcache.googleusercontent.com./search?q=cache:${encodeURIComponent(selection)}`,
+        `https://web.archive.org./web/20250101/${encodeURIComponent(selection)}`
+    ];
+    for (const u of wrappedVariants) {
+        const cands = safeLiveDiscoveryCandidates(u);
+        assert.deepEqual(cands.filter((s) => s.includes('PRIVATE-SELECTION')), [], `selection leaked for ${u}`);
+        assert.ok(cands.includes(page), `clean original preserved for ${u}`);
+    }
+
+    // 2. Equal-time replaceable versions pick deterministic lowest event id independent of input order
+    const atom = (kind, hash = h1, id = '1'.repeat(64)) => ({
+        id, pubkey: PK_ALICE, kind, created_at: 99,
+        tags: [['d', 'item'], ['i', page], ['x', hash]],
+        content: JSON.stringify({ verbatim: 'Sample text' })
+    });
+    const a = atom(30040, h1, '1'.repeat(64));
+    const b = atom(30040, h2, '2'.repeat(64));
+    const hashes = (evs, opts = { urlCandidates: [page] }) => buildGraphJoinFilters(evs, opts).flatMap((f) => f['#x'] || []);
+    assert.deepEqual([hashes([a, b]), hashes([b, a])], [[h1], [h1]], 'equal-time tie chooses lowest event id');
+
+    // 3. Omitted page context refuses atom hashes (30040/30072/30073) and keeps only explicit knownHashes
+    assert.deepEqual(
+        hashes([atom(30040), atom(30072), atom(30073)], { knownHashes: [h2] }),
+        [h2],
+        'omitted urlCandidates cannot implicitly vouch for atom hashes'
+    );
+
+    // 4. Invalid first x tag aligns between buildGraphJoinFilters and 30072/30073 parsers
+    for (const [kind, parse] of [[30072, parseQuestionEvent], [30073, parseQuoteEvent]]) {
+        const ev = atom(kind);
+        ev.tags.unshift(['x', 'invalid']);
+        const parsed = parse(ev);
+        assert.ok(parsed);
+        assert.deepEqual(hashes([ev]), [parsed.article_hash].filter(Boolean));
+    }
+
+    // 5. Partial filter failure preserves answering relay count; all-failed reports outage
+    const runPull = async (rejectKey, event = null) => pullPageFromRelays({
+        url: page,
+        urlCandidates: [page],
+        ring: 'everyone',
+        configuredRelays: ['wss://relay.example.com'],
+        queryRelays: async (f, relays) => {
+            if (rejectKey && f[rejectKey]) throw new Error('filter rejected');
+            return { events: f['#i'] && event ? [event] : [], relaysAnswered: relays.length, relaysFailed: 0 };
+        }
+    });
+    for (const fail of ['#r', '#x', 'authors']) {
+        const res = await runPull(fail, atom(30040));
+        assert.equal(res.events.length, 1);
+        assert.deepEqual([res.relaysAnswered, res.relaysFailed, res.filterFailures], [1, 0, 1], `partial failure on ${fail}`);
+    }
+    const outage = await runPull('kinds');
+    assert.deepEqual([outage.relaysAnswered, outage.relaysFailed, outage.filterFailures, outage.events.length], [0, 1, 2, 0]);
+    const ok = await runPull(null, atom(30040));
+    assert.deepEqual([ok.relaysAnswered, ok.relaysFailed, ok.filterFailures, ok.events.length], [1, 0, 0, 1]);
 });
