@@ -19,7 +19,7 @@
 // (zero storage, zero crypto, zero keystore, zero DOM globals).
 
 import { normalize as normalizeUrl } from '../metadata/url-normalizer.js';
-import { resolveUrlIdentityFromUrl } from '../url-identity.js';
+import { resolveUrlIdentityFromUrl, articleAnswersTo } from '../url-identity.js';
 
 export const ACCEPT_CONFIDENCE = 0.7;
 export const FUZZY_MAX_QUOTE = 200;
@@ -99,6 +99,82 @@ export function canonicalUrlCandidates(url) {
     }
     add(url);
     return out;
+}
+
+// eslint-disable-next-line no-control-regex
+const DISCOVERY_CTRL_RE = /[\x00-\x1f\x7f]/;
+const YOUTUBE_HOSTS = new Set(['youtube.com', 'm.youtube.com', 'youtu.be', 'youtube-nocookie.com']);
+const COMMON_CC_SLDS = new Set(['co', 'com', 'org', 'net', 'gov', 'edu', 'ac', 'mil', 'ne', 'or', 'go']);
+const MAX_DISCOVERY_CANDIDATES = 8;
+
+const isBareIpOrLocalHost = (host) => { const h = String(host || '').toLowerCase().replace(/^\[|\]$/g, ''); return !h || h === 'localhost' || !h.includes('.') || h.includes(':') || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(h); };
+
+/** Fragment-free normalized HTTP(S) URL matching `event-builder.js` `nip73WebId` without collapsing YouTube variants. */
+export function exactWebDiscoveryKey(rawUrl) {
+    if (typeof rawUrl !== 'string' || !rawUrl || DISCOVERY_CTRL_RE.test(rawUrl)) return '';
+    let p;
+    try { p = new URL(rawUrl); } catch (_) { return ''; }
+    if ((p.protocol !== 'http:' && p.protocol !== 'https:') || !p.hostname || p.username || p.password) return '';
+    p.hash = '';
+    const norm = normalizeUrl(p.href);
+    return (typeof norm === 'string' && /^https?:\/\//i.test(norm)) ? norm.split('#')[0] : '';
+}
+
+/** Canonical discovery key (collapses YouTube variants to canonical watch URL; read-side only). */
+export const discoveryUrlKey = (rawUrl) => { const exact = exactWebDiscoveryKey(rawUrl), yt = exact && canonicalYouTubeUrl(exact); return yt ? exactWebDiscoveryKey(yt) : exact; };
+
+/** Fragment-free read-side URL discovery candidates (strictly separate from `canonicalUrlCandidates`). */
+export function discoveryUrlCandidates(url, { canonicalHref = null, includeWwwToggle = true, maxCandidates = MAX_DISCOVERY_CANDIDATES } = {}) {
+    if (typeof url !== 'string' || !url) return [];
+    const cap = Math.max(1, Math.min(MAX_DISCOVERY_CANDIDATES, Number(maxCandidates) || MAX_DISCOVERY_CANDIDATES)), out = [];
+    const pushKey = (key) => { if (out.length < cap && key && !out.includes(key)) out.push(key); };
+    const pushUrl = (raw) => { pushKey(discoveryUrlKey(raw)); pushKey(exactWebDiscoveryKey(raw)); };
+    for (const c of canonicalUrlCandidates(url)) pushUrl(c);
+    pushUrl(url);
+    if (typeof canonicalHref === 'string' && canonicalHref) {
+        try {
+            const base = new URL(url), rel = new URL(canonicalHref, base.href);
+            const baseApex = base.hostname.toLowerCase().replace(/^www\./, ''), relApex = rel.hostname.toLowerCase().replace(/^www\./, '');
+            if (baseApex && baseApex === relApex && !((base.pathname && base.pathname !== '/') && (!rel.pathname || rel.pathname === '/') && !rel.search)) pushUrl(rel.href);
+        } catch (_) { /* ignore invalid canonicalHref */ }
+    }
+    if (includeWwwToggle && out.length < cap) {
+        for (const cand of [...out]) {
+            if (out.length >= cap) break;
+            try {
+                const u = new URL(cand), host = u.hostname.toLowerCase(), apex = host.replace(/^www\./, ''), labels = apex.split('.');
+                if (isBareIpOrLocalHost(apex) || YOUTUBE_HOSTS.has(apex)) continue;
+                if (host.startsWith('www.')) { u.hostname = apex; pushKey(exactWebDiscoveryKey(u.href)); }
+                else if (labels.length === 2 || (labels.length === 3 && labels[2].length === 2 && COMMON_CC_SLDS.has(labels[1]))) { u.hostname = `www.${apex}`; pushKey(exactWebDiscoveryKey(u.href)); }
+            } catch (_) { /* ignore */ }
+        }
+    }
+    return out;
+}
+
+/** Single-source event web identity resolver (first `r`, 30023 `capture-url`, fallback first web `i` only when primary absent). */
+export function resolveEventWebIdentity(ev) {
+    const tags = Array.isArray(ev?.tags) ? ev.tags : [], webIs = [];
+    const r = tags.find((t) => Array.isArray(t) && t[0] === 'r'), primaryR = (r && typeof r[1] === 'string' && exactWebDiscoveryKey(r[1])) ? r[1] : '';
+    let captureUrl = '';
+    for (const t of tags) {
+        if (!Array.isArray(t) || typeof t[1] !== 'string' || !t[1]) continue;
+        if (t[0] === 'capture-url' && ev?.kind === 30023 && !captureUrl && exactWebDiscoveryKey(t[1])) captureUrl = t[1];
+        else if (t[0] === 'i' && /^https?:\/\//i.test(t[1]) && exactWebDiscoveryKey(t[1])) webIs.push(t[1]);
+    }
+    const primaryUrl = primaryR || webIs[0] || captureUrl || '', ownUrls = primaryUrl ? [primaryUrl] : [];
+    if (ev?.kind === 30023 && captureUrl && !ownUrls.includes(captureUrl)) ownUrls.push(captureUrl);
+    return { primaryUrl, captureUrl, ownUrls, webIs, fromFallbackI: !primaryR && webIs.length > 0 };
+}
+
+/** True iff a single-source event's resolved OWN web identity agrees with `pageUrlSet`. */
+export function eventMatchesPageUrls(ev, pageUrlSet) {
+    if (!ev || !pageUrlSet?.size) return false;
+    const { primaryUrl, captureUrl, ownUrls } = resolveEventWebIdentity(ev);
+    if (!ownUrls.length) return false;
+    const normSet = new Set([...pageUrlSet].filter((u) => typeof u === 'string' && u).flatMap((u) => [u, exactWebDiscoveryKey(u), discoveryUrlKey(u)]).filter(Boolean));
+    if (ownUrls.some((own) => normSet.has(own) || normSet.has(exactWebDiscoveryKey(own)) || normSet.has(discoveryUrlKey(own)))) return true;
+    return ev.kind === 30023 && [...normSet].some((cand) => articleAnswersTo({ url: primaryUrl, capture_url: captureUrl || null }, cand));
 }
 
 // ------------------------------------------------------------------

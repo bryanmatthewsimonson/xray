@@ -22,7 +22,7 @@ import { NostrClient } from '../shared/nostr-client.js';
 import { loadFlags, isEnabled } from '../shared/metadata/feature-flags.js';
 import { normalize as normalizeUrl } from '../shared/metadata/url-normalizer.js';
 import { getArticle } from '../shared/archive-cache.js';
-import { loadAliasMap, resolveWithMap } from '../shared/url-aliases.js';
+import { loadAliasMap, loadDiscoveryAliasMap, resolveWithMap } from '../shared/url-aliases.js';
 import { ClaimModel } from '../shared/claim-model.js';
 import { AssessmentModel } from '../shared/assessment-model.js';
 import { EvidenceLinker } from '../shared/evidence-linker.js';
@@ -53,7 +53,7 @@ import {
     getCircleMeta,
     upsertCircleEvents
 } from '../shared/context/circle-index.js';
-import { pullPageFromRelays, isSafeForLiveDiscovery } from '../shared/context/relay-pull.js';
+import { pullPageFromRelays, safeLiveDiscoveryCandidates } from '../shared/context/relay-pull.js';
 import { parseFollowPackInput } from '../shared/context/follow-packs.js';
 import { fromExtensionPage } from './llm-jobs.js';
 
@@ -176,8 +176,12 @@ function addExpandedAuthor(canonicalUrl, pubkey) {
     }
 }
 
-function hostOf(rawUrl) {
-    try { return new URL(rawUrl).hostname.toLowerCase(); } catch (_) { return ''; }
+function siteIsMuted(list, url) {
+    // An absent preference is an empty list. An unreadable one cannot
+    // authorize automatic traffic, even when discovery is enabled.
+    const host = new URL(url).hostname.toLowerCase().replace(/\.+$/, '');
+    return !Array.isArray(list) || list.some(entry =>
+        typeof entry !== 'string' || !entry.trim() || entry.trim().toLowerCase().replace(/\.+$/, '') === host);
 }
 
 function validUrl(u) {
@@ -222,7 +226,8 @@ async function queryRelaysAdapter(filter, relays, timeoutMs = 8000) {
     let relaysAnswered = 0;
     let relaysFailed = 0;
     for (const stat of Object.values(byRelay)) {
-        if (stat && (stat.eose || stat.received > 0)) relaysAnswered += 1;
+        // Connection failures also set eose to finish the subscription promptly.
+        if (stat && (stat.received > 0 || (stat.eose && !stat.failed))) relaysAnswered += 1;
         else relaysFailed += 1;
     }
     return {
@@ -301,16 +306,11 @@ const defaultIo = {
     runtimeId: () => (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id) || '',
     loadFlags,
     isEnabled,
-    readSiteOff: async () => {
-        const list = await Storage.get(SITE_OFF_KEY, []);
-        return Array.isArray(list) ? list : [];
-    },
-    readDiscoveryBlocklist: async () => {
-        const list = await Storage.get(DISCOVERY_BLOCKLIST_KEY, []);
-        return Array.isArray(list) ? list : [];
-    },
+    readSiteOff: () => safeCall(() => Storage.getStrict(SITE_OFF_KEY, []), null),
+    readDiscoveryBlocklist: () => Storage.getStrict(DISCOVERY_BLOCKLIST_KEY, []),
     getArticle,
     loadAliasMap,
+    loadDiscoveryAliasMap,
     claims: {
         getBySourceUrl: (u) => ClaimModel.getBySourceUrl(u),
         getAll: () => ClaimModel.getAll()
@@ -392,12 +392,20 @@ const defaultIo = {
 
 async function resolveArchived(url, io) {
     const candidates = canonicalUrlCandidates(url);
-    const aliasMap = await safeCall(() => io.loadAliasMap(), {});
-    const expanded = [];
+    const [aliasMap, discMap] = await Promise.all([safeCall(() => io.loadAliasMap(), {}), io.loadDiscoveryAliasMap ? safeCall(() => io.loadDiscoveryAliasMap(), {}) : {}]);
+    const expanded = [], rawAliases = [], seenAliases = new Set();
     for (const c of candidates) {
         if (!expanded.includes(c)) expanded.push(c);
         const resolved = resolveWithMap(aliasMap, c);
         if (resolved && !expanded.includes(resolved)) expanded.push(resolved);
+        if (resolved && resolved !== c && !candidates.includes(resolved) && !seenAliases.has(resolved)) {
+            seenAliases.add(resolved);
+            const d = discMap?.[c];
+            const bound = d?.for === resolved && typeof d.url === 'string';
+            rawAliases.push(bound
+                ? { raw: resolved, clean: d.url, via: d.via, literal: d.literal === true }
+                : { raw: resolved, clean: null });
+        }
     }
 
     let rawHit = null;
@@ -429,7 +437,7 @@ async function resolveArchived(url, io) {
         || expanded[0]
         || normalizeUrl(url);
     if (canonical && !expanded.includes(canonical)) expanded.unshift(canonical);
-    return { url: canonical, candidates: expanded, article, articleHash, priorHashes, aliasMap };
+    return { url: canonical, candidates: expanded, rawAliases, article, articleHash, priorHashes, aliasMap };
 }
 
 function getFreshPullCache(canonicalUrl) {
@@ -465,7 +473,7 @@ async function maybeTriggerBackgroundCircleSync(io) {
 }
 
 async function assemble(url, io, { allowTier2AutoPull = false } = {}) {
-    const { url: canonical, candidates, article, articleHash, priorHashes, aliasMap } = await resolveArchived(url, io);
+    const { url: canonical, candidates, rawAliases, article, articleHash, priorHashes, aliasMap } = await resolveArchived(url, io);
     const allKnownHashes = [
         ...(articleHash ? [articleHash] : []),
         ...(priorHashes || [])
@@ -583,12 +591,14 @@ async function assemble(url, io, { allowTier2AutoPull = false } = {}) {
         // Tier 1 / Tier 2 session pull cache
         let cached = getFreshPullCache(canonical);
         if (!cached && allowTier2AutoPull && io.isEnabled('liveUrlDiscovery')) {
-            const blocklist = await safeCall(() => io.readDiscoveryBlocklist(), []);
-            if (isSafeForLiveDiscovery(url, blocklist)) {
+            const blocklist = await safeCall(() => io.readDiscoveryBlocklist(), null);
+            // Only a missing key means an empty list. Never auto-query with an unreadable or malformed policy.
+            const safeCands = safeLiveDiscoveryCandidates(url, blocklist, { rawAliases });
+            if (safeCands.length > 0) {
                 const configuredRelays = await io.relays.configured();
                 const pulled = await safeCall(() => pullPageFromRelays({
                     url,
-                    urlCandidates: candidates,
+                    urlCandidates: safeCands,
                     ring: 'everyone',
                     followEntries: followSet,
                     configuredRelays,
@@ -624,8 +634,8 @@ async function assemble(url, io, { allowTier2AutoPull = false } = {}) {
             relayStats: {
                 networkChecked: !!(cached && cached.networkChecked),
                 everyoneChecked: !!(cached && cached.everyoneChecked),
-                relaysAnswered: (cached && cached.relaysAnswered) || (circleMeta && circleMeta.relaysAnswered) || 0,
-                relaysFailed: (cached && cached.relaysFailed) || (circleMeta && circleMeta.relaysFailed) || 0,
+                relaysAnswered: cached?.relaysAnswered ?? circleMeta?.relaysAnswered ?? 0,
+                relaysFailed: cached?.relaysFailed ?? circleMeta?.relaysFailed ?? 0,
                 lastSyncedAt: (circleMeta && circleMeta.lastSyncedAt) || 0,
                 lastPulledAt: (cached && cached.pulledAt) || 0
             }
@@ -672,8 +682,13 @@ async function handleLookup(message, sender, io) {
         return { ok: true, items: [], summary: null, disabled: true };
     }
     const siteOff = await io.readSiteOff();
-    const isHiddenOnSite = Array.isArray(siteOff) && siteOff.includes(hostOf(message.url));
-    const { projection } = await assemble(message.url, io, { allowTier2AutoPull: !isHiddenOnSite });
+    const isHiddenOnSite = siteIsMuted(siteOff, message.url);
+    // A stale navigation can still get a local summary. A live query belongs
+    // only to the page the content script is currently attached to.
+    const tabUrl = sender?.tab?.url;
+    const current = sender?.id === io.runtimeId() && validUrl(tabUrl)
+        && tabUrl.split('#')[0] === message.url.split('#')[0];
+    const { projection } = await assemble(message.url, io, { allowTier2AutoPull: current && !isHiddenOnSite });
     const summary = toLookupSummary(projection);
 
     // Toolbar badge ("The Doorbell") stays informative even if in-page highlights are muted on this host!
@@ -982,7 +997,7 @@ export async function handleOverlayMessage(message, sender, io = defaultIo) {
                 if (!io.isEnabled('inlineOverlay')) return DISABLED;
                 if (sender.tab) {
                     const off = await io.readSiteOff();
-                    if (Array.isArray(off) && off.includes(hostOf(message.url))) return DISABLED;
+                    if (siteIsMuted(off, message.url)) return DISABLED;
                 }
                 if (message.type === 'xray:overlay:card') return await handleCard(message, io);
                 if (message.type === 'xray:overlay:pull') return await handlePull(message, sender, io);

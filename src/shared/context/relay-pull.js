@@ -16,19 +16,25 @@
 //           (so contradicting court-testimony quotes render immediately!),
 //           and kind-0 author profiles.
 
-import { dedupeReplaceable } from '../nostr-events.js';
+import { replaceableKey } from '../nostr-events.js';
 import { widenRelays } from '../network-feed.js';
-import { canonicalUrlCandidates } from './anchor-resolve.js';
+import { extractRawMirrorTarget, decodeEmbeddedMirrorTarget, stripMirrorDirective, mirrorDiscoverySource, matchesDiscoverySource } from '../url-identity.js';
+import { CASE_BRIEF_MARKER } from '../corpus-publish.js';
+import { ENTITY_PAGE_MARKER } from '../entity-page-publish.js';
+import { exactWebDiscoveryKey, discoveryUrlKey, discoveryUrlCandidates, eventMatchesPageUrls } from './anchor-resolve.js';
 
 export const HOP1_URL_KINDS = Object.freeze([
     30023, 30040, 30054, 30055,
-    30056, 30057, 30062, 30063, 30064, 1985
+    30056, 30057, 30062, 30063, 30064, 30072, 30073, 1985
 ]);
-export const HOP2_HASH_KINDS = Object.freeze([30056, 30057, 30058, 30068, 30070]);
+export const HOP1_NIP73_KINDS = Object.freeze([30023, 30040, 30054, 30055, 30056, 30057, 30062, 30063, 30064, 30072, 30073]);
+export const HOP2_HASH_KINDS = Object.freeze([30056, 30057, 30058, 30068, 30070, 30072, 30073]);
 export const HOP2_CLAIM_KINDS = Object.freeze([30054, 30055, 30061, 30063, 30064, 1985]);
 
 const HEX64_RE = /^[0-9a-f]{64}$/i;
 const COORD_30040_RE = /^30040:([0-9a-f]{64}):(.+)$/i;
+const MAX_WRAPPER_DEPTH = 3;
+const HASH_SEED_ATOM_KINDS = new Set([30040, 30072, 30073]);
 
 // Default sensitive host suffixes never auto-queried in Tier 2 Live Discovery.
 export const DEFAULT_DISCOVERY_BLOCKLIST = Object.freeze([
@@ -66,29 +72,114 @@ function isPrivateOrLocalIp(host) {
     return false;
 }
 
+// eslint-disable-next-line no-control-regex
+const BLOCKLIST_HOST_RE = /^(?:\*\.)?[^\s*/:?#\\@\x00-\x1f\x7f]+$/;
+
+function normalizeBlocklistHost(raw) {
+    const t = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+    if (!t || !BLOCKLIST_HOST_RE.test(t)) return '';
+    try {
+        const u = new URL(`https://${t.replace(/^\*\./, '')}`), h = u.hostname.toLowerCase().replace(/\.$/, '');
+        return (u.pathname !== '/' || u.port || u.username || u.password || !h || h.includes('*') || h.startsWith('.') || h.endsWith('.') || h.includes('..')) ? '' : h;
+    } catch (_) { return ''; }
+}
+
+export const isValidDiscoveryBlocklist = (list) => Array.isArray(list) && list.every((e) => !!normalizeBlocklistHost(e));
+
+function dedupeReplaceableDeterministic(events) {
+    const best = new Map(), out = [], emitted = new Set();
+    for (const ev of events || []) {
+        const key = ev ? replaceableKey(ev) : null;
+        if (key === null) continue;
+        const s = best.get(key), evTs = ev.created_at || 0, sTs = s ? (s.created_at || 0) : -Infinity;
+        if (!s || evTs > sTs || (evTs === sTs && String(ev.id || '').toLowerCase() < String(s.id || '').toLowerCase())) best.set(key, ev);
+    }
+    for (const ev of events || []) {
+        if (!ev) continue;
+        const key = replaceableKey(ev);
+        if (key === null) out.push(ev); else if (!emitted.has(key) && best.get(key) === ev) { out.push(ev); emitted.add(key); }
+    }
+    return out;
+}
+
 /**
  * Tier 2 opt-in Live Open-Web Discovery URL safety gate.
  * Strictly admits public `https://` pages without embedded credentials,
  * non-local hosts, and outside the default + user-configured blocklist.
  */
-export function isSafeForLiveDiscovery(rawUrl, userBlocklist = []) {
-    if (typeof rawUrl !== 'string' || !rawUrl) return false;
+export function isSafeForLiveDiscovery(rawUrl, userBlocklist = [], _depth = 0) {
+    if (typeof rawUrl !== 'string' || !rawUrl || !isValidDiscoveryBlocklist(userBlocklist)) return false;
     let u;
     try { u = new URL(rawUrl); } catch (_) { return false; }
     if (u.protocol !== 'https:') return false;
     if (u.username || u.password) return false;
-    const host = u.hostname.toLowerCase().replace(/\.$/, '');
+    const host = u.hostname.toLowerCase().replace(/\.+$/, '');
     if (!host || !host.includes('.')) return false;
     if (isPrivateOrLocalIp(host)) return false;
     if (/\.(?:local|internal|lan|home|arpa|onion)$/i.test(host)) return false;
 
     const blocked = [...DEFAULT_DISCOVERY_BLOCKLIST, ...(Array.isArray(userBlocklist) ? userBlocklist : [])];
     for (const raw of blocked) {
-        const entry = String(raw || '').trim().toLowerCase().replace(/^\*\./, '');
-        if (!entry) continue;
-        if (host === entry || host.endsWith('.' + entry)) return false;
+        const entry = normalizeBlocklistHost(raw);
+        if (entry && (host === entry || host.endsWith('.' + entry))) return false;
+    }
+    const mirrorInfo = extractRawMirrorTarget(rawUrl);
+    if (mirrorInfo?.hasWrapperPath) {
+        const innerUrl = (_depth < MAX_WRAPPER_DEPTH && mirrorInfo.target) ? decodeEmbeddedMirrorTarget(mirrorInfo.target) : '';
+        if (!innerUrl || innerUrl === rawUrl || !isSafeForLiveDiscovery(innerUrl, userBlocklist, _depth + 1)) return false;
     }
     return true;
+}
+
+/** Validate base URL, canonicalHref, and raw aliases before expansion; re-validate and strip embedded mirror fragments after. */
+export function safeLiveDiscoveryCandidates(url, userBlocklist = [], { canonicalHref = null, includeWwwToggle = true, rawAliases = [], extraCandidates = [] } = {}) {
+    if (!isSafeForLiveDiscovery(url, userBlocklist)) return [];
+    let safeCanonical = null, cleanedCanonical = null;
+    if (typeof canonicalHref === 'string' && canonicalHref) {
+        try {
+            const base = new URL(url), rel = new URL(canonicalHref, base.href);
+            if (isSafeForLiveDiscovery(rel.href, userBlocklist)) {
+                const cleaned = mirrorDiscoverySource(rel.href);
+                if (cleaned === rel.href) safeCanonical = rel.href;
+                else if (base.hostname.toLowerCase().replace(/^www\./, '') === rel.hostname.toLowerCase().replace(/^www\./, '')) cleanedCanonical = cleaned;
+            }
+        } catch (_) { /* ignore */ }
+    }
+    const out = new Set(), urlIsMirror = extractRawMirrorTarget(url) !== null;
+    const collect = (raw, expand = false, canonical = null) => {
+        if (!raw || !isSafeForLiveDiscovery(raw, userBlocklist)) return;
+        const source = mirrorDiscoverySource(raw);
+        if (source !== raw) return collect(source, true);
+        if (expand) for (const cand of discoveryUrlCandidates(raw, { canonicalHref: canonical, includeWwwToggle })) collect(cand); else out.add(raw);
+    };
+    collect(url, true, safeCanonical);
+    if (cleanedCanonical) collect(cleanedCanonical, true);
+    for (const entry of Array.isArray(rawAliases) ? rawAliases : []) {
+        const persisted = !!(entry && typeof entry === 'object'), raw = persisted ? entry.raw : entry;
+        if (typeof raw !== 'string' || !isSafeForLiveDiscovery(raw, userBlocklist)) continue;
+        if (persisted && entry.clean !== null) {
+            if (entry.literal && !urlIsMirror && !extractRawMirrorTarget(raw) && entry.clean === raw) {
+                collect(raw, true);
+            } else if (extractRawMirrorTarget(raw) || (extractRawMirrorTarget(entry.via) && isSafeForLiveDiscovery(entry.via, userBlocklist))) {
+                if (matchesDiscoverySource(raw, entry.clean)) collect(entry.clean, true);
+            }
+            continue;
+        }
+        const src = mirrorDiscoverySource(raw, persisted);
+        if (!src) continue;
+        if (src !== raw) { collect(src, true); continue; }
+        // A flattened mirror may now sit behind a non-mirror page. Without
+        // evidence of a literal, never forward a directive-shaped terminal.
+        const stripped = (persisted || urlIsMirror) ? stripMirrorDirective(raw, persisted) : null;
+        if (stripped !== null) { if (stripped) collect(stripped, true); continue; }
+        collect(raw, true);
+    }
+    for (const extra of Array.isArray(extraCandidates) ? extraCandidates : []) {
+        if (!isSafeForLiveDiscovery(extra, userBlocklist)) continue;
+        const src = mirrorDiscoverySource(extra);
+        collect(exactWebDiscoveryKey(src)); collect(discoveryUrlKey(src));
+    }
+    return [...out];
 }
 
 // ------------------------------------------------------------------
@@ -100,19 +191,27 @@ export function isSafeForLiveDiscovery(rawUrl, userBlocklist = []) {
  * and `#i` (NIP-73 normalized URL identifier).
  */
 export function buildUrlLookupFilters(urlCandidates, { authors = null, limit = 150 } = {}) {
-    const urls = [...new Set((urlCandidates || []).filter((u) => typeof u === 'string' && u))];
-    if (!urls.length) return [];
+    const rUrls = [], iUrls = [];
+    for (const raw of urlCandidates || []) {
+        if (typeof raw !== 'string' || !raw) continue;
+        if (!rUrls.includes(raw)) rUrls.push(raw);
+        const key = exactWebDiscoveryKey(raw);
+        if (key) { if (!rUrls.includes(key)) rUrls.push(key); if (!iUrls.includes(key)) iUrls.push(key); }
+    }
+    if (!rUrls.length) return [];
     const authorFilter = Array.isArray(authors) && authors.length
         ? { authors: [...new Set(authors.filter((a) => HEX64_RE.test(String(a || ''))).map((a) => a.toLowerCase()))] }
         : {};
     if (Array.isArray(authors) && (!authorFilter.authors || authorFilter.authors.length === 0)) {
         return [];
     }
-    return [
-        { kinds: [...HOP1_URL_KINDS], '#r': urls, limit, ...authorFilter },
-        { kinds: [30054, 30055, 30056, 30057, 30063, 30064], '#i': urls, limit, ...authorFilter }
-    ];
+    const filters = [{ kinds: [...HOP1_URL_KINDS], '#r': rUrls, limit, ...authorFilter }];
+    if (iUrls.length) filters.push({ kinds: [...HOP1_NIP73_KINDS], '#i': iUrls, limit, ...authorFilter });
+    return filters;
 }
+
+export const isSyntheticArticleEvent = (ev) => Array.isArray(ev?.tags) && ev.tags.some((t) => Array.isArray(t) && t[0] === 't' && (t[1] === CASE_BRIEF_MARKER || t[1] === ENTITY_PAGE_MARKER));
+export const isArticleSnapshotOfUrls = (ev, urlSet) => !!(ev?.kind === 30023 && !isSyntheticArticleEvent(ev) && urlSet?.size && eventMatchesPageUrls(ev, urlSet));
 
 /**
  * Hop 2 filters derived from Hop 1 events + any locally known hashes:
@@ -122,24 +221,23 @@ export function buildUrlLookupFilters(urlCandidates, { authors = null, limit = 1
  *     cross-document contradictions show the paired quote immediately!)
  *   - kind-0 author profiles for attribution
  */
-export function buildGraphJoinFilters(hop1Events, { authors = null, knownHashes = [], limit = 150 } = {}) {
+export function buildGraphJoinFilters(hop1Events, { authors = null, knownHashes = [], urlCandidates = null, limit = 150 } = {}) {
     const hashes = new Set((knownHashes || []).filter((h) => HEX64_RE.test(String(h || ''))).map((h) => h.toLowerCase()));
     const claimCoords = new Set();
     const seenClaimCoords = new Set();
     const counterpartD = new Set();
     const counterpartAuthors = new Set();
     const signerPubkeys = new Set();
-
-    for (const ev of hop1Events || []) {
-        if (!ev || typeof ev.kind !== 'number' || !ev.pubkey) continue;
+    const discSet = Array.isArray(urlCandidates) && urlCandidates.length ? new Set(urlCandidates.flatMap((u) => [u, exactWebDiscoveryKey(u), discoveryUrlKey(u)]).filter(Boolean)) : null;
+    for (const ev of dedupeReplaceableDeterministic((hop1Events || []).filter((e) => e && typeof e.kind === 'number' && e.pubkey))) {
         const pk = ev.pubkey.toLowerCase();
         signerPubkeys.add(pk);
         const tags = Array.isArray(ev.tags) ? ev.tags : [];
-        for (const t of tags) {
-            if (!Array.isArray(t) || !t[0] || !t[1]) continue;
-            if (t[0] === 'x' && HEX64_RE.test(t[1])) hashes.add(t[1].toLowerCase());
+        if (discSet && (ev.kind === 30023 ? isArticleSnapshotOfUrls(ev, discSet) : (HASH_SEED_ATOM_KINDS.has(ev.kind) && eventMatchesPageUrls(ev, discSet)))) {
+            const firstX = tags.find((t) => Array.isArray(t) && t[0] === 'x');
+            if (firstX && HEX64_RE.test(String(firstX[1] || ''))) hashes.add(firstX[1].toLowerCase());
         }
-        if (ev.kind === 30040) {
+        if (ev.kind === 30040 && (!discSet || eventMatchesPageUrls(ev, discSet))) {
             const dTag = (tags.find((t) => t[0] === 'd') || [])[1];
             if (dTag) {
                 const coord = `30040:${pk}:${dTag}`;
@@ -203,9 +301,9 @@ export async function pullPageFromRelays({
     if (typeof queryRelays !== 'function') {
         return { events: [], profiles: {}, relaysAnswered: 0, relaysFailed: 0, pulledAt: Math.floor(Date.now() / 1000) };
     }
-    const candidates = Array.isArray(urlCandidates) && urlCandidates.length
-        ? urlCandidates
-        : canonicalUrlCandidates(url);
+    const candidates = Array.isArray(urlCandidates)
+        ? urlCandidates.filter((u) => typeof u === 'string' && u)
+        : discoveryUrlCandidates(url);
     if (!candidates.length) {
         return { events: [], profiles: {}, relaysAnswered: 0, relaysFailed: 0, pulledAt: Math.floor(Date.now() / 1000) };
     }
@@ -229,18 +327,24 @@ export async function pullPageFromRelays({
     const hop1Events = [];
     let relaysAnswered = 0;
     let relaysFailed = 0;
+    let filterFailures = 0;
 
     const runFilter = async (filter) => {
-        const res = await queryRelays(filter, relays, timeoutMs);
-        if (res && typeof res.relaysAnswered === 'number') relaysAnswered = Math.max(relaysAnswered, res.relaysAnswered);
-        if (res && typeof res.relaysFailed === 'number') relaysFailed = Math.max(relaysFailed, res.relaysFailed);
-        return (res && Array.isArray(res.events)) ? res.events : [];
+        try {
+            const res = await queryRelays(filter, relays, timeoutMs);
+            if (res && typeof res.relaysAnswered === 'number') relaysAnswered = Math.max(relaysAnswered, res.relaysAnswered);
+            if (res && typeof res.relaysFailed === 'number') relaysFailed = Math.max(relaysFailed, res.relaysFailed);
+            return (res && Array.isArray(res.events)) ? res.events : [];
+        } catch (_) {
+            filterFailures += 1;
+            return [];
+        }
     };
 
     const hop1Chunks = await Promise.all(hop1Filters.map(runFilter));
     for (const chunk of hop1Chunks) hop1Events.push(...chunk);
 
-    const hop2Filters = buildGraphJoinFilters(hop1Events, { authors, knownHashes });
+    const hop2Filters = buildGraphJoinFilters(hop1Events, { authors, knownHashes, urlCandidates: candidates });
     const hop2Events = [];
     if (hop2Filters.length) {
         const hop2Chunks = await Promise.all(hop2Filters.map(runFilter));
@@ -257,7 +361,7 @@ export async function pullPageFromRelays({
         for (const chunk of extraChunks) hop2Events.push(...chunk);
     }
 
-    const all = dedupeReplaceable([...hop1Events, ...hop2Events]);
+    const all = dedupeReplaceableDeterministic([...hop1Events, ...hop2Events]);
     const profiles = {};
     const contentEvents = [];
     for (const ev of all) {
@@ -278,11 +382,14 @@ export async function pullPageFromRelays({
         }
     }
 
+    const effectiveFailed = (relaysAnswered === 0 && filterFailures > 0) ? Math.max(relaysFailed, relays.length) : relaysFailed;
+    const pool = Math.max(relays.length, relaysAnswered, effectiveFailed), boundedAnswered = Math.min(pool, relaysAnswered);
     return {
         events: contentEvents,
         profiles,
-        relaysAnswered,
-        relaysFailed,
+        relaysAnswered: boundedAnswered,
+        relaysFailed: Math.min(Math.max(0, pool - boundedAnswered), effectiveFailed),
+        filterFailures,
         pulledAt: Math.floor(Date.now() / 1000)
     };
 }

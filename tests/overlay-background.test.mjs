@@ -73,7 +73,7 @@ function makeMockIo(overrides = {}) {
         readSiteOff: async () => overrides.siteOff || [],
         readDiscoveryBlocklist: async () => overrides.blocklist || [],
         getArticle: async () => overrides.article || null,
-        loadAliasMap: async () => ({}),
+        loadAliasMap: async () => overrides.aliasMap || {},
         claims: {
             getBySourceUrl: async () => overrides.claims || [],
             getAll: async () => overrides.claims || []
@@ -459,4 +459,313 @@ test('memory hygiene: pullCache is LRU-capped so browsing many pages cannot grow
         io
     );
     assert.equal(evictedCard.absence.networkChecked, false, 'oldest URL evicted from bounded pullCache');
+});
+
+test('PRIVACY GUARD (Tier 2): overlay lookup honors blocklist across dotted mirrors, short YouTube links, and saved aliases', async () => {
+    const short = 'https://youtu.be/abcdef12345?t=95';
+    const watch = 'https://www.youtube.com/watch?v=abcdef12345';
+    const archive = 'https://web.archive.org./web/20250101/';
+    const proxy = 'https://12ft.io./proxy?q=';
+    const google = 'https://webcache.googleusercontent.com./search?q=cache:';
+
+    const lookupUrls = async (url, { blocklist = [], aliasMap = {} } = {}) => {
+        _resetOverlayCachesForTests();
+        const sent = [];
+        const io = makeMockIo({
+            flags: { inlineOverlay: true, networkOverlay: true, liveUrlDiscovery: true },
+            blocklist,
+            aliasMap,
+            queryRelays: async (f) => {
+                sent.push(...(f['#r'] || []), ...(f['#i'] || []));
+                return { events: [], relaysAnswered: 1, relaysFailed: 0 };
+            }
+        });
+        const res = await handleOverlayMessage({ type: 'xray:overlay:lookup', url }, contentSender(url), io);
+        assert.equal(res.ok, true);
+        return sent;
+    };
+
+    // Dotted mirrors wrapping short YouTube link + direct short YouTube must NEVER emit blocked youtube.com watch URL
+    for (const u of [
+        proxy + encodeURIComponent(short),
+        archive + short,
+        google + encodeURIComponent(short),
+        short
+    ]) {
+        const sent = await lookupUrls(u, { blocklist: ['youtube.com'] });
+        assert.ok(sent.includes(short), `allowed short URL retained for ${u}`);
+        assert.equal(sent.includes(watch), false, `blocked watch URL must not be sent for ${u}`);
+    }
+
+    // Allowed short YouTube alias on another page keeps short URL without leaking blocked watch host
+    const aliasSent = await lookupUrls(PAGE_URL, { blocklist: ['youtube.com'], aliasMap: { [PAGE_URL]: short } });
+    assert.ok(aliasSent.includes(short) && !aliasSent.includes(watch));
+
+    // Private/blocked saved alias on public page is dropped cleanly
+    const privateAliasSent = await lookupUrls(PAGE_URL, { aliasMap: { [PAGE_URL]: 'https://localhost/internal' } });
+    assert.equal(privateAliasSent.some((u) => u.includes('localhost')), false);
+
+    // Control: with no blocklist, dotted Wayback mirror still discovers both short and canonical watch keys
+    const unblocked = await lookupUrls(archive + short);
+    assert.ok(unblocked.includes(short) && unblocked.includes(watch));
+});
+
+function enableLiveDiscovery() {
+    memStore['xray:flags'] = JSON.stringify({ inlineOverlay: true, networkOverlay: true, liveUrlDiscovery: true });
+    memStore.preferences = JSON.stringify({ relays: [{ url: 'wss://relay.invalid' }] });
+}
+
+test('Tier 2 distinguishes a missing list from failed or malformed blocklist reads', async (t) => {
+    enableLiveDiscovery();
+    const { NostrClient } = await import('../src/shared/nostr-client.js');
+    const calls = [];
+    t.mock.method(NostrClient, 'queryRelays', async (urls, filter) => {
+        calls.push(filter);
+        return { events: [], byRelay: { [urls[0]]: { received: 0, eose: true } } };
+    });
+    const lookup = async () => {
+        _resetOverlayCachesForTests();
+        calls.length = 0;
+        const result = await handleOverlayMessage({ type: 'xray:overlay:lookup', url: PAGE_URL }, contentSender());
+        assert.equal(result.ok, true, 'local lookup still succeeds');
+    };
+    await lookup();
+    assert.ok(calls.some(f => f['#i']?.includes(PAGE_URL)), 'absent setting uses the defaults');
+    memStore.overlay_discovery_blocklist = JSON.stringify(['www.example.com']);
+    await lookup();
+    assert.ok(calls.some(f => f['#r']?.includes(PAGE_URL)));
+    assert.ok(!JSON.stringify(calls).includes('www.example.com'));
+
+    const { chrome } = globalThis;
+    const get = chrome.storage.local.get;
+    const read = t.mock.method(chrome.storage.local, 'get', (keys, cb) => {
+        if (!keys?.includes('overlay_discovery_blocklist')) return get(keys, cb);
+        chrome.runtime.lastError = { message: 'simulated storage failure' };
+        try { cb(undefined); } finally { chrome.runtime.lastError = null; }
+    });
+    await lookup();
+    assert.deepEqual(calls, [], 'a failed read must stop both relay filters');
+    read.mock.restore();
+    for (const invalid of [{}, [null], [' '], ['https://www.example.com'], ['www.example.com/story'], ['*.'], ['...'], ['bad host'], ['*'], ['*example.com'], ['**.example.com'], ['。example.com']]) {
+        memStore.overlay_discovery_blocklist = JSON.stringify(invalid);
+        await lookup();
+        assert.deepEqual(calls, [], `an invalid list must stop automatic queries: ${JSON.stringify(invalid)}`);
+    }
+});
+
+test('Tier 2 counts failed connections separately from successful empty replies', async (t) => {
+    enableLiveDiscovery();
+    const { NostrClient } = await import('../src/shared/nostr-client.js');
+    const connect = t.mock.method(NostrClient, 'connectToRelay', async () => { throw new Error('offline'); });
+    // Use an unarchived page so no known hash creates an additional Hop 2 query.
+    const url = 'https://news.example/empty';
+    const counts = async () => {
+        _resetOverlayCachesForTests();
+        await handleOverlayMessage({ type: 'xray:overlay:lookup', url }, contentSender(url));
+        const { absence } = await handleOverlayMessage({ type: 'xray:overlay:card', url }, cardSender(url));
+        return [absence.everyoneChecked, absence.relaysAnswered, absence.relaysFailed];
+    };
+    assert.deepEqual(await counts(), [true, 0, 1]);
+    assert.equal(connect.mock.callCount(), 2, 'one connection attempt per URL filter');
+    t.mock.method(NostrClient, 'queryRelays', async ([relay]) => ({
+        events: [], byRelay: { [relay]: { received: 0, eose: true } }
+    }));
+    assert.deepEqual(await counts(), [true, 1, 0]);
+});
+
+test('A page pull keeps its own zero counts when Circle has previous sync results', async () => {
+    for (const [relaysAnswered, relaysFailed] of [[0, 1], [1, 0]]) {
+        _resetOverlayCachesForTests();
+        const io = makeMockIo({
+            flags: { liveUrlDiscovery: true },
+            queryRelays: async () => ({ events: [], relaysAnswered, relaysFailed })
+        });
+        io.circle.meta = async () => ({ lastSyncedAt: Date.now() / 1000, relaysAnswered: 5, relaysFailed: 3 });
+        await handleOverlayMessage({ type: 'xray:overlay:lookup', url: PAGE_URL }, contentSender(), io);
+        const { absence } = await handleOverlayMessage({ type: 'xray:overlay:card', url: PAGE_URL }, cardSender(), io);
+        assert.deepEqual([absence.relaysAnswered, absence.relaysFailed], [relaysAnswered, relaysFailed]);
+    }
+});
+
+for (const mirror of ['https://web.archive.org/web/20250101/', 'https://archive.ph/newest/']) {
+    test('Tier 2 strips a separately encoded text directive before expanding ' + mirror, async () => {
+        for (const directive of ['#:~:text=SAMPLE-SELECTION', '#section:~:text=SAMPLE-SELECTION']) {
+            _resetOverlayCachesForTests();
+            const url = mirror + PAGE_URL + encodeURIComponent(directive);
+            const calls = [];
+            const io = makeMockIo({
+                flags: { liveUrlDiscovery: true },
+                queryRelays: async (filter) => {
+                    calls.push(filter);
+                    return { events: [], relaysAnswered: 1, relaysFailed: 0 };
+                }
+            });
+            await handleOverlayMessage({ type: 'xray:overlay:lookup', url }, contentSender(url), io);
+            for (const key of ['#r', '#i']) {
+                const urls = calls.flatMap(f => f[key] || []);
+                assert.ok(urls.includes(PAGE_URL));
+                assert.ok(!urls.some(u => u.includes('SAMPLE-SELECTION')));
+            }
+        }
+    });
+}
+
+test('Tier 2 capture-then-revisit alias and persisted mirror alias do not reintroduce selection or lose sorted query params', async (t) => {
+    enableLiveDiscovery();
+    const { NostrClient } = await import('../src/shared/nostr-client.js');
+    const { enrichArticleForPlatform } = await import('../src/shared/platforms/index.js');
+    const { recordAlias } = await import('../src/shared/url-aliases.js');
+    const calls = [];
+    t.mock.method(NostrClient, 'queryRelays', async (urls, filter) => {
+        calls.push(filter);
+        return { events: [], byRelay: { [urls[0]]: { received: 0, eose: true } } };
+    });
+
+    const combined = encodeURIComponent('#section:~:text=SAMPLE-SELECTION');
+    for (const mirror of ['https://web.archive.org/web/20250101/', 'https://archive.ph/newest/']) {
+        delete memStore.url_aliases;
+        delete memStore.overlay_discovery_blocklist;
+        const url = mirror + PAGE_URL + combined;
+        globalThis.window = { location: { href: url } };
+        globalThis.document = {};
+        try {
+            await enrichArticleForPlatform({ url, comments: [{}], scholar: {}, markdown: 'Sample' }, null);
+            await new Promise((r) => setImmediate(r));
+        } finally {
+            delete globalThis.window;
+            delete globalThis.document;
+        }
+        _resetOverlayCachesForTests();
+        calls.length = 0;
+        const res = await handleOverlayMessage({ type: 'xray:overlay:lookup', url }, contentSender(url));
+        assert.equal(res.ok, true);
+        for (const k of ['#r', '#i']) {
+            const urls = calls.flatMap((f) => f[k] || []);
+            assert.ok(urls.includes(PAGE_URL), `${k} missing clean original after capture on ${mirror}`);
+            assert.deepEqual(urls.filter((u) => u.includes('SAMPLE-SELECTION')), [], `${k} leaked selection after capture on ${mirror}`);
+        }
+    }
+
+    // Persisted mirror alias with unsorted query + directive retains both content params
+    delete memStore.url_aliases;
+    delete memStore.url_discovery_aliases;
+    const savedMirror = `https://web.archive.org/web/20250101/${PAGE_URL}?z=9&a=1${encodeURIComponent('#:~:text=SAMPLE-SELECTION')}`;
+    await recordAlias(OTHER_URL, savedMirror);
+    _resetOverlayCachesForTests();
+    calls.length = 0;
+    const res = await handleOverlayMessage({ type: 'xray:overlay:lookup', url: OTHER_URL }, contentSender(OTHER_URL));
+    assert.equal(res.ok, true);
+    for (const k of ['#r', '#i']) {
+        const urls = calls.flatMap((f) => f[k] || []);
+        assert.ok(urls.includes(`${PAGE_URL}?a=1&z=9`), `${k} lost z=9 from persisted mirror alias: ${JSON.stringify(urls)}`);
+        assert.deepEqual(urls.filter((u) => u.includes('SAMPLE-SELECTION')), []);
+    }
+});
+
+test('Tier 2 F1/F2: short archive.ph canonical capture, sorted mirror aliases, content preservation, and legacy fail-closed suppression', async (t) => {
+    enableLiveDiscovery();
+    const { NostrClient } = await import('../src/shared/nostr-client.js');
+    const { enrichArticleForPlatform } = await import('../src/shared/platforms/index.js');
+    const { recordAlias, loadAliasMap } = await import('../src/shared/url-aliases.js');
+    const { normalize } = await import('../src/shared/metadata/url-normalizer.js');
+    const calls = [];
+    t.mock.method(NostrClient, 'queryRelays', async (urls, filter) => {
+        calls.push(filter);
+        return { events: [], byRelay: { [urls[0]]: { received: 0, eose: true } } };
+    });
+
+    const short = 'https://archive.ph/AbC12';
+    const long = 'https://archive.ph/2021.03.29-224620/';
+    const way = 'https://web.archive.org/web/20250101/';
+    const today = 'https://archive.ph/newest/';
+    const plain = encodeURIComponent('#:~:text=SAMPLE-SELECTION');
+    const combined = encodeURIComponent('#section:~:text=SAMPLE-SELECTION');
+    const multi = encodeURIComponent('#:~:foo=1&text=SAMPLE-SELECTION');
+
+    const runLookup = async (url, { canonical, alias, blocklist } = {}) => {
+        delete memStore.url_aliases;
+        delete memStore.url_discovery_aliases;
+        delete memStore.overlay_discovery_blocklist;
+        if (blocklist !== undefined) memStore.overlay_discovery_blocklist = JSON.stringify(blocklist);
+        if (canonical) {
+            globalThis.window = { location: { href: url } };
+            globalThis.document = {};
+            try {
+                const art = await enrichArticleForPlatform({ url: canonical, comments: [{}], scholar: {}, markdown: 'Sample' }, null);
+                await new Promise((r) => setImmediate(r));
+                assert.equal((await loadAliasMap())[normalize(url)], art.url);
+            } finally { delete globalThis.window; delete globalThis.document; }
+        }
+        if (alias) assert.equal(await recordAlias(url, alias), true);
+        _resetOverlayCachesForTests();
+        calls.length = 0;
+        const out = await handleOverlayMessage({ type: 'xray:overlay:lookup', url }, contentSender(url));
+        assert.equal(out.ok, true);
+        return { r: calls.flatMap((f) => f['#r'] || []), i: calls.flatMap((f) => f['#i'] || []) };
+    };
+
+    // F1: short archive.ph capture via long canonical (path + query) keeps short & clean original, zero selection
+    for (const [base, suffix] of [[PAGE_URL, combined], [`${PAGE_URL}?z=9&a=1`, multi]]) {
+        const tags = await runLookup(short, { canonical: long + base + suffix });
+        for (const urls of [tags.r, tags.i]) {
+            assert.ok(urls.includes(short));
+            assert.ok(urls.includes(normalize(base)));
+            assert.deepEqual(urls.filter((u) => u.includes('SAMPLE-SELECTION')), []);
+        }
+    }
+    // F1 controls: clean canonical recovers original; blocked original stays excluded
+    const cleanShort = await runLookup(short, { canonical: long + PAGE_URL });
+    assert.ok(cleanShort.r.includes(PAGE_URL) && cleanShort.i.includes(PAGE_URL));
+    const blockedShort = await runLookup(short, { canonical: long + PAGE_URL + plain, blocklist: ['news.example.com'] });
+    assert.ok(blockedShort.r.includes(short) && [...blockedShort.r, ...blockedShort.i].every((u) => !u.includes('news.example.com')));
+
+    // F2 privacy: sorted mirror aliases never leak text directives across all 3 orderings
+    for (const [mirror, content, dir] of [
+        [way, '?b=2&a=1', '%23:~:foo=1'],
+        [today, '?b=2&a=1', '%23section:~:text=first'],
+        [way, '?z=9', '%23:~:foo=1']
+    ]) {
+        const raw = `${mirror}${PAGE_URL}${content}${dir}&text=SAMPLE-SELECTION`;
+        const tags = await runLookup(OTHER_URL, { alias: raw });
+        for (const urls of [tags.r, tags.i]) {
+            assert.ok(urls.includes(OTHER_URL));
+            assert.ok(urls.includes(normalize(PAGE_URL + content)));
+            assert.deepEqual(urls.filter((u) => u.includes('SAMPLE-SELECTION')), []);
+        }
+    }
+
+    // F2 content: ordinary text=glossary + z=9 preceding encoded directive survive recordAlias -> lookup
+    const contentBase = `${PAGE_URL}?z=9&text=glossary&a=1`;
+    const contentTags = await runLookup(OTHER_URL, { alias: way + contentBase + plain });
+    for (const urls of [contentTags.r, contentTags.i]) {
+        assert.ok(urls.includes(normalize(contentBase)), `missing preserved text=glossary: ${JSON.stringify(urls)}`);
+        assert.deepEqual(urls.filter((u) => u.includes('SAMPLE-SELECTION')), []);
+    }
+
+    // Wrapper host blocklist still blocks alias even when clean pre-sort target exists
+    const wrapperBlocked = await runLookup(OTHER_URL, { alias: way + contentBase + plain, blocklist: ['web.archive.org'] });
+    assert.ok(wrapperBlocked.r.includes(OTHER_URL));
+    assert.ok([...wrapperBlocked.r, ...wrapperBlocked.i].every((u) => !u.includes('news.example.com')));
+
+    // Legacy pre-fix sorted url_aliases (without url_discovery_aliases) fail closed on ambiguous query directives
+    for (const [tabUrl, legacyTarget] of [
+        [OTHER_URL, `${way}${PAGE_URL}?a=1%23%3A~%3Afoo%3D1&b=2&text=SAMPLE-SELECTION`],
+        [OTHER_URL, `${way}${PAGE_URL}?text=SAMPLE-SELECTION&z=9%23%3A~%3Afoo%3D1`],
+        [short, `${PAGE_URL}?text=SAMPLE-SELECTION&z=9%23%3A~%3Afoo%3D1`]
+    ]) {
+        delete memStore.url_discovery_aliases;
+        delete memStore.overlay_discovery_blocklist;
+        memStore.url_aliases = JSON.stringify({ [tabUrl]: legacyTarget });
+        _resetOverlayCachesForTests();
+        calls.length = 0;
+        const out = await handleOverlayMessage({ type: 'xray:overlay:lookup', url: tabUrl }, contentSender(tabUrl));
+        assert.equal(out.ok, true);
+        const sent = calls.flatMap((f) => [...(f['#r'] || []), ...(f['#i'] || [])]);
+        assert.ok(sent.includes(tabUrl));
+        assert.deepEqual(sent.filter((u) => u.includes('SAMPLE-SELECTION')), [], `legacy alias leaked for ${tabUrl}`);
+    }
+
+    // Non-mirror direct literal path and alias remain addressable
+    const literalTags = await runLookup(OTHER_URL, { alias: PAGE_URL + plain });
+    assert.ok(literalTags.r.includes(PAGE_URL + plain) && literalTags.i.includes(PAGE_URL + plain));
 });

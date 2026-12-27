@@ -22,11 +22,17 @@ const {
     _resetCircleIndexForTests
 } = await import('../src/shared/context/circle-index.js');
 const {
+    HOP1_NIP73_KINDS,
     isSafeForLiveDiscovery,
+    safeLiveDiscoveryCandidates,
+    isArticleSnapshotOfUrls,
     buildUrlLookupFilters,
     buildGraphJoinFilters,
     pullPageFromRelays
 } = await import('../src/shared/context/relay-pull.js');
+const { discoveryUrlCandidates } = await import('../src/shared/context/anchor-resolve.js');
+const { EventBuilder } = await import('../src/shared/event-builder.js');
+const { parseQuestionEvent, parseQuoteEvent } = await import('../src/shared/atom-builders.js');
 const {
     parseNip51FollowSetEvent,
     parseFollowPackInput
@@ -169,7 +175,7 @@ test('Tier 1 relay-pull builds two-hop filters including paired counterpart 3004
             tags: [['d', 'l1'], ['a', pressCoord], ['a', courtCoord], ['rel', 'contradicts'], ['r', PRESS_URL]], content: '{}'
         }
     ];
-    const hop2 = buildGraphJoinFilters(hop1Events, { authors: [PK_ALICE] });
+    const hop2 = buildGraphJoinFilters(hop1Events, { authors: [PK_ALICE], urlCandidates: [PRESS_URL] });
     assert.ok(hop2.some((f) => f['#x'] && f['#x'].includes(HASH_DOC)), 'queries #x hash');
     assert.ok(hop2.some((f) => f['#a'] && f['#a'].includes(pressCoord)), 'queries #a claim coord');
     assert.ok(hop2.some((f) => f.kinds.includes(30040) && f['#d'] && f['#d'].includes('claim-court') && f.authors.includes(PK_BOB)),
@@ -280,4 +286,416 @@ test('follow-packs.js parses plain npub lines with labels, JSON lists, and NIP-5
     }));
     assert.equal(viaGeneric.title, 'Pack');
     assert.equal(viaGeneric.entries[0].pubkey, PK_ALICE);
+});
+
+test('PR #2a P0 SECURITY (B1 + D2): blocks encoded query wrappers, AMP, 8-digit archive.ph, exhausted nesting, blocked alias expansion, and IDN/trailing-dot rules while admitting public mirrors', () => {
+    const blockedUrls = [
+        'https://12ft.io/proxy?q=https%3A%2F%2Flocalhost%2Fsample',
+        'https://12ft.io/proxy?q=https%3A%2F%2F%5B%3A%3A1%5D%2Fsample',
+        'https://12ft.io/proxy?q=',
+        'https://12ft.io/https%3A%2F%2Flocalhost%2Fsample',
+        'https://example-com.cdn.ampproject.org/c/s/localhost/secret',
+        'https://example-com.cdn.ampproject.org/c/example.com/insecure-http',
+        'https://archive.ph/20250101/https://localhost/admin',
+        'https://web.archive.org/web/20250101000000/https://docs.google.com/document/d/secret',
+        'https://web.archive.org/web/20250101000000/https://localhost/admin',
+        'https://webcache.googleusercontent.com/search?q=cache:docs.google.com/document/d/1',
+        // Four nested Wayback wrappers exceed MAX_WRAPPER_DEPTH and MUST fail closed
+        'https://web.archive.org/web/20250101/https://web.archive.org/web/20250102/https://web.archive.org/web/20250103/https://web.archive.org/web/20250104/https://example.com/deep'
+    ];
+    for (const u of blockedUrls) {
+        assert.equal(isSafeForLiveDiscovery(u), false, `Tier 2 gate must reject ${u}`);
+        assert.deepEqual(safeLiveDiscoveryCandidates(u), [], `safeLiveDiscoveryCandidates must return [] for ${u}`);
+    }
+
+    // Public mirror & direct controls stay green
+    for (const allowed of [
+        'https://web.archive.org/web/20250101000000/https://example.com/public-story',
+        'https://archive.ph/AbC12',
+        'https://12ft.io/proxy?q=https%3A%2F%2Fexample.com%2Farticle',
+        'https://ghostarchive.org/varchive/dQw4w9WgXcQ'
+    ]) {
+        assert.equal(isSafeForLiveDiscovery(allowed), true, `public mirror control must remain allowed: ${allowed}`);
+    }
+
+    // Blocked raw alias MUST NOT expand to unblocked apex (`www.private.example` blocked -> never emit `private.example`)
+    const fromBlockedAlias = safeLiveDiscoveryCandidates('https://example.com/public', ['www.private.example'], {
+        rawAliases: ['https://www.private.example/sample', 'https://partner.example.org/mirror#sec']
+    });
+    assert.ok(fromBlockedAlias.includes('https://example.com/public'));
+    assert.ok(fromBlockedAlias.includes('https://partner.example.org/mirror'));
+    assert.equal(fromBlockedAlias.some((u) => u.includes('private.example')), false, 'blocked www. alias must NOT expand to unblocked apex');
+
+    // D2: Unicode IDN & trailing DNS dot normalization
+    assert.equal(isSafeForLiveDiscovery('https://bücher.example/private', ['bücher.example']), false);
+    assert.equal(isSafeForLiveDiscovery('https://sub.bücher.example/private', ['*.bücher.example.']), false);
+    assert.equal(isSafeForLiveDiscovery('https://example.org/private', ['example.org.']), false);
+});
+
+test('PR #2a P1 (B5): exact publisher YouTube wire i tag round-trips through discoveryUrlCandidates and buildUrlLookupFilters', async () => {
+    const rawYt = 'https://youtu.be/abcdef12345?t=95';
+    const artEv = await EventBuilder.buildArticleEvent({
+        url: rawYt,
+        title: 'YouTube Talk',
+        markdown: 'Body text',
+        content: 'Body text'
+    }, [], PK_ALICE);
+    const wireWebI = artEv.tags.find((t) => t[0] === 'i' && /^https?:\/\//.test(t[1] || ''))[1];
+    assert.equal(wireWebI, rawYt, 'publisher emits exact fragment-free YouTube short URL in i');
+
+    const filters = buildUrlLookupFilters(discoveryUrlCandidates(rawYt));
+    assert.equal(filters.length, 2);
+    for (const k of [30023, 30040, 30062, 30072, 30073]) {
+        assert.ok(HOP1_NIP73_KINDS.includes(k));
+        assert.ok(filters[1].kinds.includes(k));
+    }
+    assert.ok(filters[1]['#i'].includes(wireWebI), '#i filter must include exact publisher YouTube wire i');
+    assert.ok(filters[1]['#i'].includes('https://www.youtube.com/watch?v=abcdef12345'), '#i filter must also include canonical watch URL');
+    assert.ok(filters[1]['#i'].every((u) => !u.includes('#')), '#i filter must be strictly fragment-free');
+});
+
+test('PR #2a P0 (B2 + Hop-2 overfetch + D5): conflicting r/i, outbound-link 30023, rebuttal 30023, synthetic 30023, and non-atom kinds never seed Hop-2 #x; partial filter rejection survives', async () => {
+    const targetUrl = 'https://example.com/target-b';
+    const otherUrl = 'https://other.example.org/article-a';
+    const targetSet = new Set(discoveryUrlCandidates(targetUrl));
+
+    // Real outbound-link 30023 built with `links[].url` (verify secondary r tag is actually emitted!)
+    const citingEv = await EventBuilder.buildArticleEvent({
+        url: otherUrl,
+        title: 'Roundup Citing Target',
+        markdown: 'See link.',
+        content: 'See link.',
+        links: [{ url: targetUrl, title: 'Target' }]
+    }, [], PK_ALICE);
+    citingEv.id = 'ev_citing_real';
+    assert.ok(citingEv.tags.filter((t) => t[0] === 'r').some((t) => t[1] === targetUrl), 'sanity: builder emitted secondary outbound r tag');
+    assert.equal(isArticleSnapshotOfUrls(citingEv, targetSet), false, 'outbound-link 30023 must NOT match as snapshot');
+
+    const conflictHash = '5'.repeat(64);
+    const overfetchHash = '6'.repeat(64);
+    const validHash = '7'.repeat(64);
+
+    const conflicting30023 = {
+        id: 'ev_conflict_30023', kind: 30023, pubkey: PK_ALICE, created_at: 200,
+        tags: [['d', 'a'], ['r', otherUrl], ['i', targetUrl], ['x', conflictHash]],
+        content: 'Body of A'
+    };
+    const conflicting30040 = {
+        id: 'ev_conflict_30040', kind: 30040, pubkey: PK_ALICE, created_at: 201,
+        tags: [['d', 'c_a'], ['r', otherUrl], ['i', targetUrl], ['x', conflictHash]],
+        content: 'Claim of A'
+    };
+    const rebut30023 = {
+        id: 'ev_rebut', kind: 30023, pubkey: PK_ALICE, created_at: 202,
+        tags: [['d', 'reb'], ['r', otherUrl], ['responds-to', targetUrl, 'rebuts'], ['x', overfetchHash]],
+        content: 'Rebuttal'
+    };
+    const synthetic30023 = {
+        id: 'ev_synth', kind: 30023, pubkey: PK_ALICE, created_at: 203,
+        tags: [['d', 'xray-brief:1'], ['t', 'xray-case-brief'], ['r', targetUrl], ['x', overfetchHash]],
+        content: 'Brief'
+    };
+    // Non-article-seeding kinds carrying raw `x` must NOT trigger extra Hop-2 `#x` overfetch
+    const link30055 = {
+        id: 'ev_55', kind: 30055, pubkey: PK_ALICE, created_at: 204,
+        tags: [['d', 'l1'], ['r', targetUrl], ['r', otherUrl], ['x', overfetchHash]],
+        content: '{}'
+    };
+    const finding30062 = {
+        id: 'ev_62', kind: 30062, pubkey: PK_ALICE, created_at: 205,
+        tags: [['d', 'f1'], ['r', targetUrl], ['maneuver', 'evasion'], ['x', overfetchHash]],
+        content: 'Note'
+    };
+    const audit30056 = {
+        id: 'ev_56', kind: 30056, pubkey: PK_ALICE, created_at: 206,
+        tags: [['d', 'a1'], ['r', targetUrl], ['x', overfetchHash]],
+        content: '{}'
+    };
+    const validClaim30040 = {
+        id: 'ev_valid_claim', kind: 30040, pubkey: PK_ALICE, created_at: 207,
+        tags: [['d', 'c_target'], ['r', targetUrl], ['x', validHash]],
+        content: 'Valid target claim'
+    };
+
+    const seenHop2Hashes = [];
+    const pulled = await pullPageFromRelays({
+        url: targetUrl,
+        ring: 'everyone',
+        configuredRelays: ['wss://relay.example.com'],
+        queryRelays: async (filter) => {
+            if (filter['#x']) seenHop2Hashes.push(...filter['#x']);
+            if (filter['#i']) throw new Error('simulated single-filter rejection');
+            if (filter['#r']) {
+                return {
+                    events: [citingEv, conflicting30023, conflicting30040, rebut30023, synthetic30023, link30055, finding30062, audit30056, validClaim30040],
+                    relaysAnswered: 1,
+                    relaysFailed: 0
+                };
+            }
+            return { events: [], relaysAnswered: 1, relaysFailed: 0 };
+        }
+    });
+    assert.deepEqual(seenHop2Hashes, [validHash], 'ONLY verified page-matched snapshot/atom hashes may seed Hop-2 #x');
+    assert.ok(pulled.events.some((e) => e.id === 'ev_valid_claim'), 'surviving filter preserved when sibling filter rejects (D5)');
+    assert.ok(pulled.relaysAnswered + pulled.relaysFailed <= 1, 'one relay cannot count as two distinct relays after partial rejection');
+});
+
+test('PR #2a P0/P1 review fixes: trailing DNS dots on mirrors, duplicate q params, blocked YouTube watch host, empty candidates stop, single-x & dedupe Hop-2 budgeting', async () => {
+    const page = 'https://example.com/story';
+    const other = 'https://other.example.org/other';
+    const ytShort = 'https://youtu.be/abcdef12345?t=95';
+    const ytWatch = 'https://www.youtube.com/watch?v=abcdef12345';
+
+    // P0 #2: Trailing DNS dots on ALL 6 mirror families still inspect and block unsafe targets
+    const trailingDotBlocked = [
+        ['https://12ft.io./proxy?q=https%3A%2F%2Flocalhost%2Fsample', []],
+        ['https://web.archive.org./web/20250101/https://docs.google.com/file', []],
+        ['https://archive.ph./20251111/https://localhost/sample', []],
+        ['https://example-com.cdn.ampproject.org./c/s/localhost/sample', []],
+        ['https://webcache.googleusercontent.com./search?q=cache:docs.google.com/sample', []],
+        ['https://ghostarchive.org./varchive/abcdef12345', ['youtube.com']]
+    ];
+    for (const [u, bl] of trailingDotBlocked) {
+        assert.equal(isSafeForLiveDiscovery(u, bl), false, `trailing-dot mirror MUST be blocked: ${u}`);
+        assert.deepEqual(safeLiveDiscoveryCandidates(u, bl), [], `trailing-dot mirror emits zero candidates: ${u}`);
+    }
+
+    // P0 #3: Duplicate q params on 12ft & Google Cache fail closed in BOTH parameter orders
+    const dupQBlocked = [
+        'https://12ft.io/proxy?q=https%3A%2F%2Fexample.com%2Fp&q=https%3A%2F%2Flocalhost%2Fsample',
+        'https://12ft.io/proxy?q=https%3A%2F%2Flocalhost%2Fsample&q=https%3A%2F%2Fexample.com%2Fp',
+        'https://webcache.googleusercontent.com/search?q=cache:example.com/news&q=cache:localhost/sample',
+        'https://webcache.googleusercontent.com/search?q=cache:localhost/sample&q=cache:example.com/news'
+    ];
+    for (const u of dupQBlocked) {
+        assert.equal(isSafeForLiveDiscovery(u), false, `duplicate q param MUST fail closed: ${u}`);
+        assert.deepEqual(safeLiveDiscoveryCandidates(u), []);
+    }
+
+    // P0 #1: Blocked youtube.com + allowed youtu.be alias NEVER re-injects watch URL; empty [] is stop signal
+    const approved = safeLiveDiscoveryCandidates(page, ['youtube.com'], { rawAliases: [ytShort] });
+    assert.ok(approved.includes(ytShort) && !approved.includes(ytWatch));
+    const sentUrls = [];
+    await pullPageFromRelays({
+        url: page,
+        urlCandidates: approved,
+        ring: 'everyone',
+        configuredRelays: ['wss://relay.example.com'],
+        queryRelays: async (f) => { sentUrls.push(...(f['#r'] || []), ...(f['#i'] || [])); return { events: [], relaysAnswered: 1, relaysFailed: 0 }; }
+    });
+    assert.equal(sentUrls.includes(ytWatch), false, 'buildUrlLookupFilters MUST NOT re-add blocked YouTube watch URL');
+
+    const blockedSent = [];
+    await pullPageFromRelays({
+        url: 'https://docs.google.com/document/d/secret',
+        urlCandidates: [],
+        ring: 'everyone',
+        configuredRelays: ['wss://relay.example.com'],
+        queryRelays: async (f) => { blockedSent.push(f); return { events: [], relaysAnswered: 1, relaysFailed: 0 }; }
+    });
+    assert.equal(blockedSent.length, 0, 'explicitly empty urlCandidates: [] must transmit zero filters');
+
+    // P1: Hop-2 dedupes superseded versions, takes single primary x per source (no budget crowding), and gates 30023 when urlCandidates omitted
+    const h1 = 'a'.repeat(64);
+    const h2 = 'c'.repeat(64);
+    const hOld = 'd'.repeat(64);
+    const extraXs = Array.from({ length: 19 }, (_, i) => ['x', (i + 1).toString(16).padStart(64, '0')]);
+    const oldClaim = { id: 'old_c', kind: 30040, pubkey: PK_ALICE, created_at: 1, tags: [['d', 'same'], ['r', page], ['x', hOld]], content: 'old' };
+    const newClaim = { id: 'new_c', kind: 30040, pubkey: PK_ALICE, created_at: 2, tags: [['d', 'same'], ['i', page], ['x', h1]], content: 'new' };
+    const spammyQ = { id: 'spam_q', kind: 30072, pubkey: PK_ALICE, created_at: 3, tags: [['d', 'q1'], ['r', page], ['x', h1], ...extraXs], content: '{}' };
+    const validQt = { id: 'ok_qt', kind: 30073, pubkey: PK_ALICE, created_at: 4, tags: [['d', 'qt1'], ['r', page], ['x', h2]], content: '{}' };
+    const hop2Hashes = buildGraphJoinFilters([oldClaim, newClaim, spammyQ, validQt], { urlCandidates: [page] })
+        .flatMap((f) => f['#x'] || []);
+    assert.deepEqual(hop2Hashes, [h1, h2], 'superseded hashes and secondary x tags excluded; second source hash preserved');
+
+    const unverified30023 = { id: 'u23', kind: 30023, pubkey: PK_ALICE, created_at: 5, tags: [['d', 'u'], ['r', other], ['r', page], ['x', hOld]], content: 'x' };
+    assert.deepEqual(
+        buildGraphJoinFilters([unverified30023], { knownHashes: [h1] }).flatMap((f) => f['#x'] || []),
+        [h1],
+        'standalone buildGraphJoinFilters without urlCandidates keeps only explicitly knownHashes for 30023'
+    );
+});
+
+test('PR #517 Round 2 regressions: mirror text-fragment suppression, Hop-2 edge guards, and partial relay failure accounting', async () => {
+    const page = 'https://example.com/story';
+    const h1 = 'a'.repeat(64);
+    const h2 = 'c'.repeat(64);
+
+    // 1. Encoded W3C text-fragment selections never survive inside serialized mirror wrappers
+    const selection = `${page}#:~:text=PRIVATE-SELECTION`;
+    const wrappedVariants = [
+        selection,
+        `https://12ft.io./proxy?q=${encodeURIComponent(selection)}`,
+        `https://webcache.googleusercontent.com./search?q=cache:${encodeURIComponent(selection)}`,
+        `https://web.archive.org./web/20250101/${encodeURIComponent(selection)}`
+    ];
+    for (const u of wrappedVariants) {
+        const cands = safeLiveDiscoveryCandidates(u);
+        assert.deepEqual(cands.filter((s) => s.includes('PRIVATE-SELECTION')), [], `selection leaked for ${u}`);
+        assert.ok(cands.includes(page), `clean original preserved for ${u}`);
+    }
+
+    // 2. Equal-time replaceable versions pick deterministic lowest event id independent of input order
+    const atom = (kind, hash = h1, id = '1'.repeat(64)) => ({
+        id, pubkey: PK_ALICE, kind, created_at: 99,
+        tags: [['d', 'item'], ['i', page], ['x', hash]],
+        content: JSON.stringify({ verbatim: 'Sample text' })
+    });
+    const a = atom(30040, h1, '1'.repeat(64));
+    const b = atom(30040, h2, '2'.repeat(64));
+    const hashes = (evs, opts = { urlCandidates: [page] }) => buildGraphJoinFilters(evs, opts).flatMap((f) => f['#x'] || []);
+    assert.deepEqual([hashes([a, b]), hashes([b, a])], [[h1], [h1]], 'equal-time tie chooses lowest event id');
+
+    // 3. Omitted page context refuses atom hashes (30040/30072/30073) and keeps only explicit knownHashes
+    assert.deepEqual(
+        hashes([atom(30040), atom(30072), atom(30073)], { knownHashes: [h2] }),
+        [h2],
+        'omitted urlCandidates cannot implicitly vouch for atom hashes'
+    );
+
+    // 4. Invalid first x tag aligns between buildGraphJoinFilters and 30072/30073 parsers
+    for (const [kind, parse] of [[30072, parseQuestionEvent], [30073, parseQuoteEvent]]) {
+        const ev = atom(kind);
+        ev.tags.unshift(['x', 'invalid']);
+        const parsed = parse(ev);
+        assert.ok(parsed);
+        assert.deepEqual(hashes([ev]), [parsed.article_hash].filter(Boolean));
+    }
+
+    // 5. Partial filter failure preserves answering relay count; all-failed reports outage
+    const runPull = async (rejectKey, event = null) => pullPageFromRelays({
+        url: page,
+        urlCandidates: [page],
+        ring: 'everyone',
+        configuredRelays: ['wss://relay.example.com'],
+        queryRelays: async (f, relays) => {
+            if (rejectKey && f[rejectKey]) throw new Error('filter rejected');
+            return { events: f['#i'] && event ? [event] : [], relaysAnswered: relays.length, relaysFailed: 0 };
+        }
+    });
+    for (const fail of ['#r', '#x', 'authors']) {
+        const res = await runPull(fail, atom(30040));
+        assert.equal(res.events.length, 1);
+        assert.deepEqual([res.relaysAnswered, res.relaysFailed, res.filterFailures], [1, 0, 1], `partial failure on ${fail}`);
+    }
+    const outage = await runPull('kinds');
+    assert.deepEqual([outage.relaysAnswered, outage.relaysFailed, outage.filterFailures, outage.events.length], [0, 1, 2, 0]);
+    const ok = await runPull(null, atom(30040));
+    assert.deepEqual([ok.relaysAnswered, ok.relaysFailed, ok.filterFailures, ok.events.length], [1, 0, 0, 1]);
+});
+
+test('Mirror cleanup precedes URL expansion and preserves ordinary path and query data', () => {
+    const base = 'https://web.archive.org/web/20250101/';
+    const proxy = 'https://12ft.io/proxy?q=';
+    const original = PRESS_URL + '?section=science';
+    const mixed = base + original + '%23:~:text=SAMPLE-SELECTION';
+    const nested = proxy + encodeURIComponent(mixed);
+    for (const urls of [
+        safeLiveDiscoveryCandidates(nested),
+        safeLiveDiscoveryCandidates(COURT_URL, [], { rawAliases: [mixed] }),
+        safeLiveDiscoveryCandidates(COURT_URL, [], { extraCandidates: [mixed] }),
+        safeLiveDiscoveryCandidates('https://web.archive.org/', [], { canonicalHref: mixed })
+    ]) {
+        assert.ok(urls.includes(original), JSON.stringify(urls));
+        assert.ok(!urls.some(u => u.includes('SAMPLE-SELECTION')));
+    }
+    assert.deepEqual(safeLiveDiscoveryCandidates(nested, ['example.com']), []);
+    for (const tail of ['/issue%2312', '?tag=%23node']) {
+        const target = PRESS_URL + tail;
+        assert.ok(safeLiveDiscoveryCandidates(base + target).includes(target));
+    }
+    const direct = PRESS_URL + '%23%3A~%3Atext%3Dliteral';
+    assert.ok(safeLiveDiscoveryCandidates(direct).includes(direct), 'direct URL path is literal');
+});
+
+test('PR #517 Round 4 regressions (F1-F4): combined/multi-directive fragments, unsorted query preservation, ordinary %23 mirror retention, and strict blocklist validation', () => {
+    const wayback = 'https://web.archive.org/web/20250101/';
+    const today = 'https://archive.ph/newest/';
+    const proxy = 'https://12ft.io/proxy?q=';
+
+    // F1: Combined element+text and multi-directive W3C fragments encoded after plain mirror targets never leak
+    const f1Cases = [
+        wayback + PRESS_URL + encodeURIComponent('#section:~:text=SAMPLE-SELECTION'),
+        today + PRESS_URL + encodeURIComponent('#section:~:text=SAMPLE-SELECTION'),
+        'https://12ft.io/' + PRESS_URL + encodeURIComponent('#section:~:text=SAMPLE-SELECTION'),
+        wayback + PRESS_URL + encodeURIComponent('#:~:foo=1&text=SAMPLE-SELECTION'),
+        proxy + encodeURIComponent(wayback + PRESS_URL + encodeURIComponent('#section:~:text=SAMPLE-SELECTION'))
+    ];
+    for (const u of f1Cases) {
+        const cands = safeLiveDiscoveryCandidates(u);
+        const out = buildUrlLookupFilters(cands).flatMap((f) => [...(f['#r'] || []), ...(f['#i'] || [])]);
+        assert.ok(out.includes(PRESS_URL), `clean original missing for ${u}`);
+        assert.deepEqual(out.filter((s) => s.includes('SAMPLE-SELECTION')), [], `selection leaked for ${u}`);
+    }
+
+    // F2: Unsorted content query params (?z=9&a=1) survive directive cleanup across direct, alias, extraCandidates, and same-site canonicalHref
+    const expectedNorm = `${PRESS_URL}?a=1&z=9`;
+    for (const mirror of [wayback, today]) {
+        const mixed = `${mirror}${PRESS_URL}?z=9&a=1%23section:~:text=SAMPLE-SELECTION`;
+        const mirrorRoot = new URL('/', mirror).href;
+        for (const urls of [
+            safeLiveDiscoveryCandidates(mixed),
+            safeLiveDiscoveryCandidates(COURT_URL, [], { rawAliases: [mixed] }),
+            safeLiveDiscoveryCandidates(COURT_URL, [], { extraCandidates: [mixed] }),
+            safeLiveDiscoveryCandidates(mirrorRoot, [], { canonicalHref: mixed })
+        ]) {
+            assert.ok(urls.includes(expectedNorm), `lost content query param for ${mirror}: ${JSON.stringify(urls)}`);
+            assert.ok(!urls.some((s) => s.includes('SAMPLE-SELECTION')));
+        }
+        // Cross-site canonicalHref carrying mirror fragment is still rejected
+        const crossSite = safeLiveDiscoveryCandidates(COURT_URL, [], { canonicalHref: mixed });
+        assert.equal(crossSite.includes(expectedNorm), false, 'cross-site canonicalHref must remain rejected');
+    }
+
+    // F3 + Round 5: Ordinary %23 path/query data inside a mirror retains mirror capture URL, AND survives before a second encoded directive
+    for (const [tail, expectedTail] of [
+        ['/issue%2312', '/issue%2312'],
+        ['?tag=%23node', '?tag=%23node'],
+        ['/issue%2312?note=a:~:b', '/issue%2312?note=a%3A~%3Ab']
+    ]) {
+        const wrapped = wayback + PRESS_URL + tail;
+        const cands = safeLiveDiscoveryCandidates(wrapped);
+        assert.ok(cands.includes(PRESS_URL + expectedTail), `original missing for ${tail}: ${JSON.stringify(cands)}`);
+        assert.ok(cands.some((u) => u.startsWith(wayback)), `mirror capture URL dropped for ${tail}: ${JSON.stringify(cands)}`);
+    }
+    const encodedDirective = encodeURIComponent('#:~:text=SAMPLE-SELECTION');
+    for (const tail of ['/issue%2312', '?tag=%23node']) {
+        const cands = safeLiveDiscoveryCandidates(wayback + PRESS_URL + tail + encodedDirective);
+        assert.ok(cands.includes(PRESS_URL + tail), `literal %23 before directive truncated for ${tail}: ${JSON.stringify(cands)}`);
+        assert.ok(!cands.some((s) => s.includes('SAMPLE-SELECTION')));
+    }
+    // Persisted normalized mirror alias (query already sorted by recordAlias) retains trailing content params
+    const sortedAlias = `${wayback}${PRESS_URL}?a=1${encodedDirective}&z=9`;
+    const fromSortedAlias = safeLiveDiscoveryCandidates(COURT_URL, [], { rawAliases: [sortedAlias] });
+    assert.ok(fromSortedAlias.includes(`${PRESS_URL}?a=1&z=9`), `sorted alias lost z=9: ${JSON.stringify(fromSortedAlias)}`);
+    assert.ok(!fromSortedAlias.some((s) => s.includes('SAMPLE-SELECTION')));
+
+    // Ordering control: raw pre-sort direction separates directive &text= from ordinary preceding ?text=, incl. %74ext=
+    const rawDirAfter = `${wayback}${PRESS_URL}?b=2&a=1%23:~:foo=1&text=SAMPLE-SELECTION`;
+    const rawDirEncodedKey = `${wayback}${PRESS_URL}?b=2&a=1%23:~:foo=1&%74ext=SAMPLE-SELECTION`;
+    const rawContentBefore = `${wayback}${PRESS_URL}?text=SAMPLE-SELECTION&b=2&a=1%23:~:foo=1`;
+    assert.ok(safeLiveDiscoveryCandidates(rawDirAfter).every((u) => !u.includes('SAMPLE-SELECTION')));
+    assert.ok(safeLiveDiscoveryCandidates(rawDirEncodedKey).every((u) => !u.includes('SAMPLE-SELECTION')));
+    assert.ok(safeLiveDiscoveryCandidates(rawContentBefore).includes(`${PRESS_URL}?a=1&b=2&text=SAMPLE-SELECTION`));
+
+    // Persisted alias objects: legacy sorted query-directive fails closed; explicit suppress skips; tampered clean is rejected
+    const legacySorted = `${wayback}${PRESS_URL}?text=SAMPLE-SELECTION&z=9%23%3A~%3Afoo%3D1`;
+    assert.deepEqual(
+        safeLiveDiscoveryCandidates(COURT_URL, [], { rawAliases: [{ raw: legacySorted, clean: null }] }).filter((u) => u.includes('SAMPLE-SELECTION')),
+        []
+    );
+    assert.deepEqual(
+        safeLiveDiscoveryCandidates(COURT_URL, [], { rawAliases: [{ raw: legacySorted, clean: '' }] }).filter((u) => u.includes('example.com')),
+        []
+    );
+    assert.deepEqual(
+        safeLiveDiscoveryCandidates(COURT_URL, [], { rawAliases: [{ raw: legacySorted, clean: `${PRESS_URL}${encodedDirective}` }] }).filter((u) => u.includes('SAMPLE-SELECTION')),
+        []
+    );
+
+    // F4 + Round 5: Malformed non-empty blocklist entries (incl. invalid wildcards & Unicode dot) fail closed directly in shared helpers
+    for (const bad of [['https://www.example.com'], ['www.example.com/story'], ['*.'], ['...'], ['.example.com'], ['bad host'], ['example.com:8080'], ['*'], ['*example.com'], ['**.example.com'], ['。example.com'], ['example.com..'], null, {}]) {
+        assert.equal(isSafeForLiveDiscovery(PRESS_URL, bad), false, `malformed blocklist must fail closed: ${JSON.stringify(bad)}`);
+        assert.deepEqual(safeLiveDiscoveryCandidates(PRESS_URL, bad), [], `malformed blocklist must emit []: ${JSON.stringify(bad)}`);
+    }
 });

@@ -31,6 +31,7 @@ import { normalize as normalizeUrl } from './metadata/url-normalizer.js';
 import {
     isValidManeuver, isValidRole, isValidBasis, isValidSuggestedBy
 } from './forensic-taxonomy.js';
+import { resolveEventWebIdentity } from './context/anchor-resolve.js';
 
 const FINDINGS_KEY  = 'behavioral_findings';
 const BASELINES_KEY = 'forensic_baselines';
@@ -91,7 +92,7 @@ export function parseBehavioralFindingEvent(event) {
         note,
         counterNote,
         basis:              first('basis') || null,
-        url:                first('r') || null,
+        url:                resolveEventWebIdentity(event).primaryUrl || null,
         relationshipCoord:  (relA && relA[1]) || null,
         suggestedBy:        first('suggested-by') || 'user',
         pubkey:             event.pubkey || '',
