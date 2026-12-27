@@ -176,3 +176,38 @@ test('a failed map read aborts the write without dropping earlier captures', asy
         assert.deepEqual([..._stateStore], before);
     }
 });
+
+test('two extension pages keep both alias observations without taking a web page lock', async () => {
+    resetState();
+    const second = await import('../src/shared/url-aliases.js?secondPage');
+    const originalLocation = Object.getOwnPropertyDescriptor(globalThis, 'location');
+    const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    let tail = Promise.resolve();
+    const locks = { request(name, work) {
+        assert.equal(globalThis.location.protocol, 'chrome-extension:');
+        const run = tail.then(work);
+        tail = run.catch(() => {});
+        return run;
+    }};
+    try {
+        Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { locks } });
+        Object.defineProperty(globalThis, 'location', { configurable: true, value: { protocol: 'chrome-extension:' } });
+        const first = 'https://library.example/one', other = 'https://library.example/two';
+        const mirror = 'https://archive.ph/newest/https://example.com/';
+        await Promise.all([recordAlias(first, mirror + 'a%23:~:text=A'), second.recordAlias(other, mirror + 'b%23:~:text=B')]);
+        const map = await loadAliasMap(), hints = await loadDiscoveryAliasMap();
+        for (const [alias, slug] of [[first, 'a'], [other, 'b']]) {
+            assert.ok(map[alias]);
+            assert.equal(hints[alias].for, map[alias]);
+            assert.equal(hints[alias].url, 'https://example.com/' + slug);
+        }
+        globalThis.location.protocol = 'https:';
+        assert.ok(await recordAlias(MIRROR, ORIGINAL));
+        assert.equal(await resolveAlias(MIRROR), ORIGINAL);
+    } finally {
+        if (originalLocation) Object.defineProperty(globalThis, 'location', originalLocation);
+        else delete globalThis.location;
+        if (originalNavigator) Object.defineProperty(globalThis, 'navigator', originalNavigator);
+        else delete globalThis.navigator;
+    }
+});
