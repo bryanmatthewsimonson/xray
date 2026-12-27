@@ -113,7 +113,14 @@ export async function resolveAlias(url) {
 let writes = Promise.resolve();
 export function recordAlias(aliasUrl, originalUrl, mirrorHint = null) {
     // Reader can observe multiple aliases without awaiting the first write.
-    const run = writes.then(() => updateAliases(aliasUrl, originalUrl, mirrorHint));
+    const update = () => updateAliases(aliasUrl, originalUrl, mirrorHint);
+    // Readers and extension pages share an origin and storage. Content
+    // scripts must never contend for a lock controlled by the visited site.
+    const protocol = globalThis.location?.protocol;
+    if ((protocol === 'chrome-extension:' || protocol === 'moz-extension:') && globalThis.navigator?.locks?.request) {
+        return globalThis.navigator.locks.request('xray.url_aliases', update);
+    }
+    const run = writes.then(update);
     writes = run.catch(() => false);
     return run;
 }
