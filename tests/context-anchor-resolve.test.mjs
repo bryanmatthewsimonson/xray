@@ -266,4 +266,27 @@ test('PR #2a P0 (B2 + B3 + D3): resolveEventWebIdentity, eventMatchesPageUrls, a
         id: 'qt_cf', kind: 30073, pubkey: pk, created_at: 100,
         tags: [['d', 'qt2'], ['r', urlA], ['i', urlB]], content: JSON.stringify({ verbatim: 'Quote' })
     }).source_url, urlA);
+
+    // 6. i-only 30023 with capture-url preserves web i as primary alongside capture-url, rejecting secondary web i
+    const iPlusMirror = {
+        kind: 30023,
+        tags: [['d', 'art_im'], ['capture-url', 'https://archive.ph/AbC12'], ['i', urlA], ['i', urlB]]
+    };
+    const idIM = resolveEventWebIdentity(iPlusMirror);
+    assert.equal(idIM.primaryUrl, urlA);
+    assert.equal(idIM.fromFallbackI, true);
+    assert.equal(eventMatchesPageUrls(iPlusMirror, setA), true);
+    assert.equal(eventMatchesPageUrls(iPlusMirror, new Set(['https://archive.ph/AbC12'])), true);
+    assert.equal(eventMatchesPageUrls(iPlusMirror, setB), false);
+
+    // 7. Non-web r (urn:) is NOT restored into web url field by claim or forensic parsers
+    assert.equal(parseClaimEvent({
+        id: 'c_urn', kind: 30040, pubkey: pk, created_at: 100,
+        tags: [['d', 'c3'], ['r', 'urn:example:fixture']], content: 'URN claim'
+    }).url, '');
+    assert.equal(parseBehavioralFindingEvent({
+        id: 'f_urn', kind: 30062, pubkey: pk, created_at: 100,
+        tags: [['d', 'f3'], ['l', 'goalpost-shift', 'xray/forensic'], ['r', 'urn:example:fixture']],
+        content: 'Note\n\n### Counter-read\nAlt'
+    }).url, null);
 });

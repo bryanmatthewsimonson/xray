@@ -33,7 +33,7 @@ const WAYBACK_HOSTS = new Set(['web.archive.org']);
 const ARXIV_HOSTS = new Set(['arxiv.org', 'ar5iv.org', 'ar5iv.labs.arxiv.org']);
 
 function hostOf(url) {
-    try { return new URL(url).hostname.toLowerCase().replace(/^www\./, ''); }
+    try { return new URL(url).hostname.toLowerCase().replace(/\.+$/, '').replace(/^www\./, ''); }
     catch (_) { return ''; }
 }
 
@@ -59,7 +59,7 @@ function isPlausibleOriginal(candidate) {
     let u;
     try { u = new URL(candidate); } catch (_) { return false; }
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
-    const host = u.hostname.toLowerCase().replace(/^www\./, '');
+    const host = u.hostname.toLowerCase().replace(/\.+$/, '').replace(/^www\./, '');
     if (!host.includes('.')) return false;
     if (isArchiveFamilyHost(host)) return false;
     return true;
@@ -72,7 +72,7 @@ function isPlausibleOriginal(candidate) {
 // rendering, never a different document. Operate on the RAW string —
 // the embedded original's `?query` would otherwise parse as the outer
 // URL's query.
-const WAYBACK_PATH_RE = /^https?:\/\/web\.archive\.org\/web\/\d{4,14}(?:[a-z]{2}_)?\/(.+)$/i;
+const WAYBACK_PATH_RE = /^https?:\/\/web\.archive\.org\.?\/web\/\d{4,14}(?:[a-z]{2}_)?\/(.+)$/i;
 
 // archive.today path-embedded forms (the share/newest deep links AND
 // the site's own canonical long form):
@@ -124,7 +124,9 @@ function googleCacheOriginal(url) {
     let u;
     try { u = new URL(url); } catch (_) { return null; }
     if (!/^\/search/.test(u.pathname)) return null;
-    let rest = u.searchParams.get('q') || '';
+    const qs = u.searchParams.getAll('q');
+    if (qs.length !== 1) return null;
+    let rest = qs[0] || '';
     if (!/^cache:/i.test(rest)) return null;
     rest = rest.slice('cache:'.length).trim();
     const digest = /^[A-Za-z0-9_-]{8,}:(.+)$/.exec(rest);
@@ -143,7 +145,9 @@ function twelveFtOriginal(url) {
     let u;
     try { u = new URL(url); } catch (_) { return null; }
     if (u.pathname === '/proxy') {
-        const q = u.searchParams.get('q') || '';
+        const qs = u.searchParams.getAll('q');
+        if (qs.length !== 1) return null;
+        const q = qs[0] || '';
         return q ? repairScheme(q) : null;
     }
     const raw = String(url).slice(u.origin.length + 1);   // strip "https://12ft.io/"

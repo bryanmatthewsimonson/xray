@@ -199,11 +199,11 @@ export function resolveEventWebIdentity(ev) {
         if (t[0] === 'capture-url' && ev && ev.kind === 30023 && !captureUrl && exactWebDiscoveryKey(t[1])) captureUrl = t[1];
         else if (t[0] === 'i' && /^https?:\/\//i.test(t[1]) && exactWebDiscoveryKey(t[1])) webIs.push(t[1]);
     }
-    const primaryUrl = primaryR || captureUrl || webIs[0] || '';
+    const primaryUrl = primaryR || webIs[0] || captureUrl || '';
     const ownUrls = [];
     if (primaryUrl) ownUrls.push(primaryUrl);
     if (ev && ev.kind === 30023 && captureUrl && !ownUrls.includes(captureUrl)) ownUrls.push(captureUrl);
-    return { primaryUrl, captureUrl, ownUrls, webIs, fromFallbackI: !primaryR && !captureUrl && webIs.length > 0 };
+    return { primaryUrl, captureUrl, ownUrls, webIs, fromFallbackI: !primaryR && webIs.length > 0 };
 }
 
 /** True iff a single-source event's resolved OWN web identity agrees with `pageUrlSet`. */

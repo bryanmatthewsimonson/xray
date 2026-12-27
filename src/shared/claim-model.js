@@ -112,7 +112,7 @@ export function parseClaimEvent(event) {
         about,
         source:      first('source') || first('claimant') || '',
         isKey:       first('key') === 'true' || first('crux') === 'true',
-        url:         resolveEventWebIdentity(event).primaryUrl || first('r') || '',
+        url:         resolveEventWebIdentity(event).primaryUrl || '',
         title:       first('title') || '',
         quote:       first('quote') || '',
         anchor,

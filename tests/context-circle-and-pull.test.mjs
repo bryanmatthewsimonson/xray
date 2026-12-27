@@ -436,4 +436,81 @@ test('PR #2a P0 (B2 + Hop-2 overfetch + D5): conflicting r/i, outbound-link 3002
     });
     assert.deepEqual(seenHop2Hashes, [validHash], 'ONLY verified page-matched snapshot/atom hashes may seed Hop-2 #x');
     assert.ok(pulled.events.some((e) => e.id === 'ev_valid_claim'), 'surviving filter preserved when sibling filter rejects (D5)');
+    assert.ok(pulled.relaysAnswered + pulled.relaysFailed <= 1, 'one relay cannot count as two distinct relays after partial rejection');
+});
+
+test('PR #2a P0/P1 review fixes: trailing DNS dots on mirrors, duplicate q params, blocked YouTube watch host, empty candidates stop, single-x & dedupe Hop-2 budgeting', async () => {
+    const page = 'https://example.com/story';
+    const other = 'https://other.example.org/other';
+    const ytShort = 'https://youtu.be/abcdef12345?t=95';
+    const ytWatch = 'https://www.youtube.com/watch?v=abcdef12345';
+
+    // P0 #2: Trailing DNS dots on ALL 6 mirror families still inspect and block unsafe targets
+    const trailingDotBlocked = [
+        ['https://12ft.io./proxy?q=https%3A%2F%2Flocalhost%2Fsample', []],
+        ['https://web.archive.org./web/20250101/https://docs.google.com/file', []],
+        ['https://archive.ph./20251111/https://localhost/sample', []],
+        ['https://example-com.cdn.ampproject.org./c/s/localhost/sample', []],
+        ['https://webcache.googleusercontent.com./search?q=cache:docs.google.com/sample', []],
+        ['https://ghostarchive.org./varchive/abcdef12345', ['youtube.com']]
+    ];
+    for (const [u, bl] of trailingDotBlocked) {
+        assert.equal(isSafeForLiveDiscovery(u, bl), false, `trailing-dot mirror MUST be blocked: ${u}`);
+        assert.deepEqual(safeLiveDiscoveryCandidates(u, bl), [], `trailing-dot mirror emits zero candidates: ${u}`);
+    }
+
+    // P0 #3: Duplicate q params on 12ft & Google Cache fail closed in BOTH parameter orders
+    const dupQBlocked = [
+        'https://12ft.io/proxy?q=https%3A%2F%2Fexample.com%2Fp&q=https%3A%2F%2Flocalhost%2Fsample',
+        'https://12ft.io/proxy?q=https%3A%2F%2Flocalhost%2Fsample&q=https%3A%2F%2Fexample.com%2Fp',
+        'https://webcache.googleusercontent.com/search?q=cache:example.com/news&q=cache:localhost/sample',
+        'https://webcache.googleusercontent.com/search?q=cache:localhost/sample&q=cache:example.com/news'
+    ];
+    for (const u of dupQBlocked) {
+        assert.equal(isSafeForLiveDiscovery(u), false, `duplicate q param MUST fail closed: ${u}`);
+        assert.deepEqual(safeLiveDiscoveryCandidates(u), []);
+    }
+
+    // P0 #1: Blocked youtube.com + allowed youtu.be alias NEVER re-injects watch URL; empty [] is stop signal
+    const approved = safeLiveDiscoveryCandidates(page, ['youtube.com'], { rawAliases: [ytShort] });
+    assert.ok(approved.includes(ytShort) && !approved.includes(ytWatch));
+    const sentUrls = [];
+    await pullPageFromRelays({
+        url: page,
+        urlCandidates: approved,
+        ring: 'everyone',
+        configuredRelays: ['wss://relay.example.com'],
+        queryRelays: async (f) => { sentUrls.push(...(f['#r'] || []), ...(f['#i'] || [])); return { events: [], relaysAnswered: 1, relaysFailed: 0 }; }
+    });
+    assert.equal(sentUrls.includes(ytWatch), false, 'buildUrlLookupFilters MUST NOT re-add blocked YouTube watch URL');
+
+    const blockedSent = [];
+    await pullPageFromRelays({
+        url: 'https://docs.google.com/document/d/secret',
+        urlCandidates: [],
+        ring: 'everyone',
+        configuredRelays: ['wss://relay.example.com'],
+        queryRelays: async (f) => { blockedSent.push(f); return { events: [], relaysAnswered: 1, relaysFailed: 0 }; }
+    });
+    assert.equal(blockedSent.length, 0, 'explicitly empty urlCandidates: [] must transmit zero filters');
+
+    // P1: Hop-2 dedupes superseded versions, takes single primary x per source (no budget crowding), and gates 30023 when urlCandidates omitted
+    const h1 = 'a'.repeat(64);
+    const h2 = 'c'.repeat(64);
+    const hOld = 'd'.repeat(64);
+    const extraXs = Array.from({ length: 19 }, (_, i) => ['x', (i + 1).toString(16).padStart(64, '0')]);
+    const oldClaim = { id: 'old_c', kind: 30040, pubkey: PK_ALICE, created_at: 1, tags: [['d', 'same'], ['r', page], ['x', hOld]], content: 'old' };
+    const newClaim = { id: 'new_c', kind: 30040, pubkey: PK_ALICE, created_at: 2, tags: [['d', 'same'], ['i', page], ['x', h1]], content: 'new' };
+    const spammyQ = { id: 'spam_q', kind: 30072, pubkey: PK_ALICE, created_at: 3, tags: [['d', 'q1'], ['r', page], ['x', h1], ...extraXs], content: '{}' };
+    const validQt = { id: 'ok_qt', kind: 30073, pubkey: PK_ALICE, created_at: 4, tags: [['d', 'qt1'], ['r', page], ['x', h2]], content: '{}' };
+    const hop2Hashes = buildGraphJoinFilters([oldClaim, newClaim, spammyQ, validQt], { urlCandidates: [page] })
+        .flatMap((f) => f['#x'] || []);
+    assert.deepEqual(hop2Hashes, [h1, h2], 'superseded hashes and secondary x tags excluded; second source hash preserved');
+
+    const unverified30023 = { id: 'u23', kind: 30023, pubkey: PK_ALICE, created_at: 5, tags: [['d', 'u'], ['r', other], ['r', page], ['x', hOld]], content: 'x' };
+    assert.deepEqual(
+        buildGraphJoinFilters([unverified30023], { knownHashes: [h1] }).flatMap((f) => f['#x'] || []),
+        [h1],
+        'standalone buildGraphJoinFilters without urlCandidates keeps only explicitly knownHashes for 30023'
+    );
 });

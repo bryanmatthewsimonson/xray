@@ -21,12 +21,7 @@ import { widenRelays } from '../network-feed.js';
 import { extractRawMirrorTarget } from '../url-identity.js';
 import { CASE_BRIEF_MARKER } from '../corpus-publish.js';
 import { ENTITY_PAGE_MARKER } from '../entity-page-publish.js';
-import {
-    exactWebDiscoveryKey,
-    discoveryUrlKey,
-    discoveryUrlCandidates,
-    eventMatchesPageUrls
-} from './anchor-resolve.js';
+import { exactWebDiscoveryKey, discoveryUrlKey, discoveryUrlCandidates, eventMatchesPageUrls } from './anchor-resolve.js';
 
 export const HOP1_URL_KINDS = Object.freeze([
     30023, 30040, 30054, 30055,
@@ -194,8 +189,8 @@ export function buildUrlLookupFilters(urlCandidates, { authors = null, limit = 1
     for (const raw of urlCandidates || []) {
         if (typeof raw !== 'string' || !raw) continue;
         if (!rUrls.includes(raw)) rUrls.push(raw);
-        for (const key of [discoveryUrlKey(raw), exactWebDiscoveryKey(raw)]) {
-            if (!key) continue;
+        const key = exactWebDiscoveryKey(raw);
+        if (key) {
             if (!rUrls.includes(key)) rUrls.push(key);
             if (!iUrls.includes(key)) iUrls.push(key);
         }
@@ -230,8 +225,9 @@ export function isArticleSnapshotOfUrls(ev, urlSet) {
 
 /**
  * Hop 2 filters derived from Hop 1 events + any locally known hashes:
- *   - `#x` ONLY from verified page snapshots (`30023`) and page-matched source
- *     atoms (`30040`/`30072`/`30073`), preventing cross-page `#x` overfetch
+ *   - `#x` ONLY from deduplicated, verified page snapshots (`30023`) and
+ *     page-matched source atoms (`30040`/`30072`/`30073`), taking at most the
+ *     single primary `x` tag per event so extra tags cannot crowd the cap
  *   - `#a` for judgments/links on discovered 30040 claims
  *   - paired counterpart 30040 claims referenced by 30055 edges
  *   - kind-0 author profiles for attribution
@@ -246,19 +242,18 @@ export function buildGraphJoinFilters(hop1Events, { authors = null, knownHashes 
     const discSet = Array.isArray(urlCandidates) && urlCandidates.length
         ? new Set(urlCandidates.flatMap((u) => [u, exactWebDiscoveryKey(u), discoveryUrlKey(u)]).filter(Boolean))
         : null;
+    const uniqueHop1 = dedupeReplaceable((hop1Events || []).filter((e) => e && typeof e.kind === 'number' && e.pubkey));
 
-    for (const ev of hop1Events || []) {
-        if (!ev || typeof ev.kind !== 'number' || !ev.pubkey) continue;
+    for (const ev of uniqueHop1) {
         const pk = ev.pubkey.toLowerCase();
         signerPubkeys.add(pk);
         const tags = Array.isArray(ev.tags) ? ev.tags : [];
         const mayHarvestHash = ev.kind === 30023
-            ? (!isSyntheticArticleEvent(ev) && (!discSet || isArticleSnapshotOfUrls(ev, discSet)))
+            ? !!(discSet && isArticleSnapshotOfUrls(ev, discSet))
             : (HASH_SEED_ATOM_KINDS.has(ev.kind) && (!discSet || eventMatchesPageUrls(ev, discSet)));
         if (mayHarvestHash) {
-            for (const t of tags) {
-                if (Array.isArray(t) && t[0] === 'x' && HEX64_RE.test(t[1])) hashes.add(t[1].toLowerCase());
-            }
+            const firstX = tags.find((t) => Array.isArray(t) && t[0] === 'x' && HEX64_RE.test(t[1]));
+            if (firstX) hashes.add(firstX[1].toLowerCase());
         }
         if (ev.kind === 30040 && (!discSet || eventMatchesPageUrls(ev, discSet))) {
             const dTag = (tags.find((t) => t[0] === 'd') || [])[1];
@@ -323,8 +318,8 @@ export async function pullPageFromRelays({
     if (typeof queryRelays !== 'function') {
         return { events: [], profiles: {}, relaysAnswered: 0, relaysFailed: 0, pulledAt: Math.floor(Date.now() / 1000) };
     }
-    const candidates = Array.isArray(urlCandidates) && urlCandidates.length
-        ? urlCandidates
+    const candidates = Array.isArray(urlCandidates)
+        ? urlCandidates.filter((u) => typeof u === 'string' && u)
         : discoveryUrlCandidates(url);
     if (!candidates.length) {
         return { events: [], profiles: {}, relaysAnswered: 0, relaysFailed: 0, pulledAt: Math.floor(Date.now() / 1000) };
@@ -349,6 +344,7 @@ export async function pullPageFromRelays({
     const hop1Events = [];
     let relaysAnswered = 0;
     let relaysFailed = 0;
+    let filterFailures = 0;
 
     const runFilter = async (filter) => {
         try {
@@ -357,6 +353,7 @@ export async function pullPageFromRelays({
             if (res && typeof res.relaysFailed === 'number') relaysFailed = Math.max(relaysFailed, res.relaysFailed);
             return (res && Array.isArray(res.events)) ? res.events : [];
         } catch (_) {
+            filterFailures += 1;
             relaysFailed = Math.max(relaysFailed, relays.length);
             return [];
         }
@@ -402,11 +399,15 @@ export async function pullPageFromRelays({
         }
     }
 
+    const relayPoolSize = Math.max(relays.length, relaysAnswered, relaysFailed);
+    const boundedFailed = Math.min(relayPoolSize, relaysFailed);
+    const boundedAnswered = Math.min(Math.max(0, relayPoolSize - boundedFailed), relaysAnswered);
     return {
         events: contentEvents,
         profiles,
-        relaysAnswered,
-        relaysFailed,
+        relaysAnswered: boundedAnswered,
+        relaysFailed: boundedFailed,
+        filterFailures,
         pulledAt: Math.floor(Date.now() / 1000)
     };
 }

@@ -92,7 +92,7 @@ export function parseBehavioralFindingEvent(event) {
         note,
         counterNote,
         basis:              first('basis') || null,
-        url:                resolveEventWebIdentity(event).primaryUrl || first('r') || null,
+        url:                resolveEventWebIdentity(event).primaryUrl || null,
         relationshipCoord:  (relA && relA[1]) || null,
         suggestedBy:        first('suggested-by') || 'user',
         pubkey:             event.pubkey || '',
