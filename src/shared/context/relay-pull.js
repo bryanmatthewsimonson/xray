@@ -87,14 +87,19 @@ function decodeEmbeddedTarget(rawTarget) {
     return !cur ? '' : (/^[a-z][a-z0-9+.-]*:/i.test(cur) ? cur : `https://${cur.replace(/^\/+/, '')}`);
 }
 
-function hasEmbeddedMirrorFragment(rawUrl, depth = 0) {
-    if (depth >= MAX_WRAPPER_DEPTH) return false;
-    const info = extractRawMirrorTarget(rawUrl);
-    if (!info || !info.target) return false;
-    const inner = decodeEmbeddedTarget(info.target);
-    if (!inner) return false;
-    if (inner.includes('#') || /%23/i.test(inner)) return true;
-    return inner !== rawUrl && hasEmbeddedMirrorFragment(inner, depth + 1);
+// Inspect validated wrappers before expansion can emit the original as a separate URL.
+// Only interpret an encoded text directive inside a mirror. Ordinary %23 remains data.
+function mirrorDiscoverySource(rawUrl) {
+    let inner = rawUrl;
+    let hasFragment = false;
+    for (let depth = 0; depth < MAX_WRAPPER_DEPTH; depth++) {
+        const target = extractRawMirrorTarget(inner)?.target;
+        if (!target) break;
+        inner = decodeEmbeddedTarget(target);
+        if (/#|%23/.test(inner)) hasFragment = true;
+    }
+    if (!hasFragment) return rawUrl;
+    return inner.split(/#|%23(?:%3a|:)(?:%7e|~)(?:%3a|:)text(?:%3d|=)/i, 1)[0];
 }
 
 function dedupeReplaceableDeterministic(events) {
@@ -163,35 +168,25 @@ export function safeLiveDiscoveryCandidates(url, userBlocklist = [], { canonical
             if (isSafeForLiveDiscovery(resolved, userBlocklist)) safeCanonical = resolved;
         } catch (_) { /* ignore */ }
     }
-    const out = [];
-    const seen = new Set();
-    const pushSafe = (cand, depth = 0) => {
-        if (!cand || seen.has(cand) || depth > MAX_WRAPPER_DEPTH) return;
-        seen.add(cand);
-        if (!isSafeForLiveDiscovery(cand, userBlocklist)) return;
-        if (hasEmbeddedMirrorFragment(cand)) {
-            const info = extractRawMirrorTarget(cand);
-            const inner = info && info.target ? decodeEmbeddedTarget(info.target) : '';
-            if (inner && isSafeForLiveDiscovery(inner, userBlocklist)) {
-                for (const c of discoveryUrlCandidates(inner, { includeWwwToggle })) pushSafe(c, depth + 1);
-            }
-            return;
+    const out = new Set();
+    const collect = (raw, expand = false, canonical = null) => {
+        if (!isSafeForLiveDiscovery(raw, userBlocklist)) return;
+        const source = mirrorDiscoverySource(raw);
+        if (source !== raw) return collect(source, true);
+        if (expand) {
+            for (const cand of discoveryUrlCandidates(raw, { canonicalHref: canonical, includeWwwToggle })) collect(cand);
+        } else {
+            out.add(raw);
         }
-        out.push(cand);
     };
-    for (const c of discoveryUrlCandidates(url, { canonicalHref: safeCanonical, includeWwwToggle })) pushSafe(c);
-    for (const rawAlias of Array.isArray(rawAliases) ? rawAliases : []) {
-        if (isSafeForLiveDiscovery(rawAlias, userBlocklist)) {
-            for (const c of discoveryUrlCandidates(rawAlias, { includeWwwToggle })) pushSafe(c);
-        }
+    collect(url, true, safeCanonical);
+    for (const alias of Array.isArray(rawAliases) ? rawAliases : []) collect(alias, true);
+    for (const extra of Array.isArray(extraCandidates) ? extraCandidates : []) {
+        if (!isSafeForLiveDiscovery(extra, userBlocklist)) continue;
+        collect(exactWebDiscoveryKey(extra));
+        collect(discoveryUrlKey(extra));
     }
-    for (const rawExtra of Array.isArray(extraCandidates) ? extraCandidates : []) {
-        if (isSafeForLiveDiscovery(rawExtra, userBlocklist)) {
-            pushSafe(exactWebDiscoveryKey(rawExtra));
-            pushSafe(discoveryUrlKey(rawExtra));
-        }
-    }
-    return out;
+    return [...out];
 }
 
 // ------------------------------------------------------------------

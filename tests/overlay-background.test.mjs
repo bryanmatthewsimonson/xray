@@ -509,3 +509,100 @@ test('PRIVACY GUARD (Tier 2): overlay lookup honors blocklist across dotted mirr
     const unblocked = await lookupUrls(archive + short);
     assert.ok(unblocked.includes(short) && unblocked.includes(watch));
 });
+
+function enableLiveDiscovery() {
+    memStore['xray:flags'] = JSON.stringify({ inlineOverlay: true, networkOverlay: true, liveUrlDiscovery: true });
+    memStore.preferences = JSON.stringify({ relays: [{ url: 'wss://relay.invalid' }] });
+}
+
+test('Tier 2 distinguishes a missing list from failed or malformed blocklist reads', async (t) => {
+    enableLiveDiscovery();
+    const { NostrClient } = await import('../src/shared/nostr-client.js');
+    const calls = [];
+    t.mock.method(NostrClient, 'queryRelays', async (urls, filter) => {
+        calls.push(filter);
+        return { events: [], byRelay: { [urls[0]]: { received: 0, eose: true } } };
+    });
+    const lookup = async () => {
+        _resetOverlayCachesForTests();
+        calls.length = 0;
+        const result = await handleOverlayMessage({ type: 'xray:overlay:lookup', url: PAGE_URL }, contentSender());
+        assert.equal(result.ok, true, 'local lookup still succeeds');
+    };
+    await lookup();
+    assert.ok(calls.some(f => f['#i']?.includes(PAGE_URL)), 'absent setting uses the defaults');
+    memStore.overlay_discovery_blocklist = JSON.stringify(['www.example.com']);
+    await lookup();
+    assert.ok(calls.some(f => f['#r']?.includes(PAGE_URL)));
+    assert.ok(!JSON.stringify(calls).includes('www.example.com'));
+
+    const { chrome } = globalThis;
+    const get = chrome.storage.local.get;
+    const read = t.mock.method(chrome.storage.local, 'get', (keys, cb) => {
+        if (!keys?.includes('overlay_discovery_blocklist')) return get(keys, cb);
+        chrome.runtime.lastError = { message: 'simulated storage failure' };
+        try { cb(undefined); } finally { chrome.runtime.lastError = null; }
+    });
+    await lookup();
+    assert.deepEqual(calls, [], 'a failed read must stop both relay filters');
+    read.mock.restore();
+    for (const invalid of [{}, [null], [' ']]) {
+        memStore.overlay_discovery_blocklist = JSON.stringify(invalid);
+        await lookup();
+        assert.deepEqual(calls, [], 'an invalid list must stop automatic queries');
+    }
+});
+
+test('Tier 2 counts failed connections separately from successful empty replies', async (t) => {
+    enableLiveDiscovery();
+    const { NostrClient } = await import('../src/shared/nostr-client.js');
+    const connect = t.mock.method(NostrClient, 'connectToRelay', async () => { throw new Error('offline'); });
+    // Use an unarchived page so no known hash creates an additional Hop 2 query.
+    const url = 'https://news.example/empty';
+    const counts = async () => {
+        _resetOverlayCachesForTests();
+        await handleOverlayMessage({ type: 'xray:overlay:lookup', url }, contentSender(url));
+        const { absence } = await handleOverlayMessage({ type: 'xray:overlay:card', url }, cardSender(url));
+        return [absence.everyoneChecked, absence.relaysAnswered, absence.relaysFailed];
+    };
+    assert.deepEqual(await counts(), [true, 0, 1]);
+    assert.equal(connect.mock.callCount(), 2, 'one connection attempt per URL filter');
+    t.mock.method(NostrClient, 'queryRelays', async ([relay]) => ({
+        events: [], byRelay: { [relay]: { received: 0, eose: true } }
+    }));
+    assert.deepEqual(await counts(), [true, 1, 0]);
+});
+
+test('A page pull keeps its own zero counts when Circle has previous sync results', async () => {
+    for (const [relaysAnswered, relaysFailed] of [[0, 1], [1, 0]]) {
+        _resetOverlayCachesForTests();
+        const io = makeMockIo({
+            flags: { liveUrlDiscovery: true },
+            queryRelays: async () => ({ events: [], relaysAnswered, relaysFailed })
+        });
+        io.circle.meta = async () => ({ lastSyncedAt: Date.now() / 1000, relaysAnswered: 5, relaysFailed: 3 });
+        await handleOverlayMessage({ type: 'xray:overlay:lookup', url: PAGE_URL }, contentSender(), io);
+        const { absence } = await handleOverlayMessage({ type: 'xray:overlay:card', url: PAGE_URL }, cardSender(), io);
+        assert.deepEqual([absence.relaysAnswered, absence.relaysFailed], [relaysAnswered, relaysFailed]);
+    }
+});
+
+for (const mirror of ['https://web.archive.org/web/20250101/', 'https://archive.ph/newest/']) {
+    test('Tier 2 strips a separately encoded text directive before expanding ' + mirror, async () => {
+        const url = mirror + PAGE_URL + encodeURIComponent('#:~:text=SAMPLE-SELECTION');
+        const calls = [];
+        const io = makeMockIo({
+            flags: { liveUrlDiscovery: true },
+            queryRelays: async (filter) => {
+                calls.push(filter);
+                return { events: [], relaysAnswered: 1, relaysFailed: 0 };
+            }
+        });
+        await handleOverlayMessage({ type: 'xray:overlay:lookup', url }, contentSender(url), io);
+        for (const key of ['#r', '#i']) {
+            const urls = calls.flatMap(f => f[key] || []);
+            assert.ok(urls.includes(PAGE_URL));
+            assert.ok(!urls.some(u => u.includes('SAMPLE-SELECTION')));
+        }
+    });
+}

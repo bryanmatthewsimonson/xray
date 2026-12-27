@@ -222,7 +222,8 @@ async function queryRelaysAdapter(filter, relays, timeoutMs = 8000) {
     let relaysAnswered = 0;
     let relaysFailed = 0;
     for (const stat of Object.values(byRelay)) {
-        if (stat && (stat.eose || stat.received > 0)) relaysAnswered += 1;
+        // Connection failures also set eose to finish the subscription promptly.
+        if (stat && (stat.received > 0 || (stat.eose && !stat.failed))) relaysAnswered += 1;
         else relaysFailed += 1;
     }
     return {
@@ -305,10 +306,7 @@ const defaultIo = {
         const list = await Storage.get(SITE_OFF_KEY, []);
         return Array.isArray(list) ? list : [];
     },
-    readDiscoveryBlocklist: async () => {
-        const list = await Storage.get(DISCOVERY_BLOCKLIST_KEY, []);
-        return Array.isArray(list) ? list : [];
-    },
+    readDiscoveryBlocklist: () => Storage.getStrict(DISCOVERY_BLOCKLIST_KEY, []),
     getArticle,
     loadAliasMap,
     claims: {
@@ -585,8 +583,10 @@ async function assemble(url, io, { allowTier2AutoPull = false } = {}) {
         // Tier 1 / Tier 2 session pull cache
         let cached = getFreshPullCache(canonical);
         if (!cached && allowTier2AutoPull && io.isEnabled('liveUrlDiscovery')) {
-            const blocklist = await safeCall(() => io.readDiscoveryBlocklist(), []);
-            const safeCands = safeLiveDiscoveryCandidates(url, blocklist, { rawAliases });
+            const blocklist = await safeCall(() => io.readDiscoveryBlocklist(), null);
+            // Only a missing key means an empty list. Never auto-query with an unreadable policy.
+            const validList = Array.isArray(blocklist) && blocklist.every(host => typeof host === 'string' && host.trim());
+            const safeCands = validList ? safeLiveDiscoveryCandidates(url, blocklist, { rawAliases }) : [];
             if (safeCands.length > 0) {
                 const configuredRelays = await io.relays.configured();
                 const pulled = await safeCall(() => pullPageFromRelays({
@@ -627,8 +627,8 @@ async function assemble(url, io, { allowTier2AutoPull = false } = {}) {
             relayStats: {
                 networkChecked: !!(cached && cached.networkChecked),
                 everyoneChecked: !!(cached && cached.everyoneChecked),
-                relaysAnswered: (cached && cached.relaysAnswered) || (circleMeta && circleMeta.relaysAnswered) || 0,
-                relaysFailed: (cached && cached.relaysFailed) || (circleMeta && circleMeta.relaysFailed) || 0,
+                relaysAnswered: cached?.relaysAnswered ?? circleMeta?.relaysAnswered ?? 0,
+                relaysFailed: cached?.relaysFailed ?? circleMeta?.relaysFailed ?? 0,
                 lastSyncedAt: (circleMeta && circleMeta.lastSyncedAt) || 0,
                 lastPulledAt: (cached && cached.pulledAt) || 0
             }

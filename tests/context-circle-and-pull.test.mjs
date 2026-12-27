@@ -583,3 +583,27 @@ test('PR #517 Round 2 regressions: mirror text-fragment suppression, Hop-2 edge 
     const ok = await runPull(null, atom(30040));
     assert.deepEqual([ok.relaysAnswered, ok.relaysFailed, ok.filterFailures, ok.events.length], [1, 0, 0, 1]);
 });
+
+test('Mirror cleanup precedes URL expansion and preserves ordinary path and query data', () => {
+    const base = 'https://web.archive.org/web/20250101/';
+    const proxy = 'https://12ft.io/proxy?q=';
+    const original = PRESS_URL + '?section=science';
+    const mixed = base + original + '%23:~:text=SAMPLE-SELECTION';
+    const nested = proxy + encodeURIComponent(mixed);
+    for (const urls of [
+        safeLiveDiscoveryCandidates(nested),
+        safeLiveDiscoveryCandidates(COURT_URL, [], { rawAliases: [mixed] }),
+        safeLiveDiscoveryCandidates(COURT_URL, [], { extraCandidates: [mixed] }),
+        safeLiveDiscoveryCandidates('https://web.archive.org/', [], { canonicalHref: mixed })
+    ]) {
+        assert.ok(urls.includes(original), JSON.stringify(urls));
+        assert.ok(!urls.some(u => u.includes('SAMPLE-SELECTION')));
+    }
+    assert.deepEqual(safeLiveDiscoveryCandidates(nested, ['example.com']), []);
+    for (const tail of ['/issue%2312', '?tag=%23node']) {
+        const target = PRESS_URL + tail;
+        assert.ok(safeLiveDiscoveryCandidates(base + target).includes(target));
+    }
+    const direct = PRESS_URL + '%23%3A~%3Atext%3Dliteral';
+    assert.ok(safeLiveDiscoveryCandidates(direct).includes(direct), 'direct URL path is literal');
+});
