@@ -22,7 +22,7 @@ import { NostrClient } from '../shared/nostr-client.js';
 import { loadFlags, isEnabled } from '../shared/metadata/feature-flags.js';
 import { normalize as normalizeUrl } from '../shared/metadata/url-normalizer.js';
 import { getArticle } from '../shared/archive-cache.js';
-import { loadAliasMap, resolveWithMap } from '../shared/url-aliases.js';
+import { loadAliasMap, loadDiscoveryAliasMap, resolveWithMap } from '../shared/url-aliases.js';
 import { ClaimModel } from '../shared/claim-model.js';
 import { AssessmentModel } from '../shared/assessment-model.js';
 import { EvidenceLinker } from '../shared/evidence-linker.js';
@@ -309,6 +309,7 @@ const defaultIo = {
     readDiscoveryBlocklist: () => Storage.getStrict(DISCOVERY_BLOCKLIST_KEY, []),
     getArticle,
     loadAliasMap,
+    loadDiscoveryAliasMap,
     claims: {
         getBySourceUrl: (u) => ClaimModel.getBySourceUrl(u),
         getAll: () => ClaimModel.getAll()
@@ -390,14 +391,17 @@ const defaultIo = {
 
 async function resolveArchived(url, io) {
     const candidates = canonicalUrlCandidates(url);
-    const aliasMap = await safeCall(() => io.loadAliasMap(), {});
-    const expanded = [];
-    const rawAliases = [];
+    const [aliasMap, discMap] = await Promise.all([safeCall(() => io.loadAliasMap(), {}), io.loadDiscoveryAliasMap ? safeCall(() => io.loadDiscoveryAliasMap(), {}) : {}]);
+    const expanded = [], rawAliases = [], seenAliases = new Set();
     for (const c of candidates) {
         if (!expanded.includes(c)) expanded.push(c);
         const resolved = resolveWithMap(aliasMap, c);
         if (resolved && !expanded.includes(resolved)) expanded.push(resolved);
-        if (resolved && resolved !== c && !candidates.includes(resolved) && !rawAliases.includes(resolved)) rawAliases.push(resolved);
+        if (resolved && resolved !== c && !candidates.includes(resolved) && !seenAliases.has(resolved)) {
+            seenAliases.add(resolved);
+            const d = discMap && discMap[c];
+            rawAliases.push({ raw: resolved, clean: (d && d.for === resolved && typeof d.url === 'string') ? d.url : null });
+        }
     }
 
     let rawHit = null;

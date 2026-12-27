@@ -18,7 +18,7 @@
 
 import { replaceableKey } from '../nostr-events.js';
 import { widenRelays } from '../network-feed.js';
-import { extractRawMirrorTarget } from '../url-identity.js';
+import { extractRawMirrorTarget, decodeEmbeddedMirrorTarget, stripMirrorDirective, mirrorDiscoverySource } from '../url-identity.js';
 import { CASE_BRIEF_MARKER } from '../corpus-publish.js';
 import { ENTITY_PAGE_MARKER } from '../entity-page-publish.js';
 import { exactWebDiscoveryKey, discoveryUrlKey, discoveryUrlCandidates, eventMatchesPageUrls } from './anchor-resolve.js';
@@ -74,47 +74,17 @@ function isPrivateOrLocalIp(host) {
 
 // eslint-disable-next-line no-control-regex
 const BLOCKLIST_HOST_RE = /^(?:\*\.)?[^\s*/:?#\\@\x00-\x1f\x7f]+$/;
-const EMBEDDED_DIR_RE = /%23(?:(?!%23)[^?#&])*?(?:%3a|:)(?:%7e|~)(?:%3a|:)[^#&]*/i;
 
 function normalizeBlocklistHost(raw) {
     const t = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
     if (!t || !BLOCKLIST_HOST_RE.test(t)) return '';
     try {
-        const u = new URL(`https://${t.replace(/^\*\./, '')}`);
-        if (u.pathname !== '/' || u.port || u.username || u.password) return '';
-        const h = u.hostname.toLowerCase().replace(/\.$/, '');
-        return (!h || h.includes('*') || h.startsWith('.') || h.endsWith('.') || h.includes('..')) ? '' : h;
+        const u = new URL(`https://${t.replace(/^\*\./, '')}`), h = u.hostname.toLowerCase().replace(/\.$/, '');
+        return (u.pathname !== '/' || u.port || u.username || u.password || !h || h.includes('*') || h.startsWith('.') || h.endsWith('.') || h.includes('..')) ? '' : h;
     } catch (_) { return ''; }
 }
 
 export const isValidDiscoveryBlocklist = (list) => Array.isArray(list) && list.every((e) => !!normalizeBlocklistHost(e));
-
-function decodeEmbeddedTarget(rawTarget) {
-    let cur = String(rawTarget || '').trim();
-    for (let i = 0; i < 2 && /^https?%3a/i.test(cur); i++) {
-        try { cur = decodeURIComponent(cur); } catch (_) { break; }
-    }
-    return !cur ? '' : (/^[a-z][a-z0-9+.-]*:/i.test(cur) ? cur : `https://${cur.replace(/^\/+/, '')}`);
-}
-
-function stripMirrorDirective(inner) {
-    const h = inner.indexOf('#'), base = h === -1 ? inner : inner.slice(0, h), m = EMBEDDED_DIR_RE.exec(base);
-    if (!m) return h === -1 ? null : base;
-    const q = base.indexOf('?'), tail = base.slice(m.index + m[0].length);
-    return (q !== -1 && m.index > q && tail.startsWith('&') && !/^&text=/i.test(tail)) ? base.slice(0, m.index) + tail : base.slice(0, m.index);
-}
-
-// Clean validated mirror wrappers carrying fragments/text directives before expansion; ordinary %23 stays data.
-function mirrorDiscoverySource(rawUrl) {
-    let inner = rawUrl, hasFragment = false;
-    for (let depth = 0; depth < MAX_WRAPPER_DEPTH; depth++) {
-        const target = extractRawMirrorTarget(inner)?.target;
-        if (!target) break;
-        inner = decodeEmbeddedTarget(target);
-        if (stripMirrorDirective(inner) !== null) hasFragment = true;
-    }
-    return hasFragment ? (stripMirrorDirective(inner) ?? inner) : rawUrl;
-}
 
 function dedupeReplaceableDeterministic(events) {
     const best = new Map(), out = [], emitted = new Set();
@@ -127,8 +97,7 @@ function dedupeReplaceableDeterministic(events) {
     for (const ev of events || []) {
         if (!ev) continue;
         const key = replaceableKey(ev);
-        if (key === null) out.push(ev);
-        else if (!emitted.has(key) && best.get(key) === ev) { out.push(ev); emitted.add(key); }
+        if (key === null) out.push(ev); else if (!emitted.has(key) && best.get(key) === ev) { out.push(ev); emitted.add(key); }
     }
     return out;
 }
@@ -139,8 +108,7 @@ function dedupeReplaceableDeterministic(events) {
  * non-local hosts, and outside the default + user-configured blocklist.
  */
 export function isSafeForLiveDiscovery(rawUrl, userBlocklist = [], _depth = 0) {
-    if (typeof rawUrl !== 'string' || !rawUrl) return false;
-    if (!isValidDiscoveryBlocklist(userBlocklist)) return false;
+    if (typeof rawUrl !== 'string' || !rawUrl || !isValidDiscoveryBlocklist(userBlocklist)) return false;
     let u;
     try { u = new URL(rawUrl); } catch (_) { return false; }
     if (u.protocol !== 'https:') return false;
@@ -153,14 +121,11 @@ export function isSafeForLiveDiscovery(rawUrl, userBlocklist = [], _depth = 0) {
     const blocked = [...DEFAULT_DISCOVERY_BLOCKLIST, ...(Array.isArray(userBlocklist) ? userBlocklist : [])];
     for (const raw of blocked) {
         const entry = normalizeBlocklistHost(raw);
-        if (!entry) continue;
-        if (host === entry || host.endsWith('.' + entry)) return false;
+        if (entry && (host === entry || host.endsWith('.' + entry))) return false;
     }
-
     const mirrorInfo = extractRawMirrorTarget(rawUrl);
-    if (mirrorInfo && mirrorInfo.hasWrapperPath) {
-        if (_depth >= MAX_WRAPPER_DEPTH || !mirrorInfo.target) return false;
-        const innerUrl = decodeEmbeddedTarget(mirrorInfo.target);
+    if (mirrorInfo?.hasWrapperPath) {
+        const innerUrl = (_depth < MAX_WRAPPER_DEPTH && mirrorInfo.target) ? decodeEmbeddedMirrorTarget(mirrorInfo.target) : '';
         if (!innerUrl || innerUrl === rawUrl || !isSafeForLiveDiscovery(innerUrl, userBlocklist, _depth + 1)) return false;
     }
     return true;
@@ -180,22 +145,30 @@ export function safeLiveDiscoveryCandidates(url, userBlocklist = [], { canonical
             }
         } catch (_) { /* ignore */ }
     }
-    const out = new Set();
+    const out = new Set(), urlIsMirror = extractRawMirrorTarget(url) !== null;
     const collect = (raw, expand = false, canonical = null) => {
-        if (!isSafeForLiveDiscovery(raw, userBlocklist)) return;
+        if (!raw || !isSafeForLiveDiscovery(raw, userBlocklist)) return;
         const source = mirrorDiscoverySource(raw);
         if (source !== raw) return collect(source, true);
-        if (expand) for (const cand of discoveryUrlCandidates(raw, { canonicalHref: canonical, includeWwwToggle })) collect(cand);
-        else out.add(raw);
+        if (expand) for (const cand of discoveryUrlCandidates(raw, { canonicalHref: canonical, includeWwwToggle })) collect(cand); else out.add(raw);
     };
     collect(url, true, safeCanonical);
     if (cleanedCanonical) collect(cleanedCanonical, true);
-    for (const alias of Array.isArray(rawAliases) ? rawAliases : []) collect(alias, true);
+    for (const entry of Array.isArray(rawAliases) ? rawAliases : []) {
+        const persisted = !!(entry && typeof entry === 'object'), raw = persisted ? entry.raw : entry;
+        if (typeof raw !== 'string' || !isSafeForLiveDiscovery(raw, userBlocklist)) continue;
+        if (persisted && entry.clean !== null) { if (entry.clean && stripMirrorDirective(entry.clean, true) === null) collect(entry.clean, true); continue; }
+        const src = mirrorDiscoverySource(raw, persisted);
+        if (!src) continue;
+        if (src !== raw) { collect(src, true); continue; }
+        const stripped = urlIsMirror ? stripMirrorDirective(raw, persisted) : null;
+        if (stripped !== null) { if (stripped) collect(stripped, true); continue; }
+        collect(raw, true);
+    }
     for (const extra of Array.isArray(extraCandidates) ? extraCandidates : []) {
         if (!isSafeForLiveDiscovery(extra, userBlocklist)) continue;
         const src = mirrorDiscoverySource(extra);
-        collect(exactWebDiscoveryKey(src));
-        collect(discoveryUrlKey(src));
+        collect(exactWebDiscoveryKey(src)); collect(discoveryUrlKey(src));
     }
     return [...out];
 }
@@ -214,10 +187,7 @@ export function buildUrlLookupFilters(urlCandidates, { authors = null, limit = 1
         if (typeof raw !== 'string' || !raw) continue;
         if (!rUrls.includes(raw)) rUrls.push(raw);
         const key = exactWebDiscoveryKey(raw);
-        if (key) {
-            if (!rUrls.includes(key)) rUrls.push(key);
-            if (!iUrls.includes(key)) iUrls.push(key);
-        }
+        if (key) { if (!rUrls.includes(key)) rUrls.push(key); if (!iUrls.includes(key)) iUrls.push(key); }
     }
     if (!rUrls.length) return [];
     const authorFilter = Array.isArray(authors) && authors.length
@@ -231,15 +201,8 @@ export function buildUrlLookupFilters(urlCandidates, { authors = null, limit = 1
     return filters;
 }
 
-export const isSyntheticArticleEvent = (ev) => Array.isArray(ev?.tags) && ev.tags.some(
-    (t) => Array.isArray(t) && t[0] === 't' && (t[1] === CASE_BRIEF_MARKER || t[1] === ENTITY_PAGE_MARKER)
-);
-
-/** True iff `ev` is a non-synthetic `30023` capture whose own web identity matches `urlSet`. */
-export function isArticleSnapshotOfUrls(ev, urlSet) {
-    if (!ev || ev.kind !== 30023 || isSyntheticArticleEvent(ev) || !urlSet || urlSet.size === 0) return false;
-    return eventMatchesPageUrls(ev, urlSet);
-}
+export const isSyntheticArticleEvent = (ev) => Array.isArray(ev?.tags) && ev.tags.some((t) => Array.isArray(t) && t[0] === 't' && (t[1] === CASE_BRIEF_MARKER || t[1] === ENTITY_PAGE_MARKER));
+export const isArticleSnapshotOfUrls = (ev, urlSet) => !!(ev?.kind === 30023 && !isSyntheticArticleEvent(ev) && urlSet?.size && eventMatchesPageUrls(ev, urlSet));
 
 /**
  * Hop 2 filters derived from Hop 1 events + any locally known hashes:
@@ -256,19 +219,12 @@ export function buildGraphJoinFilters(hop1Events, { authors = null, knownHashes 
     const counterpartD = new Set();
     const counterpartAuthors = new Set();
     const signerPubkeys = new Set();
-    const discSet = Array.isArray(urlCandidates) && urlCandidates.length
-        ? new Set(urlCandidates.flatMap((u) => [u, exactWebDiscoveryKey(u), discoveryUrlKey(u)]).filter(Boolean))
-        : null;
-    const uniqueHop1 = dedupeReplaceableDeterministic((hop1Events || []).filter((e) => e && typeof e.kind === 'number' && e.pubkey));
-
-    for (const ev of uniqueHop1) {
+    const discSet = Array.isArray(urlCandidates) && urlCandidates.length ? new Set(urlCandidates.flatMap((u) => [u, exactWebDiscoveryKey(u), discoveryUrlKey(u)]).filter(Boolean)) : null;
+    for (const ev of dedupeReplaceableDeterministic((hop1Events || []).filter((e) => e && typeof e.kind === 'number' && e.pubkey))) {
         const pk = ev.pubkey.toLowerCase();
         signerPubkeys.add(pk);
         const tags = Array.isArray(ev.tags) ? ev.tags : [];
-        const mayHarvestHash = !!discSet && (ev.kind === 30023
-            ? isArticleSnapshotOfUrls(ev, discSet)
-            : (HASH_SEED_ATOM_KINDS.has(ev.kind) && eventMatchesPageUrls(ev, discSet)));
-        if (mayHarvestHash) {
+        if (discSet && (ev.kind === 30023 ? isArticleSnapshotOfUrls(ev, discSet) : (HASH_SEED_ATOM_KINDS.has(ev.kind) && eventMatchesPageUrls(ev, discSet)))) {
             const firstX = tags.find((t) => Array.isArray(t) && t[0] === 'x');
             if (firstX && HEX64_RE.test(String(firstX[1] || ''))) hashes.add(firstX[1].toLowerCase());
         }
@@ -417,17 +373,13 @@ export async function pullPageFromRelays({
         }
     }
 
-    const effectiveFailed = (relaysAnswered === 0 && filterFailures > 0)
-        ? Math.max(relaysFailed, relays.length)
-        : relaysFailed;
-    const relayPoolSize = Math.max(relays.length, relaysAnswered, effectiveFailed);
-    const boundedAnswered = Math.min(relayPoolSize, relaysAnswered);
-    const boundedFailed = Math.min(Math.max(0, relayPoolSize - boundedAnswered), effectiveFailed);
+    const effectiveFailed = (relaysAnswered === 0 && filterFailures > 0) ? Math.max(relaysFailed, relays.length) : relaysFailed;
+    const pool = Math.max(relays.length, relaysAnswered, effectiveFailed), boundedAnswered = Math.min(pool, relaysAnswered);
     return {
         events: contentEvents,
         profiles,
         relaysAnswered: boundedAnswered,
-        relaysFailed: boundedFailed,
+        relaysFailed: Math.min(Math.max(0, pool - boundedAnswered), effectiveFailed),
         filterFailures,
         pulledAt: Math.floor(Date.now() / 1000)
     };

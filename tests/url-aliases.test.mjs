@@ -31,7 +31,7 @@ globalThis.chrome = {
     }
 };
 
-const { recordAlias, resolveAlias, loadAliasMap, resolveWithMap } =
+const { recordAlias, resolveAlias, loadAliasMap, loadDiscoveryAliasMap, resolveWithMap } =
     await import('../src/shared/url-aliases.js');
 const { Utils } = await import('../src/shared/utils.js');
 
@@ -99,4 +99,34 @@ test('resolveWithMap survives a hand-corrupted cyclic map', () => {
     const b = Utils.normalizeUrl('https://b.example/y');
     const cyclic = { [a]: b, [b]: a };
     assert.equal(resolveWithMap(cyclic, a), b, 'terminates, one hop wins');
+});
+
+test('pre-sort discovery targets stay synchronized with url_aliases across mirror directives and chains', async () => {
+    resetState();
+    const local = 'https://library.example/article';
+    const local2 = 'https://library.example/article-copy';
+    // Clean aliases do not write url_discovery_aliases at all
+    await recordAlias(MIRROR, ORIGINAL);
+    assert.equal(_stateStore.has('url_discovery_aliases'), false);
+
+    // Mirror alias with unsorted query + directive preserves pre-sort clean discovery URL while keeping url_aliases unchanged
+    const rawDirty = `https://web.archive.org/web/20250101/${ORIGINAL}?z=9&text=glossary&a=1${encodeURIComponent('#:~:text=SAMPLE-SELECTION')}`;
+    await recordAlias(local, rawDirty);
+    const map = await loadAliasMap();
+    const disc = await loadDiscoveryAliasMap();
+    assert.equal(map[local], Utils.normalizeUrl(rawDirty));
+    assert.deepEqual(disc[local], { for: map[local], url: `${ORIGINAL}?a=1&text=glossary&z=9` });
+
+    // Chain flattening propagates clean discovery target; overwriting with a clean URL removes stale entry
+    await recordAlias(local2, local);
+    assert.deepEqual((await loadDiscoveryAliasMap())[local2], disc[local]);
+    await recordAlias(local, ORIGINAL);
+    assert.equal((await loadDiscoveryAliasMap())[local], undefined);
+
+    // Chaining onto a legacy dirty short-mirror entry without url_discovery_aliases emits an explicit suppress marker
+    resetState();
+    const legacyDirty = `${ORIGINAL}?text=SAMPLE-SELECTION&z=9%23%3A~%3Afoo%3D1`;
+    _stateStore.set('url_aliases', JSON.stringify({ [MIRROR]: legacyDirty }));
+    await recordAlias(local, MIRROR);
+    assert.deepEqual((await loadDiscoveryAliasMap())[local], { for: legacyDirty, url: '' });
 });

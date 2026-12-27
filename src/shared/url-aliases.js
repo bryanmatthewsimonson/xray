@@ -21,13 +21,30 @@
 
 import { Storage } from './storage.js';
 import { Utils } from './utils.js';
+import { extractRawMirrorTarget, mirrorDiscoverySource, resolveUrlIdentityFromUrl, stripMirrorDirective } from './url-identity.js';
 
 const KEY = 'url_aliases';
+const DISCOVERY_KEY = 'url_discovery_aliases';
 const MAX_HOPS = 5;   // defensive bound; writes keep the map flat anyway
 
 function norm(url) {
     try { return Utils.normalizeUrl(String(url || '')) || ''; }
     catch (_) { return ''; }
+}
+
+function deriveDiscoveryEntry(aliasUrl, originalUrl, original, terminal, disc, mirrorHint) {
+    if (terminal !== original) {
+        if (disc[original]?.for === terminal && typeof disc[original].url === 'string') return disc[original];
+        const s = extractRawMirrorTarget(originalUrl) !== null ? stripMirrorDirective(terminal, true) : null;
+        return s !== null ? { for: terminal, url: s ? norm(s) : '' } : null;
+    }
+    const fromOrig = mirrorDiscoverySource(originalUrl);
+    if (fromOrig !== originalUrl) return mirrorDiscoverySource(original, true) !== original ? { for: terminal, url: norm(fromOrig) } : null;
+    for (const hint of [mirrorHint, aliasUrl]) {
+        const fromHint = (typeof hint === 'string' && hint) ? mirrorDiscoverySource(hint) : hint;
+        if (fromHint && fromHint !== hint && resolveUrlIdentityFromUrl(hint)?.original === original && stripMirrorDirective(original, true) !== null) return { for: terminal, url: norm(fromHint) };
+    }
+    return null;
 }
 
 /**
@@ -54,6 +71,8 @@ export async function loadAliasMap() {
     return (map && typeof map === 'object') ? map : {};
 }
 
+export const loadDiscoveryAliasMap = async () => { const m = await Storage.get(DISCOVERY_KEY, {}); return (m && typeof m === 'object' && !Array.isArray(m)) ? m : {}; };
+
 /**
  * Resolve one URL through the alias map. Idempotent: a URL with no
  * alias entry comes back as itself (normalized).
@@ -70,20 +89,25 @@ export async function resolveAlias(url) {
  * entries pointing at the new alias are re-pointed, so lookups stay
  * one hop and cycles cannot form incrementally.
  */
-export async function recordAlias(aliasUrl, originalUrl) {
+export async function recordAlias(aliasUrl, originalUrl, mirrorHint = null) {
     const alias = norm(aliasUrl);
     const original = norm(originalUrl);
     if (!alias || !original || alias === original) return false;
 
-    const map = await loadAliasMap();
+    const [map, disc] = await Promise.all([loadAliasMap(), loadDiscoveryAliasMap()]);
     const terminal = resolveWithMap(map, original);
     if (terminal === alias) return false;   // A→B when B→…→A — refuse
-    if (map[alias] === terminal) return true;   // already known
+
+    const discEntry = deriveDiscoveryEntry(aliasUrl, originalUrl, original, terminal, disc, mirrorHint), sameMap = map[alias] === terminal;
+    const sameDisc = discEntry ? (disc[alias]?.for === terminal && disc[alias]?.url === discEntry.url) : !(alias in disc);
+    if (sameMap && sameDisc) return true;   // already known
 
     map[alias] = terminal;
-    for (const [k, v] of Object.entries(map)) {
-        if (v === alias) map[k] = terminal;   // keep the map flat
-    }
-    await Storage.set(KEY, map);
+    const touched = [alias];
+    for (const [k, v] of Object.entries(map)) { if (v === alias) { map[k] = terminal; touched.push(k); } }   // keep the map flat
+    let discDirty = false;
+    for (const k of touched) { if (discEntry) { disc[k] = discEntry; discDirty = true; } else if (k in disc) { delete disc[k]; discDirty = true; } }
+    for (const k of Object.keys(disc)) { if (map[k] !== disc[k]?.for) { delete disc[k]; discDirty = true; } }
+    await Promise.all([...(sameMap ? [] : [Storage.set(KEY, map)]), ...(discDirty ? [Storage.set(DISCOVERY_KEY, disc)] : [])]);
     return true;
 }

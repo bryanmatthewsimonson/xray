@@ -174,7 +174,8 @@ export async function enrichArticleForPlatform(article, platform) {
             // Pass the extractor's canonical pick too: archive.today's
             // rel=canonical is the LONG form embedding the original,
             // recoverable by pure URL structure even on short-code tabs.
-            const identity = resolveUrlIdentity(document, window.location.href, enriched.url || null);
+            const rawCanonical = enriched.url || null;
+            const identity = resolveUrlIdentity(document, window.location.href, rawCanonical);
             if (identity) {
                 enriched.archive_host = identity.archiveHost;
                 if (identity.original) {
@@ -183,7 +184,7 @@ export async function enrichArticleForPlatform(article, platform) {
                     // A successful recovery IS an alias observation —
                     // record it so URL-keyed joins heal through either
                     // address (url-aliases.js). Fire-and-forget.
-                    recordAlias(identity.captureUrl, identity.original).catch(() => {});
+                    recordAlias(identity.captureUrl, identity.original, rawCanonical).catch(() => {});
                     // Everything derived from the pre-identity URL must
                     // re-key with it. domain fed the links' internal
                     // classification; the links themselves were

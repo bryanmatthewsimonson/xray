@@ -253,33 +253,47 @@ function unwrapMirror(url) {
     return null;
 }
 
-const WRAPPER_PATH_RE = {
-    wayback: /^\/web\//i,
-    'google-cache': /^\/search/i,
-    'amp-cache': /^\/[cv]\//i,
-    'archive.today': /^\/(?:newest|oldest|\d{4,14}|\d{4}\.\d{2}\.\d{2}-\d{6})\//i
-};
+const WRAPPER_PATH_RE = { wayback: /^\/web\//i, 'google-cache': /^\/search/i, 'amp-cache': /^\/[cv]\//i, 'archive.today': /^\/(?:newest|oldest|\d{4,14}|\d{4}\.\d{2}\.\d{2}-\d{6})\//i };
 
 /** Raw single-step mirror inspection before `isPlausibleOriginal` filtering for Tier 2 fail-closed checks. */
 export function extractRawMirrorTarget(url) {
-    if (typeof url !== 'string' || !url) return null;
-    const host = hostOf(url);
-    if (!host) return null;
-    for (const rule of MIRROR_RULES) {
-        if (!rule.match(host)) continue;
-        const target = rule.extract(url);
-        let hasWrapperPath = target !== null;
-        if (!hasWrapperPath) {
-            try {
-                const p = new URL(url).pathname;
-                hasWrapperPath = rule.name === '12ft'
-                    ? (p === '/proxy' || p.length > 1)
-                    : !!(WRAPPER_PATH_RE[rule.name] && WRAPPER_PATH_RE[rule.name].test(p));
-            } catch (_) { hasWrapperPath = true; }
-        }
-        return { family: rule.name, target, hasWrapperPath };
+    const host = (typeof url === 'string' && url) ? hostOf(url) : '', rule = host && MIRROR_RULES.find((r) => r.match(host));
+    if (!rule) return null;
+    const target = rule.extract(url);
+    let hasWrapperPath = target !== null;
+    if (!hasWrapperPath) { try { const p = new URL(url).pathname; hasWrapperPath = rule.name === '12ft' ? (p === '/proxy' || p.length > 1) : !!(WRAPPER_PATH_RE[rule.name]?.test(p)); } catch (_) { hasWrapperPath = true; } }
+    return { family: rule.name, target, hasWrapperPath };
+}
+
+const EMBEDDED_DIR_RE = /%23(?:(?!%23)[^?#&])*?(?:%3a|:)(?:%7e|~)(?:%3a|:)[^#&]*/i;
+
+export function decodeEmbeddedMirrorTarget(rawTarget) {
+    let cur = String(rawTarget || '').trim();
+    for (let i = 0; i < 2 && /^https?%3a/i.test(cur); i++) { try { cur = decodeURIComponent(cur); } catch (_) { break; } }
+    return !cur ? '' : (/^[a-z][a-z0-9+.-]*:/i.test(cur) ? cur : `https://${cur.replace(/^\/+/, '')}`);
+}
+
+export function stripMirrorDirective(inner, sorted = false) {
+    const h = inner.indexOf('#'), base = h === -1 ? inner : inner.slice(0, h), m = EMBEDDED_DIR_RE.exec(base);
+    if (!m) return h === -1 ? null : base;
+    const q = base.indexOf('?'), tail = base.slice(m.index + m[0].length);
+    if (sorted && q !== -1 && m.index > q) return '';
+    let dt = tail; try { dt = decodeURIComponent(tail); } catch (_) { /* keep raw */ }
+    return (q !== -1 && m.index > q && tail.startsWith('&') && !/(?:^|&)text=/i.test(dt)) ? base.slice(0, m.index) + tail : base.slice(0, m.index);
+}
+
+/** Clean mirror wrappers carrying fragments/directives before normalization; returns '' if sorted query is ambiguous. */
+export function mirrorDiscoverySource(rawUrl, sorted = false) {
+    let inner = rawUrl, hasFragment = false;
+    for (let depth = 0; depth < 3; depth++) {
+        const target = extractRawMirrorTarget(inner)?.target;
+        if (!target) break;
+        inner = decodeEmbeddedMirrorTarget(target);
+        const s = stripMirrorDirective(inner, sorted);
+        if (s === '') return '';
+        if (s !== null) hasFragment = true;
     }
-    return null;
+    return hasFragment ? (stripMirrorDirective(inner, sorted) ?? inner) : rawUrl;
 }
 
 /**

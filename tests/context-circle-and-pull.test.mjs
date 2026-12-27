@@ -670,6 +670,29 @@ test('PR #517 Round 4 regressions (F1-F4): combined/multi-directive fragments, u
     assert.ok(fromSortedAlias.includes(`${PRESS_URL}?a=1&z=9`), `sorted alias lost z=9: ${JSON.stringify(fromSortedAlias)}`);
     assert.ok(!fromSortedAlias.some((s) => s.includes('SAMPLE-SELECTION')));
 
+    // Ordering control: raw pre-sort direction separates directive &text= from ordinary preceding ?text=, incl. %74ext=
+    const rawDirAfter = `${wayback}${PRESS_URL}?b=2&a=1%23:~:foo=1&text=SAMPLE-SELECTION`;
+    const rawDirEncodedKey = `${wayback}${PRESS_URL}?b=2&a=1%23:~:foo=1&%74ext=SAMPLE-SELECTION`;
+    const rawContentBefore = `${wayback}${PRESS_URL}?text=SAMPLE-SELECTION&b=2&a=1%23:~:foo=1`;
+    assert.ok(safeLiveDiscoveryCandidates(rawDirAfter).every((u) => !u.includes('SAMPLE-SELECTION')));
+    assert.ok(safeLiveDiscoveryCandidates(rawDirEncodedKey).every((u) => !u.includes('SAMPLE-SELECTION')));
+    assert.ok(safeLiveDiscoveryCandidates(rawContentBefore).includes(`${PRESS_URL}?a=1&b=2&text=SAMPLE-SELECTION`));
+
+    // Persisted alias objects: legacy sorted query-directive fails closed; explicit suppress skips; tampered clean is rejected
+    const legacySorted = `${wayback}${PRESS_URL}?text=SAMPLE-SELECTION&z=9%23%3A~%3Afoo%3D1`;
+    assert.deepEqual(
+        safeLiveDiscoveryCandidates(COURT_URL, [], { rawAliases: [{ raw: legacySorted, clean: null }] }).filter((u) => u.includes('SAMPLE-SELECTION')),
+        []
+    );
+    assert.deepEqual(
+        safeLiveDiscoveryCandidates(COURT_URL, [], { rawAliases: [{ raw: legacySorted, clean: '' }] }).filter((u) => u.includes('example.com')),
+        []
+    );
+    assert.deepEqual(
+        safeLiveDiscoveryCandidates(COURT_URL, [], { rawAliases: [{ raw: legacySorted, clean: `${PRESS_URL}${encodedDirective}` }] }).filter((u) => u.includes('SAMPLE-SELECTION')),
+        []
+    );
+
     // F4 + Round 5: Malformed non-empty blocklist entries (incl. invalid wildcards & Unicode dot) fail closed directly in shared helpers
     for (const bad of [['https://www.example.com'], ['www.example.com/story'], ['*.'], ['...'], ['.example.com'], ['bad host'], ['example.com:8080'], ['*'], ['*example.com'], ['**.example.com'], ['。example.com'], ['example.com..'], null, {}]) {
         assert.equal(isSafeForLiveDiscovery(PRESS_URL, bad), false, `malformed blocklist must fail closed: ${JSON.stringify(bad)}`);
