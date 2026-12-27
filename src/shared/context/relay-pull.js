@@ -73,17 +73,17 @@ function isPrivateOrLocalIp(host) {
 }
 
 // eslint-disable-next-line no-control-regex
-const BLOCKLIST_HOST_RE = /^(?:\*\.)?[^\s/:?#\\@\x00-\x1f\x7f]+$/;
-const EMBEDDED_FRAGMENT_RE = /#|%23[^?#&]*?(?:%3a|:)(?:%7e|~)(?:%3a|:)/i;
+const BLOCKLIST_HOST_RE = /^(?:\*\.)?[^\s*/:?#\\@\x00-\x1f\x7f]+$/;
+const EMBEDDED_DIR_RE = /%23(?:(?!%23)[^?#&])*?(?:%3a|:)(?:%7e|~)(?:%3a|:)[^#&]*/i;
 
 function normalizeBlocklistHost(raw) {
     const t = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
     if (!t || !BLOCKLIST_HOST_RE.test(t)) return '';
-    const c = t.replace(/^\*\./, '').replace(/\.+$/, '');
-    if (!c || c.startsWith('.') || c.includes('..')) return '';
     try {
-        const u = new URL(`https://${c}`);
-        return (u.pathname === '/' && !u.port && !u.username && !u.password) ? u.hostname.toLowerCase().replace(/\.+$/, '') : '';
+        const u = new URL(`https://${t.replace(/^\*\./, '')}`);
+        if (u.pathname !== '/' || u.port || u.username || u.password) return '';
+        const h = u.hostname.toLowerCase().replace(/\.$/, '');
+        return (!h || h.includes('*') || h.startsWith('.') || h.endsWith('.') || h.includes('..')) ? '' : h;
     } catch (_) { return ''; }
 }
 
@@ -97,6 +97,13 @@ function decodeEmbeddedTarget(rawTarget) {
     return !cur ? '' : (/^[a-z][a-z0-9+.-]*:/i.test(cur) ? cur : `https://${cur.replace(/^\/+/, '')}`);
 }
 
+function stripMirrorDirective(inner) {
+    const h = inner.indexOf('#'), base = h === -1 ? inner : inner.slice(0, h), m = EMBEDDED_DIR_RE.exec(base);
+    if (!m) return h === -1 ? null : base;
+    const q = base.indexOf('?'), tail = base.slice(m.index + m[0].length);
+    return (q !== -1 && m.index > q && tail.startsWith('&') && !/^&text=/i.test(tail)) ? base.slice(0, m.index) + tail : base.slice(0, m.index);
+}
+
 // Clean validated mirror wrappers carrying fragments/text directives before expansion; ordinary %23 stays data.
 function mirrorDiscoverySource(rawUrl) {
     let inner = rawUrl, hasFragment = false;
@@ -104,9 +111,9 @@ function mirrorDiscoverySource(rawUrl) {
         const target = extractRawMirrorTarget(inner)?.target;
         if (!target) break;
         inner = decodeEmbeddedTarget(target);
-        if (EMBEDDED_FRAGMENT_RE.test(inner)) hasFragment = true;
+        if (stripMirrorDirective(inner) !== null) hasFragment = true;
     }
-    return hasFragment ? inner.split(EMBEDDED_FRAGMENT_RE, 1)[0] : rawUrl;
+    return hasFragment ? (stripMirrorDirective(inner) ?? inner) : rawUrl;
 }
 
 function dedupeReplaceableDeterministic(events) {

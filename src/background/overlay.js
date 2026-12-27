@@ -397,7 +397,7 @@ async function resolveArchived(url, io) {
         if (!expanded.includes(c)) expanded.push(c);
         const resolved = resolveWithMap(aliasMap, c);
         if (resolved && !expanded.includes(resolved)) expanded.push(resolved);
-        if (resolved && resolved !== c && !rawAliases.includes(resolved)) rawAliases.push(resolved);
+        if (resolved && resolved !== c && !candidates.includes(resolved) && !rawAliases.includes(resolved)) rawAliases.push(resolved);
     }
 
     let rawHit = null;

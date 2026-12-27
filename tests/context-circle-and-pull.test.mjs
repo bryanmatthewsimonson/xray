@@ -647,7 +647,7 @@ test('PR #517 Round 4 regressions (F1-F4): combined/multi-directive fragments, u
         assert.equal(crossSite.includes(expectedNorm), false, 'cross-site canonicalHref must remain rejected');
     }
 
-    // F3: Ordinary %23 path/query data inside a mirror retains BOTH clean original and the mirror capture URL
+    // F3 + Round 5: Ordinary %23 path/query data inside a mirror retains mirror capture URL, AND survives before a second encoded directive
     for (const [tail, expectedTail] of [
         ['/issue%2312', '/issue%2312'],
         ['?tag=%23node', '?tag=%23node'],
@@ -658,9 +658,20 @@ test('PR #517 Round 4 regressions (F1-F4): combined/multi-directive fragments, u
         assert.ok(cands.includes(PRESS_URL + expectedTail), `original missing for ${tail}: ${JSON.stringify(cands)}`);
         assert.ok(cands.some((u) => u.startsWith(wayback)), `mirror capture URL dropped for ${tail}: ${JSON.stringify(cands)}`);
     }
+    const encodedDirective = encodeURIComponent('#:~:text=SAMPLE-SELECTION');
+    for (const tail of ['/issue%2312', '?tag=%23node']) {
+        const cands = safeLiveDiscoveryCandidates(wayback + PRESS_URL + tail + encodedDirective);
+        assert.ok(cands.includes(PRESS_URL + tail), `literal %23 before directive truncated for ${tail}: ${JSON.stringify(cands)}`);
+        assert.ok(!cands.some((s) => s.includes('SAMPLE-SELECTION')));
+    }
+    // Persisted normalized mirror alias (query already sorted by recordAlias) retains trailing content params
+    const sortedAlias = `${wayback}${PRESS_URL}?a=1${encodedDirective}&z=9`;
+    const fromSortedAlias = safeLiveDiscoveryCandidates(COURT_URL, [], { rawAliases: [sortedAlias] });
+    assert.ok(fromSortedAlias.includes(`${PRESS_URL}?a=1&z=9`), `sorted alias lost z=9: ${JSON.stringify(fromSortedAlias)}`);
+    assert.ok(!fromSortedAlias.some((s) => s.includes('SAMPLE-SELECTION')));
 
-    // F4: Malformed non-empty blocklist entries fail closed directly in shared helpers
-    for (const bad of [['https://www.example.com'], ['www.example.com/story'], ['*.'], ['...'], ['.example.com'], ['bad host'], ['example.com:8080'], null, {}]) {
+    // F4 + Round 5: Malformed non-empty blocklist entries (incl. invalid wildcards & Unicode dot) fail closed directly in shared helpers
+    for (const bad of [['https://www.example.com'], ['www.example.com/story'], ['*.'], ['...'], ['.example.com'], ['bad host'], ['example.com:8080'], ['*'], ['*example.com'], ['**.example.com'], ['。example.com'], ['example.com..'], null, {}]) {
         assert.equal(isSafeForLiveDiscovery(PRESS_URL, bad), false, `malformed blocklist must fail closed: ${JSON.stringify(bad)}`);
         assert.deepEqual(safeLiveDiscoveryCandidates(PRESS_URL, bad), [], `malformed blocklist must emit []: ${JSON.stringify(bad)}`);
     }

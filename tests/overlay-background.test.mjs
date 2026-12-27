@@ -546,7 +546,7 @@ test('Tier 2 distinguishes a missing list from failed or malformed blocklist rea
     await lookup();
     assert.deepEqual(calls, [], 'a failed read must stop both relay filters');
     read.mock.restore();
-    for (const invalid of [{}, [null], [' '], ['https://www.example.com'], ['www.example.com/story'], ['*.'], ['...'], ['bad host']]) {
+    for (const invalid of [{}, [null], [' '], ['https://www.example.com'], ['www.example.com/story'], ['*.'], ['...'], ['bad host'], ['*'], ['*example.com'], ['**.example.com'], ['。example.com']]) {
         memStore.overlay_discovery_blocklist = JSON.stringify(invalid);
         await lookup();
         assert.deepEqual(calls, [], `an invalid list must stop automatic queries: ${JSON.stringify(invalid)}`);
@@ -609,3 +609,54 @@ for (const mirror of ['https://web.archive.org/web/20250101/', 'https://archive.
         }
     });
 }
+
+test('Tier 2 capture-then-revisit alias and persisted mirror alias do not reintroduce selection or lose sorted query params', async (t) => {
+    enableLiveDiscovery();
+    const { NostrClient } = await import('../src/shared/nostr-client.js');
+    const { enrichArticleForPlatform } = await import('../src/shared/platforms/index.js');
+    const { recordAlias } = await import('../src/shared/url-aliases.js');
+    const calls = [];
+    t.mock.method(NostrClient, 'queryRelays', async (urls, filter) => {
+        calls.push(filter);
+        return { events: [], byRelay: { [urls[0]]: { received: 0, eose: true } } };
+    });
+
+    const combined = encodeURIComponent('#section:~:text=SAMPLE-SELECTION');
+    for (const mirror of ['https://web.archive.org/web/20250101/', 'https://archive.ph/newest/']) {
+        delete memStore.url_aliases;
+        delete memStore.overlay_discovery_blocklist;
+        const url = mirror + PAGE_URL + combined;
+        globalThis.window = { location: { href: url } };
+        globalThis.document = {};
+        try {
+            await enrichArticleForPlatform({ url, comments: [{}], scholar: {}, markdown: 'Sample' }, null);
+            await new Promise((r) => setImmediate(r));
+        } finally {
+            delete globalThis.window;
+            delete globalThis.document;
+        }
+        _resetOverlayCachesForTests();
+        calls.length = 0;
+        const res = await handleOverlayMessage({ type: 'xray:overlay:lookup', url }, contentSender(url));
+        assert.equal(res.ok, true);
+        for (const k of ['#r', '#i']) {
+            const urls = calls.flatMap((f) => f[k] || []);
+            assert.ok(urls.includes(PAGE_URL), `${k} missing clean original after capture on ${mirror}`);
+            assert.deepEqual(urls.filter((u) => u.includes('SAMPLE-SELECTION')), [], `${k} leaked selection after capture on ${mirror}`);
+        }
+    }
+
+    // Persisted mirror alias with unsorted query + directive retains both content params
+    delete memStore.url_aliases;
+    const savedMirror = `https://web.archive.org/web/20250101/${PAGE_URL}?z=9&a=1${encodeURIComponent('#:~:text=SAMPLE-SELECTION')}`;
+    await recordAlias(OTHER_URL, savedMirror);
+    _resetOverlayCachesForTests();
+    calls.length = 0;
+    const res = await handleOverlayMessage({ type: 'xray:overlay:lookup', url: OTHER_URL }, contentSender(OTHER_URL));
+    assert.equal(res.ok, true);
+    for (const k of ['#r', '#i']) {
+        const urls = calls.flatMap((f) => f[k] || []);
+        assert.ok(urls.includes(`${PAGE_URL}?a=1&z=9`), `${k} lost z=9 from persisted mirror alias: ${JSON.stringify(urls)}`);
+        assert.deepEqual(urls.filter((u) => u.includes('SAMPLE-SELECTION')), []);
+    }
+});
