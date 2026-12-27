@@ -242,3 +242,13 @@ test('workspaceBackup() carries content + identities, never the LLM key', async 
     assert.deepEqual(snap.data.article_claims, { c1: { id: 'c1' } });
     assert.ok(!('xray:llm:key' in snap.data), 'LLM key excluded');
 });
+
+test('reset removes the disposable URL hints including the original capture address', async () => {
+    resetState();
+    const url = 'https://example.com/read%23:~:text=SELECTED';
+    await Storage.set('url_discovery_aliases', { 'https://archive.ph/AbC12': { for: url, url: '' } });
+    await Storage.set('preferences', { debug: false });
+    await resetWorkspace({ idb: { deleteDatabase() {} } });
+    assert.equal(await Storage.get('url_discovery_aliases'), null);
+    assert.deepEqual(await Storage.get('preferences'), { debug: false });
+});

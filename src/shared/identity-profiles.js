@@ -240,6 +240,8 @@ export async function resetWorkspace({ idb } = {}) {
             if (await Storage.delete(key) === false) throw new Error(`resetWorkspace: clearing ${key} failed after ${cleared.length} of ${WORKSPACE_CLEAR_KEYS.length} stores`);
             cleared.push(key);
         }
+        // Disposable URL hints hold capture data. Do not enroll them in sync or merge.
+        if (!await Storage.delete('url_discovery_aliases')) throw new Error('Could not clear discovery aliases');
     }));
     const databases = [];
     const factory = idb || (typeof indexedDB !== 'undefined' ? indexedDB : null);

@@ -33,7 +33,7 @@ const WAYBACK_HOSTS = new Set(['web.archive.org']);
 const ARXIV_HOSTS = new Set(['arxiv.org', 'ar5iv.org', 'ar5iv.labs.arxiv.org']);
 
 function hostOf(url) {
-    try { return new URL(url).hostname.toLowerCase().replace(/^www\./, ''); }
+    try { return new URL(url).hostname.toLowerCase().replace(/\.+$/, '').replace(/^www\./, ''); }
     catch (_) { return ''; }
 }
 
@@ -59,7 +59,7 @@ function isPlausibleOriginal(candidate) {
     let u;
     try { u = new URL(candidate); } catch (_) { return false; }
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
-    const host = u.hostname.toLowerCase().replace(/^www\./, '');
+    const host = u.hostname.toLowerCase().replace(/\.+$/, '').replace(/^www\./, '');
     if (!host.includes('.')) return false;
     if (isArchiveFamilyHost(host)) return false;
     return true;
@@ -72,7 +72,7 @@ function isPlausibleOriginal(candidate) {
 // rendering, never a different document. Operate on the RAW string —
 // the embedded original's `?query` would otherwise parse as the outer
 // URL's query.
-const WAYBACK_PATH_RE = /^https?:\/\/web\.archive\.org\/web\/\d{4,14}(?:[a-z]{2}_)?\/(.+)$/i;
+const WAYBACK_PATH_RE = /^https?:\/\/web\.archive\.org\.?\/web\/\d{4,14}(?:[a-z]{2}_)?\/(.+)$/i;
 
 // archive.today path-embedded forms (the share/newest deep links AND
 // the site's own canonical long form):
@@ -124,7 +124,9 @@ function googleCacheOriginal(url) {
     let u;
     try { u = new URL(url); } catch (_) { return null; }
     if (!/^\/search/.test(u.pathname)) return null;
-    let rest = u.searchParams.get('q') || '';
+    const qs = u.searchParams.getAll('q');
+    if (qs.length !== 1) return null;
+    let rest = qs[0] || '';
     if (!/^cache:/i.test(rest)) return null;
     rest = rest.slice('cache:'.length).trim();
     const digest = /^[A-Za-z0-9_-]{8,}:(.+)$/.exec(rest);
@@ -143,7 +145,9 @@ function twelveFtOriginal(url) {
     let u;
     try { u = new URL(url); } catch (_) { return null; }
     if (u.pathname === '/proxy') {
-        const q = u.searchParams.get('q') || '';
+        const qs = u.searchParams.getAll('q');
+        if (qs.length !== 1) return null;
+        const q = qs[0] || '';
         return q ? repairScheme(q) : null;
     }
     const raw = String(url).slice(u.origin.length + 1);   // strip "https://12ft.io/"
@@ -247,6 +251,81 @@ function unwrapMirror(url) {
         if (rule.match(host)) return rule.extract(url);
     }
     return null;
+}
+
+const WRAPPER_PATH_RE = { wayback: /^\/web\//i, 'google-cache': /^\/search/i, 'amp-cache': /^\/[cv]\//i, 'archive.today': /^\/(?:newest|oldest|\d{4,14}|\d{4}\.\d{2}\.\d{2}-\d{6})\//i };
+
+/** Raw single-step mirror inspection before `isPlausibleOriginal` filtering for Tier 2 fail-closed checks. */
+export function extractRawMirrorTarget(url) {
+    const host = (typeof url === 'string' && url) ? hostOf(url) : '', rule = host && MIRROR_RULES.find((r) => r.match(host));
+    if (!rule) return null;
+    const target = rule.extract(url);
+    let hasWrapperPath = target !== null;
+    if (!hasWrapperPath) {
+        try {
+            const p = new URL(url).pathname;
+            hasWrapperPath = rule.name === '12ft'
+                ? (p === '/proxy' || p.length > 1)
+                : !!(WRAPPER_PATH_RE[rule.name]?.test(p));
+        } catch (_) { hasWrapperPath = true; }
+    }
+    return { family: rule.name, target, hasWrapperPath };
+}
+
+const EMBEDDED_DIR_RE = /%23(?:(?!%23)[^?#&])*?(?:%3a|:)(?:%7e|~)(?:%3a|:)[^#&]*/i;
+
+export function decodeEmbeddedMirrorTarget(rawTarget) {
+    let cur = String(rawTarget || '').trim();
+    for (let i = 0; i < 2 && /^https?%3a/i.test(cur); i++) { try { cur = decodeURIComponent(cur); } catch (_) { break; } }
+    return !cur ? '' : (/^[a-z][a-z0-9+.-]*:/i.test(cur) ? cur : `https://${cur.replace(/^\/+/, '')}`);
+}
+
+export function stripMirrorDirective(inner, sorted = false) {
+    const h = inner.indexOf('#'), base = h === -1 ? inner : inner.slice(0, h), m = EMBEDDED_DIR_RE.exec(base);
+    if (!m) return h === -1 ? null : base;
+    const q = base.indexOf('?'), tail = base.slice(m.index + m[0].length);
+    if (sorted && q !== -1 && m.index > q) return '';
+    // Decode keys separately so an unrelated bad escape cannot hide a text key.
+    const hasText = tail.split('&').some((part) => {
+        try { return /^text=/i.test(decodeURIComponent(part)); }
+        catch (_) { return /^text$/i.test(new URLSearchParams(part).keys().next().value); }
+    });
+    if (q === -1 || m.index < q || !tail.startsWith('&') || hasText) return base.slice(0, m.index);
+    return EMBEDDED_DIR_RE.test(tail) ? '' : base.slice(0, m.index) + tail;
+}
+
+/** Clean mirror wrappers carrying fragments/directives before normalization; returns '' if sorted query is ambiguous. */
+export function mirrorDiscoverySource(rawUrl, sorted = false) {
+    let inner = rawUrl, hasFragment = false;
+    for (let depth = 0; depth < 3; depth++) {
+        const target = extractRawMirrorTarget(inner)?.target;
+        if (!target) break;
+        inner = decodeEmbeddedMirrorTarget(target);
+        const s = stripMirrorDirective(inner, sorted);
+        if (s === '') return '';
+        if (s !== null) hasFragment = true;
+    }
+    return hasFragment ? (stripMirrorDirective(inner, sorted) ?? inner) : rawUrl;
+}
+
+// A saved discovery hint may remove a directive and its tail. It cannot
+// substitute another resource or introduce fields from outside the original.
+export function matchesDiscoverySource(raw, clean) {
+    if (typeof clean !== 'string' || !clean || stripMirrorDirective(clean, true) !== null) return false;
+    const inner = extractRawMirrorTarget(raw) ? resolveUrlIdentityFromUrl(raw)?.original : raw;
+    if (!inner || stripMirrorDirective(inner, true) === null) return false;
+    const allowed = normalize(inner.split('#')[0].replace(EMBEDDED_DIR_RE, ''));
+    const [base, query = ''] = allowed.split('?');
+    const [target, kept = ''] = clean.split('?');
+    if (target !== base || clean !== normalize(clean)) return false;
+    const fields = query.split('&');
+    let pos = 0;
+    for (const field of kept ? kept.split('&') : []) {
+        const match = fields.indexOf(field, pos);
+        if (match < 0) return false;
+        pos = match + 1;
+    }
+    return true;
 }
 
 /**

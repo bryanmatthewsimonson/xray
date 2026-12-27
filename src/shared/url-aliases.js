@@ -21,13 +21,48 @@
 
 import { Storage } from './storage.js';
 import { Utils } from './utils.js';
+import { extractRawMirrorTarget, mirrorDiscoverySource, resolveUrlIdentityFromUrl, stripMirrorDirective } from './url-identity.js';
 
 const KEY = 'url_aliases';
+const DISCOVERY_KEY = 'url_discovery_aliases';
 const MAX_HOPS = 5;   // defensive bound; writes keep the map flat anyway
 
 function norm(url) {
     try { return Utils.normalizeUrl(String(url || '')) || ''; }
     catch (_) { return ''; }
+}
+
+// A direct literal path and a mirror-derived URL can normalize to identical
+// strings. Keep the distinction at observation time. Never infer "literal"
+// from the absence of the derived store (merge, old install, failed read).
+function discoveryEntry(aliasUrl, originalUrl, terminal, disc, hint, previous) {
+    const original = norm(originalUrl);
+    if (original !== terminal) {
+        if (disc[original]?.for === terminal) return disc[original];
+        const stripped = stripMirrorDirective(terminal, true);
+        return stripped === null ? null : { for: terminal, url: '' };
+    }
+    const source = mirrorDiscoverySource(originalUrl);
+    if (source !== originalUrl) {
+        if (mirrorDiscoverySource(original, true) === original) return null;
+        return { for: terminal, url: norm(source) };
+    }
+    if (stripMirrorDirective(terminal, true) === null) return null;
+    const mirror = extractRawMirrorTarget(aliasUrl);
+    if (mirror) {
+        // A structural tab is authoritative. A short code needs a verified
+        // long canonical, which Reader may no longer have on a later open.
+        const raw = mirror.target ? aliasUrl : hint;
+        if (raw && resolveUrlIdentityFromUrl(raw)?.original === terminal) {
+            const clean = mirrorDiscoverySource(raw);
+            if (clean !== raw) return { for: terminal, url: norm(clean), via: new URL(aliasUrl).origin };
+        }
+        if (previous?.via) return previous;
+        const stripped = stripMirrorDirective(terminal, true);
+        return { for: terminal, url: norm(stripped), via: new URL(aliasUrl).origin };
+    }
+    if (previous) return previous;
+    return { for: terminal, url: terminal, literal: true };
 }
 
 /**
@@ -54,6 +89,11 @@ export async function loadAliasMap() {
     return (map && typeof map === 'object') ? map : {};
 }
 
+export async function loadDiscoveryAliasMap() {
+    const m = await Storage.get(DISCOVERY_KEY, {});
+    return m && typeof m === 'object' && !Array.isArray(m) ? m : {};
+}
+
 /**
  * Resolve one URL through the alias map. Idempotent: a URL with no
  * alias entry comes back as itself (normalized).
@@ -70,20 +110,46 @@ export async function resolveAlias(url) {
  * entries pointing at the new alias are re-pointed, so lookups stay
  * one hop and cycles cannot form incrementally.
  */
-export async function recordAlias(aliasUrl, originalUrl) {
+let writes = Promise.resolve();
+export function recordAlias(aliasUrl, originalUrl, mirrorHint = null) {
+    // Reader can observe multiple aliases without awaiting the first write.
+    const run = writes.then(() => updateAliases(aliasUrl, originalUrl, mirrorHint));
+    writes = run.catch(() => false);
+    return run;
+}
+
+async function updateAliases(aliasUrl, originalUrl, mirrorHint) {
     const alias = norm(aliasUrl);
     const original = norm(originalUrl);
     if (!alias || !original || alias === original) return false;
 
-    const map = await loadAliasMap();
+    const [map, disc] = await Promise.all([Storage.getStrict(KEY, {}), Storage.getStrict(DISCOVERY_KEY, {})]);
+    if (![map, disc].every((m) => m && typeof m === 'object' && !Array.isArray(m))) return false;
     const terminal = resolveWithMap(map, original);
-    if (terminal === alias) return false;   // A→B when B→…→A — refuse
-    if (map[alias] === terminal) return true;   // already known
-
-    map[alias] = terminal;
-    for (const [k, v] of Object.entries(map)) {
-        if (v === alias) map[k] = terminal;   // keep the map flat
+    if (typeof terminal !== 'string' || terminal === alias) return false;
+    const same = map[alias] === terminal;
+    // A Reader replay of a normalized pair adds no ordering or provenance.
+    // In particular, never promote a restored, flattened alias to a literal.
+    if (same && !mirrorHint && originalUrl === terminal) return true;
+    const previous = same && disc[alias]?.for === terminal ? disc[alias] : null;
+    const entry = discoveryEntry(aliasUrl, originalUrl, terminal, disc, mirrorHint, previous);
+    let changed = false;
+    function point(k) {
+        map[k] = terminal;
+        if (entry) {
+            if (JSON.stringify(disc[k]) === JSON.stringify(entry)) return;
+            disc[k] = entry;
+        } else if (Object.hasOwn(disc, k)) delete disc[k];
+        else return;
+        changed = true;
     }
-    await Storage.set(KEY, map);
-    return true;
+    point(alias);
+    for (const [k, v] of Object.entries(map)) {
+        if (v === alias) point(k);
+    }
+    for (const k of Object.keys(disc)) {
+        if (map[k] !== disc[k]?.for) { delete disc[k]; changed = true; }
+    }
+    if (!changed && same) return true;
+    return Storage.setMany(changed ? { [KEY]: map, [DISCOVERY_KEY]: disc } : { [KEY]: map });
 }
