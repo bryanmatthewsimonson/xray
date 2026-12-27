@@ -584,9 +584,8 @@ async function assemble(url, io, { allowTier2AutoPull = false } = {}) {
         let cached = getFreshPullCache(canonical);
         if (!cached && allowTier2AutoPull && io.isEnabled('liveUrlDiscovery')) {
             const blocklist = await safeCall(() => io.readDiscoveryBlocklist(), null);
-            // Only a missing key means an empty list. Never auto-query with an unreadable policy.
-            const validList = Array.isArray(blocklist) && blocklist.every(host => typeof host === 'string' && host.trim());
-            const safeCands = validList ? safeLiveDiscoveryCandidates(url, blocklist, { rawAliases }) : [];
+            // Only a missing key means an empty list. Never auto-query with an unreadable or malformed policy.
+            const safeCands = safeLiveDiscoveryCandidates(url, blocklist, { rawAliases });
             if (safeCands.length > 0) {
                 const configuredRelays = await io.relays.configured();
                 const pulled = await safeCall(() => pullPageFromRelays({

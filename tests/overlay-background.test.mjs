@@ -546,10 +546,10 @@ test('Tier 2 distinguishes a missing list from failed or malformed blocklist rea
     await lookup();
     assert.deepEqual(calls, [], 'a failed read must stop both relay filters');
     read.mock.restore();
-    for (const invalid of [{}, [null], [' ']]) {
+    for (const invalid of [{}, [null], [' '], ['https://www.example.com'], ['www.example.com/story'], ['*.'], ['...'], ['bad host']]) {
         memStore.overlay_discovery_blocklist = JSON.stringify(invalid);
         await lookup();
-        assert.deepEqual(calls, [], 'an invalid list must stop automatic queries');
+        assert.deepEqual(calls, [], `an invalid list must stop automatic queries: ${JSON.stringify(invalid)}`);
     }
 });
 
@@ -589,20 +589,23 @@ test('A page pull keeps its own zero counts when Circle has previous sync result
 
 for (const mirror of ['https://web.archive.org/web/20250101/', 'https://archive.ph/newest/']) {
     test('Tier 2 strips a separately encoded text directive before expanding ' + mirror, async () => {
-        const url = mirror + PAGE_URL + encodeURIComponent('#:~:text=SAMPLE-SELECTION');
-        const calls = [];
-        const io = makeMockIo({
-            flags: { liveUrlDiscovery: true },
-            queryRelays: async (filter) => {
-                calls.push(filter);
-                return { events: [], relaysAnswered: 1, relaysFailed: 0 };
+        for (const directive of ['#:~:text=SAMPLE-SELECTION', '#section:~:text=SAMPLE-SELECTION']) {
+            _resetOverlayCachesForTests();
+            const url = mirror + PAGE_URL + encodeURIComponent(directive);
+            const calls = [];
+            const io = makeMockIo({
+                flags: { liveUrlDiscovery: true },
+                queryRelays: async (filter) => {
+                    calls.push(filter);
+                    return { events: [], relaysAnswered: 1, relaysFailed: 0 };
+                }
+            });
+            await handleOverlayMessage({ type: 'xray:overlay:lookup', url }, contentSender(url), io);
+            for (const key of ['#r', '#i']) {
+                const urls = calls.flatMap(f => f[key] || []);
+                assert.ok(urls.includes(PAGE_URL));
+                assert.ok(!urls.some(u => u.includes('SAMPLE-SELECTION')));
             }
-        });
-        await handleOverlayMessage({ type: 'xray:overlay:lookup', url }, contentSender(url), io);
-        for (const key of ['#r', '#i']) {
-            const urls = calls.flatMap(f => f[key] || []);
-            assert.ok(urls.includes(PAGE_URL));
-            assert.ok(!urls.some(u => u.includes('SAMPLE-SELECTION')));
         }
     });
 }

@@ -145,10 +145,8 @@ export function discoveryUrlCandidates(url, { canonicalHref = null, includeWwwTo
     pushUrl(url);
     if (typeof canonicalHref === 'string' && canonicalHref) {
         try {
-            const base = new URL(url);
-            const rel = new URL(canonicalHref, base.href);
-            const baseApex = base.hostname.toLowerCase().replace(/^www\./, '');
-            const relApex = rel.hostname.toLowerCase().replace(/^www\./, '');
+            const base = new URL(url), rel = new URL(canonicalHref, base.href);
+            const baseApex = base.hostname.toLowerCase().replace(/^www\./, ''), relApex = rel.hostname.toLowerCase().replace(/^www\./, '');
             const relIsRootOnly = (!rel.pathname || rel.pathname === '/') && !rel.search;
             if (baseApex && baseApex === relApex && !((base.pathname && base.pathname !== '/') && relIsRootOnly)) pushUrl(rel.href);
         } catch (_) { /* ignore invalid canonicalHref */ }
@@ -157,14 +155,10 @@ export function discoveryUrlCandidates(url, { canonicalHref = null, includeWwwTo
         for (const cand of [...out]) {
             if (out.length >= cap) break;
             try {
-                const u = new URL(cand);
-                const host = u.hostname.toLowerCase();
-                const apex = host.replace(/^www\./, '');
+                const u = new URL(cand), host = u.hostname.toLowerCase(), apex = host.replace(/^www\./, '');
                 if (isBareIpOrLocalHost(apex) || YOUTUBE_HOSTS.has(apex)) continue;
-                if (host.startsWith('www.')) {
-                    u.hostname = apex;
-                    pushKey(exactWebDiscoveryKey(u.href));
-                } else {
+                if (host.startsWith('www.')) { u.hostname = apex; pushKey(exactWebDiscoveryKey(u.href)); }
+                else {
                     const labels = apex.split('.');
                     if (labels.length === 2 || (labels.length === 3 && labels[2].length === 2 && COMMON_CC_SLDS.has(labels[1]))) {
                         u.hostname = `www.${apex}`;

@@ -607,3 +607,61 @@ test('Mirror cleanup precedes URL expansion and preserves ordinary path and quer
     const direct = PRESS_URL + '%23%3A~%3Atext%3Dliteral';
     assert.ok(safeLiveDiscoveryCandidates(direct).includes(direct), 'direct URL path is literal');
 });
+
+test('PR #517 Round 4 regressions (F1-F4): combined/multi-directive fragments, unsorted query preservation, ordinary %23 mirror retention, and strict blocklist validation', () => {
+    const wayback = 'https://web.archive.org/web/20250101/';
+    const today = 'https://archive.ph/newest/';
+    const proxy = 'https://12ft.io/proxy?q=';
+
+    // F1: Combined element+text and multi-directive W3C fragments encoded after plain mirror targets never leak
+    const f1Cases = [
+        wayback + PRESS_URL + encodeURIComponent('#section:~:text=SAMPLE-SELECTION'),
+        today + PRESS_URL + encodeURIComponent('#section:~:text=SAMPLE-SELECTION'),
+        'https://12ft.io/' + PRESS_URL + encodeURIComponent('#section:~:text=SAMPLE-SELECTION'),
+        wayback + PRESS_URL + encodeURIComponent('#:~:foo=1&text=SAMPLE-SELECTION'),
+        proxy + encodeURIComponent(wayback + PRESS_URL + encodeURIComponent('#section:~:text=SAMPLE-SELECTION'))
+    ];
+    for (const u of f1Cases) {
+        const cands = safeLiveDiscoveryCandidates(u);
+        const out = buildUrlLookupFilters(cands).flatMap((f) => [...(f['#r'] || []), ...(f['#i'] || [])]);
+        assert.ok(out.includes(PRESS_URL), `clean original missing for ${u}`);
+        assert.deepEqual(out.filter((s) => s.includes('SAMPLE-SELECTION')), [], `selection leaked for ${u}`);
+    }
+
+    // F2: Unsorted content query params (?z=9&a=1) survive directive cleanup across direct, alias, extraCandidates, and same-site canonicalHref
+    const expectedNorm = `${PRESS_URL}?a=1&z=9`;
+    for (const mirror of [wayback, today]) {
+        const mixed = `${mirror}${PRESS_URL}?z=9&a=1%23section:~:text=SAMPLE-SELECTION`;
+        const mirrorRoot = new URL('/', mirror).href;
+        for (const urls of [
+            safeLiveDiscoveryCandidates(mixed),
+            safeLiveDiscoveryCandidates(COURT_URL, [], { rawAliases: [mixed] }),
+            safeLiveDiscoveryCandidates(COURT_URL, [], { extraCandidates: [mixed] }),
+            safeLiveDiscoveryCandidates(mirrorRoot, [], { canonicalHref: mixed })
+        ]) {
+            assert.ok(urls.includes(expectedNorm), `lost content query param for ${mirror}: ${JSON.stringify(urls)}`);
+            assert.ok(!urls.some((s) => s.includes('SAMPLE-SELECTION')));
+        }
+        // Cross-site canonicalHref carrying mirror fragment is still rejected
+        const crossSite = safeLiveDiscoveryCandidates(COURT_URL, [], { canonicalHref: mixed });
+        assert.equal(crossSite.includes(expectedNorm), false, 'cross-site canonicalHref must remain rejected');
+    }
+
+    // F3: Ordinary %23 path/query data inside a mirror retains BOTH clean original and the mirror capture URL
+    for (const [tail, expectedTail] of [
+        ['/issue%2312', '/issue%2312'],
+        ['?tag=%23node', '?tag=%23node'],
+        ['/issue%2312?note=a:~:b', '/issue%2312?note=a%3A~%3Ab']
+    ]) {
+        const wrapped = wayback + PRESS_URL + tail;
+        const cands = safeLiveDiscoveryCandidates(wrapped);
+        assert.ok(cands.includes(PRESS_URL + expectedTail), `original missing for ${tail}: ${JSON.stringify(cands)}`);
+        assert.ok(cands.some((u) => u.startsWith(wayback)), `mirror capture URL dropped for ${tail}: ${JSON.stringify(cands)}`);
+    }
+
+    // F4: Malformed non-empty blocklist entries fail closed directly in shared helpers
+    for (const bad of [['https://www.example.com'], ['www.example.com/story'], ['*.'], ['...'], ['.example.com'], ['bad host'], ['example.com:8080'], null, {}]) {
+        assert.equal(isSafeForLiveDiscovery(PRESS_URL, bad), false, `malformed blocklist must fail closed: ${JSON.stringify(bad)}`);
+        assert.deepEqual(safeLiveDiscoveryCandidates(PRESS_URL, bad), [], `malformed blocklist must emit []: ${JSON.stringify(bad)}`);
+    }
+});

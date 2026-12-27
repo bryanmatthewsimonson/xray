@@ -72,12 +72,22 @@ function isPrivateOrLocalIp(host) {
     return false;
 }
 
+// eslint-disable-next-line no-control-regex
+const BLOCKLIST_HOST_RE = /^(?:\*\.)?[^\s/:?#\\@\x00-\x1f\x7f]+$/;
+const EMBEDDED_FRAGMENT_RE = /#|%23[^?#&]*?(?:%3a|:)(?:%7e|~)(?:%3a|:)/i;
+
 function normalizeBlocklistHost(raw) {
-    const cleaned = String(raw || '').trim().toLowerCase().replace(/^\*\./, '').replace(/\.+$/, '');
-    if (!cleaned) return '';
-    try { return new URL(`https://${cleaned}`).hostname.toLowerCase().replace(/\.+$/, ''); }
-    catch (_) { return cleaned; }
+    const t = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+    if (!t || !BLOCKLIST_HOST_RE.test(t)) return '';
+    const c = t.replace(/^\*\./, '').replace(/\.+$/, '');
+    if (!c || c.startsWith('.') || c.includes('..')) return '';
+    try {
+        const u = new URL(`https://${c}`);
+        return (u.pathname === '/' && !u.port && !u.username && !u.password) ? u.hostname.toLowerCase().replace(/\.+$/, '') : '';
+    } catch (_) { return ''; }
 }
+
+export const isValidDiscoveryBlocklist = (list) => Array.isArray(list) && list.every((e) => !!normalizeBlocklistHost(e));
 
 function decodeEmbeddedTarget(rawTarget) {
     let cur = String(rawTarget || '').trim();
@@ -87,41 +97,31 @@ function decodeEmbeddedTarget(rawTarget) {
     return !cur ? '' : (/^[a-z][a-z0-9+.-]*:/i.test(cur) ? cur : `https://${cur.replace(/^\/+/, '')}`);
 }
 
-// Inspect validated wrappers before expansion can emit the original as a separate URL.
-// Only interpret an encoded text directive inside a mirror. Ordinary %23 remains data.
+// Clean validated mirror wrappers carrying fragments/text directives before expansion; ordinary %23 stays data.
 function mirrorDiscoverySource(rawUrl) {
-    let inner = rawUrl;
-    let hasFragment = false;
+    let inner = rawUrl, hasFragment = false;
     for (let depth = 0; depth < MAX_WRAPPER_DEPTH; depth++) {
         const target = extractRawMirrorTarget(inner)?.target;
         if (!target) break;
         inner = decodeEmbeddedTarget(target);
-        if (/#|%23/.test(inner)) hasFragment = true;
+        if (EMBEDDED_FRAGMENT_RE.test(inner)) hasFragment = true;
     }
-    if (!hasFragment) return rawUrl;
-    return inner.split(/#|%23(?:%3a|:)(?:%7e|~)(?:%3a|:)text(?:%3d|=)/i, 1)[0];
+    return hasFragment ? inner.split(EMBEDDED_FRAGMENT_RE, 1)[0] : rawUrl;
 }
 
 function dedupeReplaceableDeterministic(events) {
-    const best = new Map();
+    const best = new Map(), out = [], emitted = new Set();
     for (const ev of events || []) {
-        if (!ev) continue;
-        const key = replaceableKey(ev);
+        const key = ev ? replaceableKey(ev) : null;
         if (key === null) continue;
-        const seen = best.get(key);
-        const evTs = ev.created_at || 0;
-        const seenTs = seen ? (seen.created_at || 0) : -Infinity;
-        if (!seen || evTs > seenTs || (evTs === seenTs && String(ev.id || '').toLowerCase() < String(seen.id || '').toLowerCase())) {
-            best.set(key, ev);
-        }
+        const s = best.get(key), evTs = ev.created_at || 0, sTs = s ? (s.created_at || 0) : -Infinity;
+        if (!s || evTs > sTs || (evTs === sTs && String(ev.id || '').toLowerCase() < String(s.id || '').toLowerCase())) best.set(key, ev);
     }
-    const out = [];
-    const emitted = new Set();
     for (const ev of events || []) {
         if (!ev) continue;
         const key = replaceableKey(ev);
-        if (key === null) { out.push(ev); continue; }
-        if (!emitted.has(key) && best.get(key) === ev) { out.push(ev); emitted.add(key); }
+        if (key === null) out.push(ev);
+        else if (!emitted.has(key) && best.get(key) === ev) { out.push(ev); emitted.add(key); }
     }
     return out;
 }
@@ -133,6 +133,7 @@ function dedupeReplaceableDeterministic(events) {
  */
 export function isSafeForLiveDiscovery(rawUrl, userBlocklist = [], _depth = 0) {
     if (typeof rawUrl !== 'string' || !rawUrl) return false;
+    if (!isValidDiscoveryBlocklist(userBlocklist)) return false;
     let u;
     try { u = new URL(rawUrl); } catch (_) { return false; }
     if (u.protocol !== 'https:') return false;
@@ -161,11 +162,15 @@ export function isSafeForLiveDiscovery(rawUrl, userBlocklist = [], _depth = 0) {
 /** Validate base URL, canonicalHref, and raw aliases before expansion; re-validate and strip embedded mirror fragments after. */
 export function safeLiveDiscoveryCandidates(url, userBlocklist = [], { canonicalHref = null, includeWwwToggle = true, rawAliases = [], extraCandidates = [] } = {}) {
     if (!isSafeForLiveDiscovery(url, userBlocklist)) return [];
-    let safeCanonical = null;
+    let safeCanonical = null, cleanedCanonical = null;
     if (typeof canonicalHref === 'string' && canonicalHref) {
         try {
-            const resolved = new URL(canonicalHref, url).href;
-            if (isSafeForLiveDiscovery(resolved, userBlocklist)) safeCanonical = resolved;
+            const base = new URL(url), rel = new URL(canonicalHref, base.href);
+            if (isSafeForLiveDiscovery(rel.href, userBlocklist)) {
+                const cleaned = mirrorDiscoverySource(rel.href);
+                if (cleaned === rel.href) safeCanonical = rel.href;
+                else if (base.hostname.toLowerCase().replace(/^www\./, '') === rel.hostname.toLowerCase().replace(/^www\./, '')) cleanedCanonical = cleaned;
+            }
         } catch (_) { /* ignore */ }
     }
     const out = new Set();
@@ -173,18 +178,17 @@ export function safeLiveDiscoveryCandidates(url, userBlocklist = [], { canonical
         if (!isSafeForLiveDiscovery(raw, userBlocklist)) return;
         const source = mirrorDiscoverySource(raw);
         if (source !== raw) return collect(source, true);
-        if (expand) {
-            for (const cand of discoveryUrlCandidates(raw, { canonicalHref: canonical, includeWwwToggle })) collect(cand);
-        } else {
-            out.add(raw);
-        }
+        if (expand) for (const cand of discoveryUrlCandidates(raw, { canonicalHref: canonical, includeWwwToggle })) collect(cand);
+        else out.add(raw);
     };
     collect(url, true, safeCanonical);
+    if (cleanedCanonical) collect(cleanedCanonical, true);
     for (const alias of Array.isArray(rawAliases) ? rawAliases : []) collect(alias, true);
     for (const extra of Array.isArray(extraCandidates) ? extraCandidates : []) {
         if (!isSafeForLiveDiscovery(extra, userBlocklist)) continue;
-        collect(exactWebDiscoveryKey(extra));
-        collect(discoveryUrlKey(extra));
+        const src = mirrorDiscoverySource(extra);
+        collect(exactWebDiscoveryKey(src));
+        collect(discoveryUrlKey(src));
     }
     return [...out];
 }
@@ -198,8 +202,7 @@ export function safeLiveDiscoveryCandidates(url, userBlocklist = [], { canonical
  * and `#i` (NIP-73 normalized URL identifier).
  */
 export function buildUrlLookupFilters(urlCandidates, { authors = null, limit = 150 } = {}) {
-    const rUrls = [];
-    const iUrls = [];
+    const rUrls = [], iUrls = [];
     for (const raw of urlCandidates || []) {
         if (typeof raw !== 'string' || !raw) continue;
         if (!rUrls.includes(raw)) rUrls.push(raw);
@@ -221,11 +224,9 @@ export function buildUrlLookupFilters(urlCandidates, { authors = null, limit = 1
     return filters;
 }
 
-export function isSyntheticArticleEvent(ev) {
-    return Array.isArray(ev && ev.tags) && ev.tags.some(
-        (t) => Array.isArray(t) && t[0] === 't' && (t[1] === CASE_BRIEF_MARKER || t[1] === ENTITY_PAGE_MARKER)
-    );
-}
+export const isSyntheticArticleEvent = (ev) => Array.isArray(ev?.tags) && ev.tags.some(
+    (t) => Array.isArray(t) && t[0] === 't' && (t[1] === CASE_BRIEF_MARKER || t[1] === ENTITY_PAGE_MARKER)
+);
 
 /** True iff `ev` is a non-synthetic `30023` capture whose own web identity matches `urlSet`. */
 export function isArticleSnapshotOfUrls(ev, urlSet) {
