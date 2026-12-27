@@ -130,3 +130,49 @@ test('pre-sort discovery targets stay synchronized with url_aliases across mirro
     await recordAlias(local, MIRROR);
     assert.deepEqual((await loadDiscoveryAliasMap())[local], { for: legacyDirty, url: '' });
 });
+
+test('alias observations queued in one page preserve both records and both clean targets', async () => {
+    resetState();
+    const urls = ['https://library.example/a', 'https://library.example/b'];
+    const target = 'https://archive.ph/newest/' + ORIGINAL + '?z=9&a=1%23:~:text=SELECTED';
+    assert.deepEqual(await Promise.all(urls.map((u) => recordAlias(u, target))), [true, true]);
+    const aliases = await loadAliasMap(), hints = await loadDiscoveryAliasMap();
+    for (const u of urls) {
+        assert.equal(aliases[u], Utils.normalizeUrl(target));
+        assert.equal(hints[u].url, ORIGINAL + '?a=1&z=9');
+    }
+});
+
+test('one failed storage write leaves the last valid alias and discovery target intact', async (t) => {
+    resetState();
+    await recordAlias(MIRROR, ORIGINAL);
+    const before = [..._stateStore];
+    const store = globalThis.chrome.storage.local;
+    const write = store.set;
+    const intercepted = t.mock.method(store, 'set', (values, cb) => {
+        if (!('url_discovery_aliases' in values)) return write(values, cb);
+        globalThis.chrome.runtime = { lastError: { message: 'simulated quota error' } };
+        try { cb(); } finally { delete globalThis.chrome.runtime; }
+    });
+    assert.equal(await recordAlias(MIRROR, ORIGINAL + '?z=9%23:~:text=S'), false);
+    assert.deepEqual([..._stateStore], before);
+    intercepted.mock.restore();
+    assert.equal(await recordAlias(MIRROR, ORIGINAL + '?v=2'), true);
+    assert.equal(await resolveAlias(MIRROR), ORIGINAL + '?v=2');
+});
+
+test('a failed map read aborts the write without dropping earlier captures', async (t) => {
+    resetState();
+    await recordAlias(MIRROR, ORIGINAL);
+    const before = [..._stateStore], store = globalThis.chrome.storage.local, read = store.get;
+    for (const failed of ['url_aliases', 'url_discovery_aliases']) {
+        const intercept = t.mock.method(store, 'get', (keys, cb) => {
+            if (!keys.includes(failed)) return read(keys, cb);
+            globalThis.chrome.runtime = { lastError: { message: 'simulated read error' } };
+            try { cb(); } finally { delete globalThis.chrome.runtime; }
+        });
+        await assert.rejects(recordAlias(MIRROR2, ORIGINAL), /read failed/);
+        intercept.mock.restore();
+        assert.deepEqual([..._stateStore], before);
+    }
+});

@@ -261,7 +261,14 @@ export function extractRawMirrorTarget(url) {
     if (!rule) return null;
     const target = rule.extract(url);
     let hasWrapperPath = target !== null;
-    if (!hasWrapperPath) { try { const p = new URL(url).pathname; hasWrapperPath = rule.name === '12ft' ? (p === '/proxy' || p.length > 1) : !!(WRAPPER_PATH_RE[rule.name]?.test(p)); } catch (_) { hasWrapperPath = true; } }
+    if (!hasWrapperPath) {
+        try {
+            const p = new URL(url).pathname;
+            hasWrapperPath = rule.name === '12ft'
+                ? (p === '/proxy' || p.length > 1)
+                : !!(WRAPPER_PATH_RE[rule.name]?.test(p));
+        } catch (_) { hasWrapperPath = true; }
+    }
     return { family: rule.name, target, hasWrapperPath };
 }
 
@@ -278,8 +285,13 @@ export function stripMirrorDirective(inner, sorted = false) {
     if (!m) return h === -1 ? null : base;
     const q = base.indexOf('?'), tail = base.slice(m.index + m[0].length);
     if (sorted && q !== -1 && m.index > q) return '';
-    let dt = tail; try { dt = decodeURIComponent(tail); } catch (_) { /* keep raw */ }
-    return (q !== -1 && m.index > q && tail.startsWith('&') && !/(?:^|&)text=/i.test(dt)) ? base.slice(0, m.index) + tail : base.slice(0, m.index);
+    // Decode keys separately so an unrelated bad escape cannot hide a text key.
+    const hasText = tail.split('&').some((part) => {
+        try { return /^text=/i.test(decodeURIComponent(part)); }
+        catch (_) { return /^text$/i.test(new URLSearchParams(part).keys().next().value); }
+    });
+    if (q === -1 || m.index < q || !tail.startsWith('&') || hasText) return base.slice(0, m.index);
+    return EMBEDDED_DIR_RE.test(tail) ? '' : base.slice(0, m.index) + tail;
 }
 
 /** Clean mirror wrappers carrying fragments/directives before normalization; returns '' if sorted query is ambiguous. */
@@ -294,6 +306,26 @@ export function mirrorDiscoverySource(rawUrl, sorted = false) {
         if (s !== null) hasFragment = true;
     }
     return hasFragment ? (stripMirrorDirective(inner, sorted) ?? inner) : rawUrl;
+}
+
+// A saved discovery hint may remove a directive and its tail. It cannot
+// substitute another resource or introduce fields from outside the original.
+export function matchesDiscoverySource(raw, clean) {
+    if (typeof clean !== 'string' || !clean || stripMirrorDirective(clean, true) !== null) return false;
+    const inner = extractRawMirrorTarget(raw) ? resolveUrlIdentityFromUrl(raw)?.original : raw;
+    if (!inner || stripMirrorDirective(inner, true) === null) return false;
+    const allowed = normalize(inner.split('#')[0].replace(EMBEDDED_DIR_RE, ''));
+    const [base, query = ''] = allowed.split('?');
+    const [target, kept = ''] = clean.split('?');
+    if (target !== base || clean !== normalize(clean)) return false;
+    const fields = query.split('&');
+    let pos = 0;
+    for (const field of kept ? kept.split('&') : []) {
+        const match = fields.indexOf(field, pos);
+        if (match < 0) return false;
+        pos = match + 1;
+    }
+    return true;
 }
 
 /**

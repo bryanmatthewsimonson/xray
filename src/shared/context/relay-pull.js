@@ -18,7 +18,7 @@
 
 import { replaceableKey } from '../nostr-events.js';
 import { widenRelays } from '../network-feed.js';
-import { extractRawMirrorTarget, decodeEmbeddedMirrorTarget, stripMirrorDirective, mirrorDiscoverySource } from '../url-identity.js';
+import { extractRawMirrorTarget, decodeEmbeddedMirrorTarget, stripMirrorDirective, mirrorDiscoverySource, matchesDiscoverySource } from '../url-identity.js';
 import { CASE_BRIEF_MARKER } from '../corpus-publish.js';
 import { ENTITY_PAGE_MARKER } from '../entity-page-publish.js';
 import { exactWebDiscoveryKey, discoveryUrlKey, discoveryUrlCandidates, eventMatchesPageUrls } from './anchor-resolve.js';
@@ -157,11 +157,20 @@ export function safeLiveDiscoveryCandidates(url, userBlocklist = [], { canonical
     for (const entry of Array.isArray(rawAliases) ? rawAliases : []) {
         const persisted = !!(entry && typeof entry === 'object'), raw = persisted ? entry.raw : entry;
         if (typeof raw !== 'string' || !isSafeForLiveDiscovery(raw, userBlocklist)) continue;
-        if (persisted && entry.clean !== null) { if (entry.clean && stripMirrorDirective(entry.clean, true) === null) collect(entry.clean, true); continue; }
+        if (persisted && entry.clean !== null) {
+            if (entry.literal && !urlIsMirror && !extractRawMirrorTarget(raw) && entry.clean === raw) {
+                collect(raw, true);
+            } else if (extractRawMirrorTarget(raw) || (extractRawMirrorTarget(entry.via) && isSafeForLiveDiscovery(entry.via, userBlocklist))) {
+                if (matchesDiscoverySource(raw, entry.clean)) collect(entry.clean, true);
+            }
+            continue;
+        }
         const src = mirrorDiscoverySource(raw, persisted);
         if (!src) continue;
         if (src !== raw) { collect(src, true); continue; }
-        const stripped = urlIsMirror ? stripMirrorDirective(raw, persisted) : null;
+        // A flattened mirror may now sit behind a non-mirror page. Without
+        // evidence of a literal, never forward a directive-shaped terminal.
+        const stripped = (persisted || urlIsMirror) ? stripMirrorDirective(raw, persisted) : null;
         if (stripped !== null) { if (stripped) collect(stripped, true); continue; }
         collect(raw, true);
     }

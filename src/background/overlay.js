@@ -176,8 +176,12 @@ function addExpandedAuthor(canonicalUrl, pubkey) {
     }
 }
 
-function hostOf(rawUrl) {
-    try { return new URL(rawUrl).hostname.toLowerCase(); } catch (_) { return ''; }
+function siteIsMuted(list, url) {
+    // An absent preference is an empty list. An unreadable one cannot
+    // authorize automatic traffic, even when discovery is enabled.
+    const host = new URL(url).hostname.toLowerCase().replace(/\.+$/, '');
+    return !Array.isArray(list) || list.some(entry =>
+        typeof entry !== 'string' || !entry.trim() || entry.trim().toLowerCase().replace(/\.+$/, '') === host);
 }
 
 function validUrl(u) {
@@ -302,10 +306,7 @@ const defaultIo = {
     runtimeId: () => (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id) || '',
     loadFlags,
     isEnabled,
-    readSiteOff: async () => {
-        const list = await Storage.get(SITE_OFF_KEY, []);
-        return Array.isArray(list) ? list : [];
-    },
+    readSiteOff: () => safeCall(() => Storage.getStrict(SITE_OFF_KEY, []), null),
     readDiscoveryBlocklist: () => Storage.getStrict(DISCOVERY_BLOCKLIST_KEY, []),
     getArticle,
     loadAliasMap,
@@ -399,8 +400,11 @@ async function resolveArchived(url, io) {
         if (resolved && !expanded.includes(resolved)) expanded.push(resolved);
         if (resolved && resolved !== c && !candidates.includes(resolved) && !seenAliases.has(resolved)) {
             seenAliases.add(resolved);
-            const d = discMap && discMap[c];
-            rawAliases.push({ raw: resolved, clean: (d && d.for === resolved && typeof d.url === 'string') ? d.url : null });
+            const d = discMap?.[c];
+            const bound = d?.for === resolved && typeof d.url === 'string';
+            rawAliases.push(bound
+                ? { raw: resolved, clean: d.url, via: d.via, literal: d.literal === true }
+                : { raw: resolved, clean: null });
         }
     }
 
@@ -678,8 +682,13 @@ async function handleLookup(message, sender, io) {
         return { ok: true, items: [], summary: null, disabled: true };
     }
     const siteOff = await io.readSiteOff();
-    const isHiddenOnSite = Array.isArray(siteOff) && siteOff.includes(hostOf(message.url));
-    const { projection } = await assemble(message.url, io, { allowTier2AutoPull: !isHiddenOnSite });
+    const isHiddenOnSite = siteIsMuted(siteOff, message.url);
+    // A stale navigation can still get a local summary. A live query belongs
+    // only to the page the content script is currently attached to.
+    const tabUrl = sender?.tab?.url;
+    const current = sender?.id === io.runtimeId() && validUrl(tabUrl)
+        && tabUrl.split('#')[0] === message.url.split('#')[0];
+    const { projection } = await assemble(message.url, io, { allowTier2AutoPull: current && !isHiddenOnSite });
     const summary = toLookupSummary(projection);
 
     // Toolbar badge ("The Doorbell") stays informative even if in-page highlights are muted on this host!
@@ -988,7 +997,7 @@ export async function handleOverlayMessage(message, sender, io = defaultIo) {
                 if (!io.isEnabled('inlineOverlay')) return DISABLED;
                 if (sender.tab) {
                     const off = await io.readSiteOff();
-                    if (Array.isArray(off) && off.includes(hostOf(message.url))) return DISABLED;
+                    if (siteIsMuted(off, message.url)) return DISABLED;
                 }
                 if (message.type === 'xray:overlay:card') return await handleCard(message, io);
                 if (message.type === 'xray:overlay:pull') return await handlePull(message, sender, io);

@@ -32,19 +32,37 @@ function norm(url) {
     catch (_) { return ''; }
 }
 
-function deriveDiscoveryEntry(aliasUrl, originalUrl, original, terminal, disc, mirrorHint) {
-    if (terminal !== original) {
-        if (disc[original]?.for === terminal && typeof disc[original].url === 'string') return disc[original];
-        const s = extractRawMirrorTarget(originalUrl) !== null ? stripMirrorDirective(terminal, true) : null;
-        return s !== null ? { for: terminal, url: s ? norm(s) : '' } : null;
+// A direct literal path and a mirror-derived URL can normalize to identical
+// strings. Keep the distinction at observation time. Never infer "literal"
+// from the absence of the derived store (merge, old install, failed read).
+function discoveryEntry(aliasUrl, originalUrl, terminal, disc, hint, previous) {
+    const original = norm(originalUrl);
+    if (original !== terminal) {
+        if (disc[original]?.for === terminal) return disc[original];
+        const stripped = stripMirrorDirective(terminal, true);
+        return stripped === null ? null : { for: terminal, url: '' };
     }
-    const fromOrig = mirrorDiscoverySource(originalUrl);
-    if (fromOrig !== originalUrl) return mirrorDiscoverySource(original, true) !== original ? { for: terminal, url: norm(fromOrig) } : null;
-    for (const hint of [mirrorHint, aliasUrl]) {
-        const fromHint = (typeof hint === 'string' && hint) ? mirrorDiscoverySource(hint) : hint;
-        if (fromHint && fromHint !== hint && resolveUrlIdentityFromUrl(hint)?.original === original && stripMirrorDirective(original, true) !== null) return { for: terminal, url: norm(fromHint) };
+    const source = mirrorDiscoverySource(originalUrl);
+    if (source !== originalUrl) {
+        if (mirrorDiscoverySource(original, true) === original) return null;
+        return { for: terminal, url: norm(source) };
     }
-    return null;
+    if (stripMirrorDirective(terminal, true) === null) return null;
+    const mirror = extractRawMirrorTarget(aliasUrl);
+    if (mirror) {
+        // A structural tab is authoritative. A short code needs a verified
+        // long canonical, which Reader may no longer have on a later open.
+        const raw = mirror.target ? aliasUrl : hint;
+        if (raw && resolveUrlIdentityFromUrl(raw)?.original === terminal) {
+            const clean = mirrorDiscoverySource(raw);
+            if (clean !== raw) return { for: terminal, url: norm(clean), via: new URL(aliasUrl).origin };
+        }
+        if (previous?.via) return previous;
+        const stripped = stripMirrorDirective(terminal, true);
+        return { for: terminal, url: norm(stripped), via: new URL(aliasUrl).origin };
+    }
+    if (previous) return previous;
+    return { for: terminal, url: terminal, literal: true };
 }
 
 /**
@@ -71,7 +89,10 @@ export async function loadAliasMap() {
     return (map && typeof map === 'object') ? map : {};
 }
 
-export const loadDiscoveryAliasMap = async () => { const m = await Storage.get(DISCOVERY_KEY, {}); return (m && typeof m === 'object' && !Array.isArray(m)) ? m : {}; };
+export async function loadDiscoveryAliasMap() {
+    const m = await Storage.get(DISCOVERY_KEY, {});
+    return m && typeof m === 'object' && !Array.isArray(m) ? m : {};
+}
 
 /**
  * Resolve one URL through the alias map. Idempotent: a URL with no
@@ -89,25 +110,46 @@ export async function resolveAlias(url) {
  * entries pointing at the new alias are re-pointed, so lookups stay
  * one hop and cycles cannot form incrementally.
  */
-export async function recordAlias(aliasUrl, originalUrl, mirrorHint = null) {
+let writes = Promise.resolve();
+export function recordAlias(aliasUrl, originalUrl, mirrorHint = null) {
+    // Reader can observe multiple aliases without awaiting the first write.
+    const run = writes.then(() => updateAliases(aliasUrl, originalUrl, mirrorHint));
+    writes = run.catch(() => false);
+    return run;
+}
+
+async function updateAliases(aliasUrl, originalUrl, mirrorHint) {
     const alias = norm(aliasUrl);
     const original = norm(originalUrl);
     if (!alias || !original || alias === original) return false;
 
-    const [map, disc] = await Promise.all([loadAliasMap(), loadDiscoveryAliasMap()]);
+    const [map, disc] = await Promise.all([Storage.getStrict(KEY, {}), Storage.getStrict(DISCOVERY_KEY, {})]);
+    if (![map, disc].every((m) => m && typeof m === 'object' && !Array.isArray(m))) return false;
     const terminal = resolveWithMap(map, original);
-    if (terminal === alias) return false;   // A→B when B→…→A — refuse
-
-    const discEntry = deriveDiscoveryEntry(aliasUrl, originalUrl, original, terminal, disc, mirrorHint), sameMap = map[alias] === terminal;
-    const sameDisc = discEntry ? (disc[alias]?.for === terminal && disc[alias]?.url === discEntry.url) : !(alias in disc);
-    if (sameMap && sameDisc) return true;   // already known
-
-    map[alias] = terminal;
-    const touched = [alias];
-    for (const [k, v] of Object.entries(map)) { if (v === alias) { map[k] = terminal; touched.push(k); } }   // keep the map flat
-    let discDirty = false;
-    for (const k of touched) { if (discEntry) { disc[k] = discEntry; discDirty = true; } else if (k in disc) { delete disc[k]; discDirty = true; } }
-    for (const k of Object.keys(disc)) { if (map[k] !== disc[k]?.for) { delete disc[k]; discDirty = true; } }
-    await Promise.all([...(sameMap ? [] : [Storage.set(KEY, map)]), ...(discDirty ? [Storage.set(DISCOVERY_KEY, disc)] : [])]);
-    return true;
+    if (typeof terminal !== 'string' || terminal === alias) return false;
+    const same = map[alias] === terminal;
+    // A Reader replay of a normalized pair adds no ordering or provenance.
+    // In particular, never promote a restored, flattened alias to a literal.
+    if (same && !mirrorHint && originalUrl === terminal) return true;
+    const previous = same && disc[alias]?.for === terminal ? disc[alias] : null;
+    const entry = discoveryEntry(aliasUrl, originalUrl, terminal, disc, mirrorHint, previous);
+    let changed = false;
+    function point(k) {
+        map[k] = terminal;
+        if (entry) {
+            if (JSON.stringify(disc[k]) === JSON.stringify(entry)) return;
+            disc[k] = entry;
+        } else if (Object.hasOwn(disc, k)) delete disc[k];
+        else return;
+        changed = true;
+    }
+    point(alias);
+    for (const [k, v] of Object.entries(map)) {
+        if (v === alias) point(k);
+    }
+    for (const k of Object.keys(disc)) {
+        if (map[k] !== disc[k]?.for) { delete disc[k]; changed = true; }
+    }
+    if (!changed && same) return true;
+    return Storage.setMany(changed ? { [KEY]: map, [DISCOVERY_KEY]: disc } : { [KEY]: map });
 }
