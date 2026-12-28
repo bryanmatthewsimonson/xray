@@ -49,8 +49,10 @@ import { canonicalUrlCandidates, discoveryUrlCandidates } from '../shared/contex
 import { resolveItemMediaTime } from '../shared/context/media-time.js';
 import { buildPageContext } from '../shared/context/projection.js';
 import { toLookupItems, toLookupSummary, sanitizeAnchor } from '../shared/context/lookup-strip.js';
+import { readDoiHint, pageDoi, circleDoi, pullDoi } from './overlay-doi.js';
 import {
     queryCircleForUrl,
+    queryCircleForDoi,
     syncCircleIndex,
     getCircleMeta,
     upsertCircleEvents
@@ -347,6 +349,7 @@ const defaultIo = {
     isEnabled,
     readSiteOff: () => safeCall(() => Storage.getStrict(SITE_OFF_KEY, []), null),
     readDiscoveryBlocklist: () => Storage.getStrict(DISCOVERY_BLOCKLIST_KEY, []),
+    readDoi: (sender, url) => readDoiHint(sender, url, OVERLAY_FOCUS_KEY),
     getArticle,
     loadAliasMap,
     loadDiscoveryAliasMap,
@@ -379,6 +382,7 @@ const defaultIo = {
     },
     circle: {
         queryForUrl: queryCircleForUrl,
+        queryForDoi: queryCircleForDoi,
         sync: syncCircleIndex,
         meta: getCircleMeta,
         upsert: upsertCircleEvents
@@ -530,7 +534,7 @@ async function maybeTriggerBackgroundCircleSync(io) {
     } catch (_) { /* best-effort */ }
 }
 
-async function assemble(url, io, { allowTier2AutoPull = false, transientOutage = null } = {}) {
+async function assemble(url, io, { allowTier2AutoPull = false, transientOutage = null, doiHint } = {}) {
     const { url: canonical, candidates, rawAliases, article, articleHash, priorHashes, aliasMap } = await resolveArchived(url, io);
     const allKnownHashes = [
         ...(articleHash ? [articleHash] : []),
@@ -599,6 +603,7 @@ async function assemble(url, io, { allowTier2AutoPull = false, transientOutage =
     }
 
     // Foreign NOSTR rings (only when `networkOverlay` is enabled)
+    let doi = null;
     let foreign = {
         circleEvents: [],
         networkEvents: [],
@@ -621,6 +626,8 @@ async function assemble(url, io, { allowTier2AutoPull = false, transientOutage =
         ]);
 
         // Tier 0: Zero-leak local Circle Index lookup (<5 ms)
+        const key = pageDoi(url, article, doiHint);
+        if (key) doi = await safeCall(() => circleDoi(io, key, discoveryCandidates, followSet), { key, editions: [] });
         const circleHit = await safeCall(
             () => io.circle.queryForUrl(discoveryCandidates, allKnownHashes),
             { events: [], profiles: {} }
@@ -711,6 +718,11 @@ async function assemble(url, io, { allowTier2AutoPull = false, transientOutage =
         resolveTime: resolveItemMediaTime
     });
 
+    if (doi) {
+        projection.pageContext.doi = doi;
+        projection.counts.pageContextCount += doi.editions.length;
+        projection.absence.circleCount += doi.editions.length;
+    }
     return { canonical, candidates, article, projection };
 }
 
@@ -732,7 +744,10 @@ async function handleLookup(message, sender, io) {
     const tabUrl = sender?.tab?.url;
     const current = sender?.id === io.runtimeId() && validUrl(tabUrl)
         && tabUrl.split('#')[0] === message.url.split('#')[0];
-    const { projection } = await assemble(message.url, io, { allowTier2AutoPull: current && !isHiddenOnSite });
+    const { projection } = await assemble(message.url, io, {
+        doiHint: current && !isHiddenOnSite && !sender.frameId ? message.doiHint : null,
+        allowTier2AutoPull: current && !isHiddenOnSite
+    });
     const summary = toLookupSummary(projection);
 
     // Toolbar badge ("The Doorbell") stays informative even if in-page highlights are muted on this host!
@@ -747,14 +762,15 @@ async function handleLookup(message, sender, io) {
     };
 }
 
-async function handleCard(message, io) {
+async function handleCard(message, sender, io) {
     const ids = message.itemIds;
     if (ids !== undefined && ids !== null) {
         if (!Array.isArray(ids) || ids.length > MAX_ITEM_IDS || !ids.every((i) => typeof i === 'string' && i.length <= MAX_ITEM_ID_CHARS)) {
             return BAD;
         }
     }
-    const { projection } = await assemble(message.url, io);
+    const doiHint = io.isEnabled('networkOverlay') ? await io.readDoi?.(sender, message.url) : null;
+    const { projection } = await assemble(message.url, io, { doiHint });
     const want = Array.isArray(ids) && ids.length > 0 ? new Set(ids) : null;
     const filtered = want
         ? projection.items.filter((it) => want.has(it.id))
@@ -776,8 +792,14 @@ async function handleCard(message, io) {
 async function handlePull(message, sender, io) {
     if (!io.isEnabled('networkOverlay')) return DISABLED;
     const ring = message.ring === 'everyone' ? 'everyone' : 'network';
-    const { url: canonical, candidates, articleHash, priorHashes, aliasMap } = await resolveArchived(message.url, io);
+    const archived = await resolveArchived(message.url, io);
+    const { url: canonical, candidates, articleHash, priorHashes, aliasMap } = archived;
     const discoveryCandidates = buildDiscoveryCandidates(message.url, candidates, aliasMap);
+    const doiHint = await io.readDoi?.(sender, message.url);
+    if ('doi' in message) {
+        if (siteIsMuted(await io.readSiteOff(), message.url)) return DISABLED;
+        return pullDoi(message, sender, io, archived, discoveryCandidates, doiHint);
+    }
     const knownHashes = [
         ...(articleHash ? [articleHash] : []),
         ...(priorHashes || [])
@@ -823,7 +845,7 @@ async function handlePull(message, sender, io) {
     };
     if (!totalOutage) setPullCache(canonical, next);
 
-    const { projection } = await assemble(message.url, io, { transientOutage: totalOutage ? { relaysFailed: pulled.relaysFailed } : null });
+    const { projection } = await assemble(message.url, io, { doiHint, transientOutage: totalOutage ? { relaysFailed: pulled.relaysFailed } : null });
     if (sender && sender.tab) io.setBadge(sender.tab.id, toLookupSummary(projection));
 
     return {
@@ -949,7 +971,7 @@ async function handleOpenInSidePanel(message, sender, io) {
         return BAD;
     }
     const opening = io.openSidePanel(tab);
-    await io.writeSidePanelFocus({ url: message.url, itemIds: ids.slice() });
+    await io.writeSidePanelFocus({ url: message.url, tabId: tab.id, itemIds: ids.slice() });
     const opened = await opening;
     return { ok: true, opened: !!opened };
 }
@@ -1045,7 +1067,7 @@ export async function handleOverlayMessage(message, sender, io = defaultIo) {
                     const off = await io.readSiteOff();
                     if (siteIsMuted(off, message.url)) return DISABLED;
                 }
-                if (message.type === 'xray:overlay:card') return await handleCard(message, io);
+                if (message.type === 'xray:overlay:card') return await handleCard(message, sender, io);
                 if (message.type === 'xray:overlay:pull') return await handlePull(message, sender, io);
                 if (message.type === 'xray:overlay:incorporate') return await handleIncorporate(message, io);
                 if (message.type === 'xray:overlay:note:save') return await handleNoteSave(message, io);

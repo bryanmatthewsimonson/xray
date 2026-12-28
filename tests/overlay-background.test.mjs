@@ -982,3 +982,86 @@ test('PR #2b P0/P1 (B1 + B4 + outage + sender-auth): Tier 2 lookup blocks unsafe
     );
     assert.equal(wwwSwap.ok, false, 'card senderAllowed must still reject www host swap');
 });
+
+const doiKey = 'doi:10.1234/example';
+const doiCard = { type: 'xray:overlay:card', url: PAGE_URL };
+const doiLookup = { type: 'xray:overlay:lookup', url: PAGE_URL, doiHint: doiKey };
+const doiPull = { type: 'xray:overlay:pull', url: PAGE_URL, doi: doiKey, ring: 'network' };
+const edition = (pubkey, key = doiKey) => ({
+    kind: 30023, id: pubkey, pubkey, content: 'Different text', created_at: 12,
+    tags: [['r', OTHER_URL], ['d', 'another-source'], ['i', key], ['title', 'Another edition'], ['x', 'd'.repeat(64)]]
+});
+
+test('DOI discovery is local by default and related hashes never seed passage or archive joins', async () => {
+    const calls = [];
+    const io = makeMockIo({ queryRelays: async f => { calls.push(f); return { events: [], relaysAnswered: 1 }; } });
+    io.readDoi = async () => doiKey;
+    io.circle.queryForDoi = async key => {
+        assert.equal(key, doiKey);
+        return [edition(PK_ALICE), edition(PK_STRANGER)];
+    };
+    const lookup = await handleOverlayMessage(doiLookup, contentSender(), io);
+    assert.equal(lookup.summary.doiEditions, 1);
+    assert.deepEqual(lookup.items, []);
+    for (const privateValue of [doiKey, PK_ALICE, OTHER_URL, 'Another edition', 'Different text']) {
+        assert.ok(!JSON.stringify(lookup).includes(privateValue));
+    }
+    const card = await handleOverlayMessage(doiCard, cardSender(), io);
+    assert.deepEqual(card.pageContext.doi.editions.map(e => e.url), [OTHER_URL]);
+    assert.equal(card.pageContext.doi.key, doiKey);
+    assert.ok(!card.stealthEdit?.snapshotHash);
+    assert.deepEqual(card.allItems, []);
+    assert.deepEqual(calls, []);
+    io._state.flags.liveUrlDiscovery = true;
+    await handleOverlayMessage(doiLookup, contentSender(), io);
+    await handleOverlayMessage({ type: doiPull.type, ring: 'everyone', url: PAGE_URL }, cardSender(), io);
+    assert.ok(calls.length >= 4);
+    assert.ok(!JSON.stringify(calls).includes(doiKey));
+    assert.ok(!JSON.stringify(calls).includes('d'.repeat(64)));
+});
+
+test('an explicit DOI pull uses one bounded article filter and rechecks the author and DOI locally', async () => {
+    const calls = [];
+    const io = makeMockIo({
+        article: { url: PAGE_URL, scholar: { doi: '10.1234/EXAMPLE' } },
+        queryRelays: async f => {
+            calls.push(f);
+            return { events: [edition(PK_ALICE), edition(PK_STRANGER), edition(PK_ALICE, 'doi:10.1234/no')],
+                relaysAnswered: 1, relaysFailed: 1 };
+        }
+    });
+    const result = await handleOverlayMessage(doiPull, cardSender(), io);
+    assert.deepEqual(calls, [{ kinds: [30023], '#i': [doiKey], authors: [PK_ALICE], limit: 50 }]);
+    assert.deepEqual(result.editions.map(e => e.pubkey), [PK_ALICE]);
+    assert.equal(result.relaysFailed, 1);
+    const everyone = await handleOverlayMessage({ ...doiPull, ring: 'everyone' }, sidepanelSender(), io);
+    assert.equal(everyone.editions.length, 2);
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].authors, undefined);
+    assert.deepEqual(io._state.upsertedCircle, []);
+    assert.equal((await handleOverlayMessage(doiCard, cardSender(), io)).absence.everyoneChecked, false);
+    io.relays.query = async () => ({ events: [], relaysAnswered: 0, relaysFailed: 2 });
+    assert.match((await handleOverlayMessage(doiPull, cardSender(), io)).error, /No relays answered/);
+});
+
+test('site data, stale tabs, disabled settings and conflicting identifiers cannot authorize DOI requests', async () => {
+    const calls = [];
+    const queryRelays = async f => { calls.push(f); return { relaysAnswered: 1, events: [] }; };
+    const article = { url: PAGE_URL, scholar: { doi: '10.1234/example' } };
+    const io = makeMockIo({ article, queryRelays });
+    for (const sender of [contentSender(), cardSender(OTHER_URL)]) {
+        assert.equal((await handleOverlayMessage(doiPull, sender, io)).ok, false);
+    }
+    for (const overrides of [{ flags: { networkOverlay: false } }, { flags: { inlineOverlay: false } },
+        { blocklist: ['example.com'] }, { siteOff: ['example.com'] }, { article: null }]) {
+        assert.equal((await handleOverlayMessage(doiPull, cardSender(), makeMockIo({ article, queryRelays, ...overrides }))).ok, false);
+    }
+    for (const doi of ['doi:10.1234/other', '', ['x'], 'doi:10.1234/example?secret']) {
+        assert.equal((await handleOverlayMessage({ ...doiPull, doi }, cardSender(), io)).ok, false);
+    }
+    io.readDoi = async () => 'doi:10.1234/conflict';
+    await handleOverlayMessage({ ...doiLookup, doiHint: 'doi:10.1234/conflict' }, contentSender(), io);
+    assert.equal((await handleOverlayMessage(doiCard, cardSender(), io)).pageContext.doi, undefined);
+    assert.equal((await handleOverlayMessage(doiPull, cardSender(), io)).ok, false);
+    assert.deepEqual(calls, []);
+});

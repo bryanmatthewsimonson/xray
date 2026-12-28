@@ -18,9 +18,10 @@ import { dedupeReplaceable } from '../nostr-events.js';
 import { widenRelays } from '../network-feed.js';
 import { exactWebDiscoveryKey, discoveryUrlKey, discoveryUrlCandidates, resolveEventWebIdentity, eventMatchesPageUrls } from './anchor-resolve.js';
 import { isArticleSnapshotOfUrls, isSyntheticArticleEvent } from './relay-pull.js';
+import { articleDoi } from './doi.js';
 
 export const CONTEXT_INDEX_DB = 'xray-context-index';
-export const CONTEXT_INDEX_DB_VERSION = 2;
+export const CONTEXT_INDEX_DB_VERSION = 3;
 const DB_VERSION = CONTEXT_INDEX_DB_VERSION;
 const EVENTS_STORE = 'events';
 const PROFILES_STORE = 'profiles';
@@ -84,6 +85,20 @@ export function openContextIndexDb() {
                 // Purge v1 rows that indexed outbound citation r tags and
                 // conflicting web i tags; backfill cleanly on next author sync.
                 tx.objectStore(EVENTS_STORE).clear();
+            }
+            // Backfill the derived key on v2 snapshots in the upgrade
+            // transaction. Preserve the sync cursor and all offline data.
+            const events = tx.objectStore(EVENTS_STORE);
+            events.createIndex('byDoi', 'doi');
+            if (event.oldVersion === 2) {
+                const scan = events.openCursor();
+                scan.onsuccess = () => {
+                    const cursor = scan.result;
+                    if (!cursor) return;
+                    const row = cursor.value, doi = articleDoi(row.event);
+                    if (doi) cursor.update({ ...row, doi });
+                    cursor.continue();
+                };
             }
             if (!db.objectStoreNames.contains(PROFILES_STORE)) {
                 db.createObjectStore(PROFILES_STORE, { keyPath: 'pubkey' });
@@ -183,6 +198,7 @@ export function indexRowForEvent(ev) {
         pubkey: pk,
         created_at: ev.created_at || 0,
         urls: [...urlSet],
+        doi: articleDoi(ev),
         hashes: [...hashSet],
         coords: [...coordSet],
         entities: [...entitySet],
@@ -193,6 +209,14 @@ export function indexRowForEvent(ev) {
 // ------------------------------------------------------------------
 // Write & read API
 // ------------------------------------------------------------------
+
+// Never feed another edition into queryCircleForUrl's graph traversal.
+export async function queryCircleForDoi(key) {
+    if (!key) return [];
+    const db = await openContextIndexDb();
+    const store = db.transaction(EVENTS_STORE).objectStore(EVENTS_STORE);
+    return (await req(store.index('byDoi').getAll(key, 50))).map(row => row.event);
+}
 
 /**
  * Upsert verified events into the Circle Context Index (newer replaces older

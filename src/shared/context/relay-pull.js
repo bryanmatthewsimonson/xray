@@ -86,7 +86,7 @@ function normalizeBlocklistHost(raw) {
 
 export const isValidDiscoveryBlocklist = (list) => Array.isArray(list) && list.every((e) => !!normalizeBlocklistHost(e));
 
-function dedupeReplaceableDeterministic(events) {
+export function dedupeReplaceableDeterministic(events) {
     const best = new Map(), out = [], emitted = new Set();
     for (const ev of events || []) {
         const key = ev ? replaceableKey(ev) : null;

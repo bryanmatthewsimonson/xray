@@ -12,6 +12,7 @@
 
 import { Utils } from '../shared/utils.js';
 import { Storage } from '../shared/storage.js';
+import { documentDoi } from '../shared/platforms/scholar-meta.js';
 import {
     buildTextIndex,
     resolve,
@@ -175,6 +176,8 @@ export function buildChipLabel(summary, unlocatedCount = 0) {
     if (s.audits > 0) parts.push(`${s.audits} ${s.audits === 1 ? 'audit' : 'audits'}`);
     if (s.responses > 0) parts.push(`${s.responses} ${s.responses === 1 ? 'rebuttal' : 'rebuttals'}`);
     if (s.notes > 0) parts.push(`${s.notes} ${s.notes === 1 ? 'note' : 'notes'}`);
+    if (s.doiEditions > 0) parts.push('Related editions');
+    if (!parts.length && s.canCheckDoi) return 'X-Ray · Check DOI';
     if (!parts.length && s.extractions > 0) parts.push(`${s.extractions} extracted`);
     if (unlocatedCount > 0) parts.push(`${unlocatedCount} unlocated`);
     if (!parts.length) {
@@ -505,7 +508,8 @@ export function startOverlay(env = {}) {
         if (!chromeApi || !chromeApi.runtime || typeof chromeApi.runtime.sendMessage !== 'function') return null;
         const once = () => new Promise((res) => {
             try {
-                chromeApi.runtime.sendMessage({ type: 'xray:overlay:lookup', url }, (resp) => {
+                const doiHint = documentDoi(doc);
+                chromeApi.runtime.sendMessage({ type: 'xray:overlay:lookup', url, doiHint }, (resp) => {
                     if (chromeApi.runtime && chromeApi.runtime.lastError) return res(null);
                     res(resp || null);
                 });
@@ -581,7 +585,7 @@ export function startOverlay(env = {}) {
         summary = resp.summary || null;
 
         const hasAnything = items.length > 0
-            || (summary && (summary.pageContextCount > 0 || summary.hasBlossomArchive || summary.hasAnyRingBeyondMine));
+            || (summary && (summary.canCheckDoi || summary.pageContextCount > 0 || summary.hasBlossomArchive || summary.hasAnyRingBeyondMine));
         if (!hasAnything) return;
 
         const prefs = await readOverlayPrefs();

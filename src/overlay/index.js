@@ -8,6 +8,7 @@
 //   - Calls `markReady('overlay')` at boot so the browser smoke `pages` check passes.
 
 import { markReady } from '../shared/smoke-anchors.js';
+import { checkDoi } from './doi-search.js';
 import {
     renderCardsView,
     renderList,
@@ -275,6 +276,10 @@ async function onActionClick(ev) {
             return;
         }
         paint();
+        return;
+    }
+    if (action === 'check-doi') {
+        await checkDoi(state, state.url, btn.dataset.ring, paint);
         return;
     }
     if (action === 'pull') {

@@ -50,6 +50,7 @@ export const LANES = Object.freeze([
             'src/background/rag-handlers.js',
             'src/background/vault-handlers.js',
             'src/background/overlay.js',
+            'src/background/overlay-doi.js',
             'src/shared/llm-jobs.js',
             'src/shared/nostr-client.js',
             'src/shared/session-articles.js',
