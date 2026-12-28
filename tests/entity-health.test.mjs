@@ -54,6 +54,15 @@ test('health: name detector — containment + exact, within type only', () => {
     assert.equal(none.length, 0);
 });
 
+test('health: common words do not hide shorter names or create duplicate evidence', () => {
+    const rows = Array.from({length:1000},(_,i) => E(String(i),'Department of Transport '+i,'organization'));
+    rows.push(E('x','Transport 300','organization'),E('y','300 Transport','organization'));
+    const matches = nameClusterPairs(rows);
+    assert.equal(matches.length,3);
+    assert.equal(matches.filter(p => p.reason === 'exact-normalized').length,1);
+    assert.deepEqual(matches,nameClusterPairs(rows.reverse()));
+});
+
 test('health: shared-account detector — same platform identity, cross-key', () => {
     const accounts = {
         'youtube:UC123': { key: 'youtube:UC123', platform: 'youtube', stableId: 'UC123',

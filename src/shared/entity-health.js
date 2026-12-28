@@ -49,39 +49,38 @@ function makeUnionFind() {
 /**
  * (a) Name clusters: same type + normalized-name equality or
  * whole-token containment ("Mayor Elena Vargas" ⊇ "Elena Vargas") —
- * the disambiguation-word drift that mints duplicate ids. Bucketed by
- * shared first token to keep the pairwise pass off O(n²) registries.
+ * the disambiguation-word drift that mints duplicate ids.
  */
 export function nameClusterPairs(entities) {
     const rows = (Array.isArray(entities) ? entities : Object.values(entities || {}))
-        .filter((e) => e && e.id && e.name && e.type);
-    const buckets = new Map();   // token → rows (a row lands in every token bucket)
-    for (const e of rows) {
-        for (const tok of nameTokens(e.name)) {
+        .filter((e) => e && e.id && e.name && e.type)
+        .map(e => ({ entity:e, tokens:nameTokens(e.name) }));
+    const buckets = new Map();
+    for (const row of rows) {
+        for (const tok of row.tokens) {
             if (!buckets.has(tok)) buckets.set(tok, []);
-            buckets.get(tok).push(e);
+            buckets.get(tok).push(row);
         }
     }
-    const out = new Map();       // pairKey → pair (dedupe across buckets)
-    for (const group of buckets.values()) {
-        if (group.length < 2) continue;
-        for (let i = 0; i < group.length; i++) {
-            for (let j = i + 1; j < group.length; j++) {
-                const A = group[i], B = group[j];
-                if (A.id === B.id || A.type !== B.type) continue;
-                const key = pairKey(A.id, B.id);
-                if (out.has(key)) continue;
-                const ta = nameTokens(A.name), tb = nameTokens(B.name);
-                const aInB = [...ta].every((x) => tb.has(x));
-                const bInA = [...tb].every((x) => ta.has(x));
-                if (!aInB && !bInA) continue;
-                const [a, b] = [A, B].sort((x, y) => x.id < y.id ? -1 : 1);
-                out.set(key, {
-                    a: a.id, b: b.id, detector: 'name',
-                    reason: (aInB && bInA) ? 'exact-normalized' : 'token-containment',
-                    evidence: { name_a: a.name, name_b: b.name, type: a.type }
-                });
-            }
+    const out = new Map();
+    for (const {entity:A, tokens} of rows) {
+        // Every superset must include the rarest token too. Looking there
+        // avoids comparing every pair of names starting with e.g. "City of".
+        let candidates;
+        for (const tok of tokens) {
+            const group = buckets.get(tok);
+            if (!candidates || group.length < candidates.length) candidates = group;
+        }
+        for (const {entity:B, tokens:other} of candidates || []) {
+            if (A.id === B.id || A.type !== B.type || tokens.size > other.size) continue;
+            if (tokens.size === other.size && A.id > B.id) continue;
+            if (![...tokens].every(tok => other.has(tok))) continue;
+            const [a,b] = A.id < B.id ? [A,B] : [B,A];
+            out.set(pairKey(a.id,b.id), {
+                a: a.id, b: b.id, detector: 'name',
+                reason: tokens.size === other.size ? 'exact-normalized' : 'token-containment',
+                evidence: { name_a: a.name, name_b: b.name, type: a.type }
+            });
         }
     }
     return [...out.values()].sort((x, y) => (x.a + x.b) < (y.a + y.b) ? -1 : 1);
@@ -151,13 +150,14 @@ export function coMentionPairs(entities, articles) {
     for (const article of (Array.isArray(articles) ? articles : [])) {
         const refs = (article && Array.isArray(article.entities) ? article.entities : [])
             .filter((r) => r && r.entity_id && r.context && entIndex[r.entity_id]);
+        const tokens = refs.map(ref => nameTokens(ref.context));
         for (let i = 0; i < refs.length; i++) {
             for (let j = i + 1; j < refs.length; j++) {
                 const A = refs[i], B = refs[j];
                 if (A.entity_id === B.entity_id) continue;
                 const ea = entIndex[A.entity_id], eb = entIndex[B.entity_id];
                 if (ea.type !== eb.type) continue;
-                const ta = nameTokens(A.context), tb = nameTokens(B.context);
+                const ta = tokens[i], tb = tokens[j];
                 if (ta.size === 0 || tb.size === 0) continue;
                 const contained = [...ta].every((x) => tb.has(x)) || [...tb].every((x) => ta.has(x));
                 if (!contained) continue;
