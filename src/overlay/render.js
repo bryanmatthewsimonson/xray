@@ -425,7 +425,7 @@ export function renderAbsenceBanner(state) {
     }
     if ((ring === 'network' && !abs.networkChecked) || (ring === 'everyone' && !abs.everyoneChecked)) {
         return '<div class="xr-ov-banner xr-ov-banner--info">'
-            + `Relays have not been checked for this page yet. `
+            + `Relays have not been checked for this page’s URL yet. `
             + `<button type="button" class="xr-ov-btn xr-ov-btn--primary" data-xr-ov-action="pull" data-ring="${esc(ring)}">Check relays now</button>`
             + '</div>';
     }
@@ -596,6 +596,40 @@ export function renderCardsView(items, opts = {}) {
     return body || '<div class="xr-ov-banner">No matching notes found.</div>';
 }
 
+// DOI matches describe other records. Never attach their notes to this text.
+function renderDoiEditions(opts) {
+    const doi = opts.pageContext?.doi;
+    if (!doi || !opts.networkEnabled || opts.ring === 'mine') return '';
+    const search = doi.search?.ring === opts.ring ? doi.search : null;
+    const button = (ring, label) => '<button type="button" class="xr-ov-btn" data-xr-ov-action="check-doi"'
+        + ' data-ring="' + ring + '"' + (doi.search?.busy ? ' disabled' : '') + '>' + label + '</button>';
+    const rows = (entries, scope) => list(entries).map(e => {
+        const href = safeHref(e.url);
+        if (!href) return '';
+        return '<li><a class="xr-ov-link" target="_blank" rel="noopener noreferrer" href="' + esc(href) + '">'
+            + esc(e.title || href) + ' ↗</a><br><span class="xr-ov-muted">' + esc(new URL(href).host)
+            + ' · ' + scope + ' · <span title="' + esc(e.pubkey) + '">' + esc(e.pubkey.slice(0, 12)) + '…</span>'
+            + (e.hash ? ' · <span title="' + esc(e.hash) + '">Text ' + esc(e.hash.slice(0, 10)) + '…</span>' : '')
+            + '</span></li>';
+    }).join('');
+    const local = rows(doi.editions, 'Circle');
+    const seen = new Set(doi.editions.map(e => e.id).filter(Boolean));
+    const additional = list(search?.editions).filter(e => !seen.has(e.id));
+    const remote = rows(additional, RING_LABELS[opts.ring]);
+    const status = search?.busy ? 'Checking DOI…' : search?.error ? search.error
+        : search && !remote ? 'No other editions returned by responding relays.' : '';
+    return '<section class="xr-ov-banner" style="overflow-wrap:anywhere"><strong>Related editions</strong>'
+        + '<div>' + esc(doi.key) + '</div><p>These sources share a DOI. Text and annotations may differ.</p>'
+        + (local ? '<ul>' + local + '</ul>' : '')
+        + '<p>Search relays using this DOI. Relays can see which paper you’re checking.</p>'
+        + (opts.absence?.hasFollows ? button('network', 'Check people I follow') + ' ' : '')
+        + button('everyone', 'Check all authors')
+        + '<div role="status">' + esc(status) + (search?.failed ? ' Some relays didn’t answer.' : '') + '</div>'
+        + (remote ? '<details' + (opts.ring === 'network' ? ' open' : '') + '><summary>Relay results ('
+            + additional.length + ')</summary><ul>' + remote + '</ul></details>' : '')
+        + '</section>';
+}
+
 /**
  * Render the full Context Drawer (`mode === 'list'`) with Scope Rings,
  * family filter toggles, Omissions & Corpus Context, and all anchored/unlocated notes.
@@ -651,6 +685,7 @@ export function renderList(items, opts = {}) {
     else main = corpusHtml + chipHtml + cardsHtml;
 
     return renderScopeRings(opts)
+        + renderDoiEditions(opts)
         + renderStealthEditBanner(opts.stealthEdit, opts.liveTextSample)
         + renderAbsenceBanner(opts)
         + tabsHtml

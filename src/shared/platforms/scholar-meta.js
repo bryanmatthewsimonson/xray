@@ -13,6 +13,31 @@
 // getAttribute).
 
 const DOI_RE = /\b(10\.\d{4,9}\/[^\s"'<>]+)/;
+const DOI_FIELDS = ['citation_doi', 'dc.identifier', 'prism.doi', 'bepress_citation_doi'];
+
+// Discovery is stricter than capture. Accept a bounded whole identifier,
+// never a substring of prose, a reference list, or a URL with a query.
+export function discoveryDoi(value) {
+    if (typeof value !== 'string' || value.length > 256) return null;
+    const raw = value.trim().replace(/^(?:doi:\s*|https?:\/\/(?:dx\.)?doi\.org\/)/i, '');
+    return /^10\.\d{4,9}\/[-._;()/:a-z0-9]+$/i.test(raw) ? 'doi:' + raw.toLowerCase() : null;
+}
+
+// undefined means no declaration. null vetoes discovery for ambiguous
+// metadata, even if a previous capture retained just the first value.
+export function documentDoi(doc) {
+    let key;
+    for (const meta of doc?.querySelectorAll?.('meta') || []) {
+        const name = (meta.getAttribute('name') || meta.getAttribute('property') || '').toLowerCase();
+        if (!DOI_FIELDS.includes(name)) continue;
+        const value = (meta.getAttribute('content') || '').trim();
+        if (!value || (name === 'dc.identifier' && !/^(?:doi:|10\.|https?:\/\/(?:dx\.)?doi\.org\/)/i.test(value))) continue;
+        const next = discoveryDoi(value);
+        if (!next || (key && key !== next)) return null;
+        key = next;
+    }
+    return key;
+}
 // Two id generations: new-style `2401.12345` (YYMM.NNNNN, 2007+) and
 // old-style `hep-th/9901001` / `math.GT/0309136` /
 // `cond-mat.mes-hall/0212413` (archive.subject/YYMMNNN, SEVEN digits —
@@ -65,7 +90,7 @@ export function extractScholarlyMeta(doc, url = '') {
     const out = {};
 
     const doi = cleanDoi(
-        metaContent(doc, ['citation_doi', 'dc.identifier', 'prism.doi', 'bepress_citation_doi'])
+        metaContent(doc, DOI_FIELDS)
         // URL query/fragment (utm params, #anchors) are never part of
         // the DOI — cut them before the match or they ride into the
         // doi tag and the NIP-73 i tag.

@@ -153,6 +153,8 @@ export function toLookupSummary(projection) {
         extractions: Number(c.extractions) || 0,
         notes: Number(c.notes) || 0,
         pageContextCount: Number(c.pageContextCount) || 0,
+        canCheckDoi: !!p.pageContext?.doi,
+        doiEditions: p.pageContext?.doi?.editions?.length || 0,
         unfollowedAuthors: Array.isArray(p.unfollowedCollapsed) ? p.unfollowedCollapsed.length : 0,
         hasStealthEditCandidate: !!(p.stealthEdit && p.stealthEdit.snapshotHash),
         hasBlossomArchive: !!(p.stealthEdit && p.stealthEdit.hasBlossomMedia),

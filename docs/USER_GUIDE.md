@@ -1349,6 +1349,19 @@ Following someone also **widens your relay reach**: X-Ray harvests each
 followee's NIP-65 relay list (`kind 10002`) so your reads reach where they
 actually publish.
 
+### Find other editions of a paper
+
+Under **In-page &amp; YouTube overlay**, enable in-page highlighting and
+network annotations. Open the X-Ray context drawer on a paper that declares
+a DOI. **Related editions** shows other sources from your synced Circle
+without sending a DOI request. A matching DOI can identify different versions
+of a paper. Open a source to inspect its own text and annotations.
+
+To send the displayed DOI to relays, choose **Check people I follow** or
+**Check all authors** under **Related editions**. Relays can see the DOI.
+This search is separate from checking the current URL. Conflicting DOI
+declarations suppress discovery.
+
 ---
 
 ## 11. Glossary
