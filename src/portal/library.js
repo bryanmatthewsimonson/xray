@@ -462,9 +462,10 @@ function buildItem(record, entityIndex) {
         const known = entityIndex[pk];
         if (known && known.type === 'case' && !cases.includes(known.name)) cases.push(known.name);
     }
-    // A case's own profile belongs to its case facet too.
+    // A case's own profile/record belongs to its case facet too.
     if (typeKey === 'case') {
-        const self = entityIndex[event.pubkey];
+        const selfPk = event.kind === 30071 ? extra.entityPubkey : event.pubkey;
+        const self = selfPk ? entityIndex[selfPk] : null;
         if (self && !cases.includes(self.name)) cases.push(self.name);
     }
 
@@ -508,6 +509,19 @@ export function buildItems(records, { entityIndex = {} } = {}) {
         .filter((r) => r && r.event)
         .map((r) => buildItem(r, entityIndex))
         .sort((a, b) => b.created_at - a.created_at);
+}
+
+/**
+ * Pubkey of the entity or case an item represents (for opening its
+ * Case Dashboard or Spokes Graph). Kind-30071 EntityRecords are signed
+ * by the user's primary key (`event.pubkey`), so their subject pubkey
+ * is `item.entityPubkey` — never the signer's primary pubkey. Legacy
+ * kind-0 profiles are signed by the entity itself (`event.pubkey`).
+ */
+export function entitySubjectPubkey(item) {
+    if (!item || !item.event) return null;
+    if (item.kind === 30071) return item.entityPubkey || null;
+    return item.event.pubkey || null;
 }
 
 /** True when the event came from another NOSTR client (badge-worthy). */

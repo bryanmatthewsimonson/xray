@@ -16,7 +16,7 @@ globalThis.chrome = globalThis.chrome || {
 
 const {
     buildItems, applyFilters, typeCounts, facetValues, isOtherClient,
-    kindLabel, TYPE_DEFS, EMPTY_FILTERS, OUR_CLIENT_TAGS
+    entitySubjectPubkey, kindLabel, TYPE_DEFS, EMPTY_FILTERS, OUR_CLIENT_TAGS
 } = await import('../src/portal/library.js');
 
 const USER_PK = 'a'.repeat(64);
@@ -326,4 +326,57 @@ test('buildItems: a 30070 routes to Extractions, summarized BY REVIEW STATE', ()
     assert.ok(item.parsedExtraction && item.parsedExtraction.assertions.length === 4);
     // Searchable by the article's own spans.
     assert.ok(item.searchText.includes('second span'));
+});
+
+// ---- Primary-signed kind-30071 EntityRecord subject pubkey -----------
+
+test('entitySubjectPubkey resolves kind-30071 to entityPubkey, never the primary signer pubkey', () => {
+    const case30071 = rec(30071, [
+        ['d', 'entity_cafe00000000'], ['name', 'Dehlin excommunication'],
+        ['entity-type', 'case'], ['p', CASE_PK, '', 'entity'], ['client', 'xray']
+    ], JSON.stringify({ name: 'Dehlin excommunication', type: 'case', entity_pubkey: CASE_PK }), 1100);
+
+    const case30071NoPTag = rec(30071, [
+        ['d', 'entity_cafe00000000'], ['name', 'Dehlin excommunication'],
+        ['entity-type', 'case'], ['client', 'xray']
+    ], JSON.stringify({ name: 'Dehlin excommunication', type: 'case', entity_pubkey: CASE_PK }), 1090);
+
+    const person30071 = rec(30071, [
+        ['d', 'entity_beef00000000'], ['name', 'John Dehlin'],
+        ['entity-type', 'person'], ['p', PERSON_PK, '', 'entity'], ['client', 'xray']
+    ], JSON.stringify({ name: 'John Dehlin', type: 'person', entity_pubkey: PERSON_PK }), 1080);
+
+    const keyless30071 = rec(30071, [
+        ['d', 'entity_abcdef012345'], ['name', 'Keyless case'],
+        ['entity-type', 'case'], ['client', 'xray']
+    ], JSON.stringify({ name: 'Keyless case', type: 'case' }), 1070);
+
+    const legacyCase0 = {
+        event: { id: 'ev_k0', kind: 0, pubkey: CASE_PK, created_at: 1060, tags: [], content: JSON.stringify({ name: 'Dehlin excommunication' }) },
+        relays: []
+    };
+
+    const items = buildItems(
+        [case30071, case30071NoPTag, person30071, keyless30071, legacyCase0],
+        { entityIndex: ENTITY_INDEX }
+    );
+    const [itCase, itCaseNoP, itPerson, itKeyless, itLegacy] = items;
+
+    assert.equal(itCase.typeKey, 'case');
+    assert.equal(entitySubjectPubkey(itCase), CASE_PK);
+    assert.notEqual(entitySubjectPubkey(itCase), USER_PK);
+    assert.deepEqual(itCase.cases, ['Dehlin excommunication']);
+
+    // Even without a p-tag, the case's own 30071 record belongs to its case facet.
+    assert.equal(entitySubjectPubkey(itCaseNoP), CASE_PK);
+    assert.deepEqual(itCaseNoP.cases, ['Dehlin excommunication']);
+
+    assert.equal(itPerson.typeKey, 'entity');
+    assert.equal(entitySubjectPubkey(itPerson), PERSON_PK);
+
+    // A keyless 30071 must return null rather than leaking the primary signer pubkey.
+    assert.equal(entitySubjectPubkey(itKeyless), null);
+
+    // Legacy kind-0 continues to resolve to event.pubkey.
+    assert.equal(entitySubjectPubkey(itLegacy), CASE_PK);
 });
