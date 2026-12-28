@@ -17,6 +17,7 @@
 import { el, clear, isShown } from './dom.js';
 import { Utils } from '../shared/utils.js';
 import { listArticleSummaries, listArticleKeys, getArticleByHash } from '../shared/archive-cache.js';
+import { inactive, readCaseStates } from '../shared/case-status.js';
 import {
     listArticleExtractions,
     listCaseBriefs,
@@ -635,8 +636,9 @@ export async function renderRagView(host, {
             for (const rec of vstate.articles) {
                 if (rec && rec.url) vstate.articlesByUrl.set(Utils.normalizeUrl(rec.url), rec);
             }
+            const states = await readCaseStates();
             vstate.cases = Object.values(vstate.entitiesById)
-                .filter((e) => e && e.type === 'case' && !e.canonical_id)
+                .filter((e) => e && e.type === 'case' && !e.canonical_id && !inactive(states, e.id))
                 .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
             populateCaseSelect();
             populateEntityFilter();

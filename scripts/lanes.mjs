@@ -233,6 +233,7 @@ export const UNASSIGNED = Object.freeze([
     'src/library/browse.css',
     'src/library/browse.js',
     'src/library/case-brief.js',
+    'src/library/case-lifecycle.js',
     'src/library/case.css',
     'src/library/claim-review.js',
     'src/library/case-analysis.js',

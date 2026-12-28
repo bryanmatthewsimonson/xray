@@ -7,6 +7,7 @@ import { comparisons } from './comparison.js';
 import { publishedCandidate } from './claim-picker.js';
 import { mountReview } from './review.js';
 import { listArticleSummaries } from '../shared/archive-cache.js';
+import { CASE_TAG_CHANNEL } from '../shared/case-membership.js';
 import { openLibrary, cachedPublications } from './database.js';
 import { currentSigner, refreshPublications } from './publications.js';
 import { researchData, projectContents, ENTRIES } from './projects.js';
@@ -148,6 +149,18 @@ export function mountBrowse() {
         const request = ++captureLoad;
         const records = await listArticleSummaries();
         if (request === captureLoad) local = deviceRows(records);
+    }
+    if (typeof BroadcastChannel !== 'undefined') {
+        const tags = new BroadcastChannel(CASE_TAG_CHANNEL);
+        tags.onmessage = async () => {
+            try {
+                await refreshLocal();
+                if (shelf === 'project') renderFeed();
+            } catch {
+                errors.push('Could not refresh local case tags. Reload the Library to retry.');
+                report();
+            }
+        };
     }
     get('filter').onclick = () => {
         get('options').hidden = !get('options').hidden;
@@ -448,10 +461,13 @@ export function mountBrowse() {
                 renderList();
             }
         }
-        if (changes[ENTRIES]) {
-            const entries = await Storage.getStrict(ENTRIES, {}).catch(() => null);
-            if (entries) research.entries = Object.values(entries).filter(e => e.type === 'source');
-            if (shelf === 'project') renderFeed();
+        if (changes[ENTRIES] || changes.entities || changes.article_claims || changes.evidence_links) {
+            const updated = await researchData().catch(() => null);
+            if (!updated) return;
+            research = updated;
+            renderProjects();
+            if (shelf === 'project' && !project()) switchShelf('local');
+            else if (shelf === 'project') renderFeed();
         }
     });
 

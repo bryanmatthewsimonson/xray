@@ -232,6 +232,21 @@ test('entity: linkAlias flattens to the deepest canonical (no long chains)', asy
     assert.equal(linked.canonical_id, root.id);
 });
 
+test('entity: generic delete cannot remove a case, its keys, or its alias links', async () => {
+    resetState();
+    const root = await EntityModel.create({name:'Council budget',type:'case'});
+    const alias = await EntityModel.create({name:'Budget hearing',type:'case'});
+    await EntityModel.linkAlias(alias.id,root.id);
+    const before = new Map(_stateStore);
+    await assert.rejects(EntityModel.delete(root.id),/Trash/);
+    await assert.rejects(EntityModel.delete(alias.id),/Trash/);
+    await assert.rejects(EntityModel.retireEmptyCase(root.id,() => assert.fail()),/cannot be permanently deleted/);
+    await assert.rejects(EntityModel.retireEmptyCase(alias.id,() => assert.fail()),/cannot be permanently deleted/);
+    assert.deepEqual(_stateStore,before);
+    assert.equal((await EntityModel.get(alias.id)).canonical_id,root.id);
+    assert.equal(LocalKeyManager.getKey(root.keyName).pubkey,root.keypair.pubkey);
+});
+
 test('entity: delete unlinks aliases instead of cascading', async () => {
     resetState();
     const canonical = await EntityModel.create({ name: 'Canon',   type: 'thing' });

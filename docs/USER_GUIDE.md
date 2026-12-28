@@ -1166,8 +1166,15 @@ tagged. `[SCREENSHOT-14]`
 - **Entity dossier** — open an entity for a compact summary (claim and
   article coverage); **Open full dossier** hands off to the portal, where
   the **Entity page** block lives ([§7](#7-the-portal-my-archive)).
-- **Cases** — **Add to case**, **Save scope** (set an entity's feed
-  scope), and **Export case** as JSON or Markdown.
+- **Cases** — use **Show coverage** for the dossier counts and expand **Add
+  archived articles** to select sources. **Save scope** records the reporting
+  question. **Export case** saves JSON or Markdown.
+- **Case Trash** — choose **Move to Trash** on a case. Select **Trash** above
+  the search box to restore it or permanently delete an empty case. Permanent
+  deletion requires the exact case name and a check for remaining references.
+  For an alias, choose **View main case**.
+  The signing keys and alias links stay intact. Previously archived cases
+  can be restored under **Archived**.
 - **Keys** — per-entity `npub`/`nsec` and case bundles. Case bundles and
   entity `nsec`s are **password-grade** material — treat them accordingly.
 - **Network activity about this entity** — an on-demand relay query for

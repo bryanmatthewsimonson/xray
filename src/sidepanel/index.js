@@ -45,6 +45,8 @@ import { assembleEntityDossier } from '../shared/entity-dossier.js';
 import { Storage } from '../shared/storage.js';
 import { listArticleSummaries } from '../shared/archive-cache.js';
 import { listAddableArticles, addArticlesToCase } from '../shared/case-membership.js';
+import { ENTRIES, readCaseStates } from '../shared/case-status.js';
+import { entityRemoval, caseHidden } from './entity-removal.js';
 import { getCaseBrief } from '../shared/audit/audit-cache.js';
 import { escapeHtml, fmtRelative, hostOf } from './format.js';
 
@@ -98,6 +100,7 @@ async function copyToClipboard(text) {
 
 async function refreshEntities() {
     state.entities = await EntityModel.getAll();
+    state.caseStates = await readCaseStates();
 }
 
 function filteredEntities() {
@@ -105,6 +108,7 @@ function filteredEntities() {
     const type = state.typeFilter;
     const out = [];
     for (const entity of Object.values(state.entities)) {
+        if (caseHidden(entity,state)) continue;
         if (type && entity.type !== type) continue;
         if (q && !entity.name.toLowerCase().includes(q)) continue;
         out.push(entity);
@@ -140,6 +144,7 @@ function setView(view) {
 
 function renderList() {
     const list = $('#xr-list');
+    if (removal.renderInactiveCases(list)) return;
     const entities = filteredEntities();
 
     if (entities.length === 0) {
@@ -199,6 +204,12 @@ async function openDetail(id) {
 }
 
 function renderDetail(entity) {
+    if (caseHidden(entity,state)) {
+        setView('list');
+        renderList();
+        return;
+    }
+    removal.configure(entity);
     const target = $('#xr-detail');
     const canonical = entity.canonical_id ? state.entities[entity.canonical_id] : null;
     const isForeign = EntityModel.isForeign(entity);
@@ -272,7 +283,8 @@ function renderDetail(entity) {
       <div class="xr-side__dossier">
         <h3>Dossier</h3>
         <p class="xr-side__hint">Everything captured about ${escapeHtml(entity.name)} — claims, articles, judgments — every line citing its source.</p>
-        <div id="xr-dossier-compact">Loading…</div>
+        <div id="xr-dossier-compact">${entity.type === 'case'
+            ? '<button type="button" class="xr-side__ghost-btn" id="xr-coverage">Show coverage</button>' : 'Loading…'}</div>
         <button type="button" class="xr-side__ghost-btn" id="xr-open-dossier">Open full dossier</button>
       </div>
 
@@ -341,14 +353,14 @@ function renderDetail(entity) {
         <p class="xr-side__hint" style="margin-top:6px">Your collaborator imports it via the entity list's <em>Import</em> button.</p>
       </div>
 
-      <div class="xr-side__addcase">
-        <h3>Add archived articles</h3>
+      <details class="xr-side__addcase">
+        <summary>Add archived articles</summary>
         <p class="xr-side__hint">Tag captured articles into this case without re-opening them. Local only — an already-published article won't carry the case on relays until it's re-published from the reader.</p>
         <input type="text" id="xr-addcase-filter" class="xr-side__field" placeholder="Filter archived articles…" spellcheck="false" />
         <div id="xr-addcase-list" class="xr-side__addcase-list"></div>
         <button type="button" class="xr-side__ghost-btn" id="xr-addcase-add" disabled>Add to case</button>
         <p class="xr-side__hint" id="xr-addcase-status"></p>
-      </div>` : ''}
+      </details>` : ''}
 
       <div class="xr-side__publish">
         <h3>Publish status</h3>
@@ -395,7 +407,14 @@ function renderDetail(entity) {
     if (loadClaimsBtn) loadClaimsBtn.addEventListener('click', () => loadNetworkClaims(entity));
 
     // Phase 19.4 — the compact dossier block + full-dossier hand-off.
-    renderCompactDossier(entity);
+    // Opening a case just to move it to Trash must not scan the archive.
+    const coverage = $('#xr-coverage');
+    if (coverage) coverage.onclick = () => {
+        coverage.disabled = true;
+        coverage.textContent = 'Loading…';
+        renderCompactDossier(entity);
+    };
+    else renderCompactDossier(entity);
     $('#xr-open-dossier').addEventListener('click', () => {
         const url = chrome.runtime.getURL(`src/portal/index.html#dossier=${entity.id}`);
         chrome.tabs.create({ url });
@@ -449,8 +468,12 @@ function renderDetail(entity) {
     if (shareBtn) shareBtn.addEventListener('click', () => shareCaseBundle(entity));
 
     // Phase 20.2 — add archived articles to this case without the reader.
-    const addCaseList = $('#xr-addcase-list');
-    if (addCaseList) wireAddCasePicker(entity);
+    const picker = $('.xr-side__addcase');
+    if (picker) picker.ontoggle = () => {
+        if (!picker.open || !picker.isConnected) return;
+        picker.ontoggle = null;
+        wireAddCasePicker(entity);
+    };
 
     // Keypair controls.
     $('#xr-copy-npub').addEventListener('click', () => {
@@ -1339,29 +1362,15 @@ function openCreateModal() {
 // Delete
 // ------------------------------------------------------------------
 
-async function deleteSelected() {
-    if (!state.selectedId) return;
-    const entity = state.entities[state.selectedId];
-    if (!entity) return;
-
-    // Count aliases that'll be unlinked so the user knows the blast radius.
-    const aliasCount = Object.values(state.entities)
-        .filter((e) => e.canonical_id === entity.id).length;
-    const msg = aliasCount > 0
-        ? `Delete "${entity.name}"? ${aliasCount} alias(es) will have their canonical link cleared (they won't be deleted). The entity's kind-0 event already on relays is NOT un-published — that requires NIP-09 (later phase).`
-        : `Delete "${entity.name}"? The entity's kind-0 event already on relays is NOT un-published — that requires NIP-09 (later phase).`;
-    if (!confirm(msg)) return;
-
-    try {
-        await EntityModel.delete(entity.id);
+const removal = entityRemoval({
+    state, openDetail, toast,
+    async changed(message) {
         await refreshEntities();
-        toast('Deleted', 'success');
         setView('list');
         renderList();
-    } catch (err) {
-        toast('Delete failed: ' + (err.message || err), 'error');
+        toast(message);
     }
-}
+});
 
 // ------------------------------------------------------------------
 // Export / import
@@ -2173,7 +2182,6 @@ async function init() {
         setView('list');
         renderList();
     });
-    $('#xr-delete').addEventListener('click', deleteSelected);
 
     // Footer: health / export / import.
     $('#xr-health').addEventListener('click', openHealth);
@@ -2198,17 +2206,16 @@ async function init() {
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.onChanged) {
         chrome.storage.onChanged.addListener((changes, area) => {
             if (area !== 'local') return;
-            if ('entities' in changes || 'local_keys' in changes
-                || 'article_claims' in changes
-                || 'claim_assessments' in changes
-                || 'evidence_links' in changes) {
-                refreshEntities().then(() => {
-                    if (state.view === 'list') renderList();
-                    else if (state.selectedId) {
-                        EntityModel.get(state.selectedId).then((e) => { if (e) renderDetail(e); });
-                    }
-                });
-            }
+            const registry = 'entities' in changes || 'local_keys' in changes || 'article_claims' in changes
+                || 'claim_assessments' in changes || 'evidence_links' in changes;
+            if (!registry && !(ENTRIES in changes)) return;
+            const refresh = registry ? refreshEntities() : readCaseStates().then(states => { state.caseStates = states; });
+            refresh.then(() => {
+                const selected = state.entities[state.selectedId];
+                if (state.view === 'detail' && (!selected || caseHidden(selected,state))) setView('list');
+                if (state.view === 'list') renderList();
+                else if (registry && state.view === 'detail') renderDetail(selected);
+            }).catch(err => toast(err.message, 'error'));
         });
     }
 
