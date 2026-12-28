@@ -6,7 +6,8 @@ import { Storage } from '../shared/storage.js';
 import { addArticlesToCase } from '../shared/case-membership.js';
 import { caseScopeQuestion } from '../shared/case-dossier.js';
 
-export const ENTRIES = 'library_entries';
+import { ENTRIES, caseStates, inactive, readCaseStates } from '../shared/case-status.js';
+export { ENTRIES };
 const normalized = url => url ? Utils.normalizeUrl(url) : '';
 const intersects = (ids, family) => Array.isArray(ids) && ids.some(id => family.has(id));
 
@@ -41,15 +42,18 @@ export async function researchData() {
         EntityModel.getAll(), ClaimModel.getAll(), Storage.getStrict(ENTRIES, {})
     ]);
     const records = Object.values(claims);
-    return { projects: projectList(entities, records), claims: records, entries: Object.values(entries).filter(e => e.type === 'source') };
+    const states = caseStates(Object.values(entries));
+    return { projects: projectList(entities, records).filter(p => !inactive(states, p.id)),
+        claims: records, entries: Object.values(entries).filter(e => e.type === 'source') };
 }
 
 // Keep editions separate unless the source and its content hash both
 // match. Published-only sources can be pinned without rewriting a capture.
 export function projectContents(project, sources, entries) {
     const personal = entries.filter(e => project.family.has(e.projectId));
-    const pins = new Set(personal.filter(e => e.type === 'source').map(e => e.sourceKey));
-    const members = sources.filter(source => pins.has(source.key)
+    const pins = personal.filter(e => e.type === 'source');
+    const members = sources.filter(source => pins.some(pin => pin.sourceKey === source.key &&
+        (!pin.eventId || pin.eventId === source.event?.id))
         || source.projectIds?.includes(project.id) || intersects(source.entityIds, project.family)
         || project.claimUrls.has(normalized(source.url)));
     const edition = r => r.articleHash && r.url && normalized(r.url) + '\n' + r.articleHash;
@@ -59,6 +63,7 @@ export function projectContents(project, sources, entries) {
 }
 
 export async function setCaseQuestion(id, text, previous) {
+    if (inactive(await readCaseStates(), id)) throw new Error('Restore this case in the entity side panel before editing it.');
     const root = await EntityModel.get(id);
     if (!root || root.type !== 'case' || EntityModel.isForeign(root) || root.canonical_id ||
         caseScopeQuestion({ case: root, entitiesById: { [id]: root } }) !== previous) {
@@ -67,6 +72,10 @@ export async function setCaseQuestion(id, text, previous) {
     if (!text.trim()) throw new Error('Write the question this project should investigate.');
     await EntityModel.update(id, {
         authored_fields: { ...root.authored_fields, scope_question: { value: text.trim() } }
+    }, fresh => {
+        if (fresh.canonical_id || JSON.stringify(fresh.authored_fields) !== JSON.stringify(root.authored_fields)) {
+            throw new Error('The project changed. Refresh before editing the question.');
+        }
     });
 }
 
@@ -74,10 +83,12 @@ export async function appendProjectEntries(projectId, changes, check) {
     const write = async () => {
         const entries = await Storage.getStrict(ENTRIES, {});
         if (!entries || typeof entries !== 'object' || Array.isArray(entries)) throw new Error('Cannot read project sources.');
-        check?.(Object.values(entries));
-        for (const change of changes) {
+        const rows = Object.values(entries);
+        if (projectId && inactive(caseStates(rows), projectId)) throw new Error('Restore this case before editing it.');
+        check?.(rows);
+        for (const change of typeof changes === 'function' ? await changes(rows) : changes) {
             const id = crypto.randomUUID();
-            entries[id] = { ...change, id, projectId, created: Math.floor(Date.now() / 1000) };
+            entries[id] = { projectId, ...change, id, created: Math.floor(Date.now() / 1000) };
         }
         if (!await Storage.set(ENTRIES, entries)) throw new Error('Could not save the project changes.');
     };

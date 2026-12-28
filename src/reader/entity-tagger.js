@@ -357,7 +357,7 @@ function closePopover() {
 }
 
 async function renderResults(container, query) {
-    const matches = await EntityModel.search(query, { limit: 8 });
+    const matches = await EntityModel.search(query, { limit: 8, activeCasesOnly: true });
     if (matches.length === 0) {
         container.innerHTML = `<div class="xr-tagger-popover__empty">No matching entities — create one below.</div>`;
         return;

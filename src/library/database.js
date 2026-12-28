@@ -42,6 +42,22 @@ export async function cachedPublications(db, keys) {
     return groups.flat().map(row => row.event);
 }
 
+// A case can be tagged by a previous signer. Check the local cache directly
+// without contacting a signer or reconstructing the publication feed.
+export async function hasCasePublication(db, pubkeys) {
+    if (!pubkeys.size) return false;
+    const store = db.transaction('publications').objectStore('publications');
+    const size = 512;
+    let range;
+    for (;;) {
+        const rows = await request(store.getAll(range, size));
+        if (rows.some(({event}) => pubkeys.has(event.pubkey) ||
+            event.tags?.some(t => t[0] === 'p' && pubkeys.has(t[1])))) return true;
+        if (rows.length < size) return false;
+        range = IDBKeyRange.lowerBound(rows.at(-1).address, true);
+    }
+}
+
 // An address is scoped to its author. Concurrent refreshes may finish in
 // any order. Compare against the live row inside the write transaction.
 export async function storePublications(db, events, check) {

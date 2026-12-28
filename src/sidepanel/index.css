@@ -221,6 +221,46 @@ body.xr-side {
   font-weight: 600;
 }
 
+/* Case Trash */
+.xr-side__trash-case, .xr-side__case-dialog {
+  background: var(--xr-surface);
+  color: var(--xr-text);
+  border: 1px solid var(--xr-border);
+  border-radius: 8px;
+  padding: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.xr-side__trash-case { margin: 6px 8px; }
+.xr-side__case-dialog { width: min(340px, calc(100% - 58px)); }
+.xr-side__case-dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
+.xr-side__case-dialog h3 { margin: 0; }
+.xr-side__case-dialog input {
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 5px;
+  padding: 8px;
+  border: 1px solid var(--xr-border);
+  border-radius: 4px;
+  background: var(--xr-bg);
+  color: var(--xr-text);
+  font: inherit;
+}
+
+.xr-side__case-dialog [role=status] { color: var(--xr-text); }
+.xr-side__case-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+@media (prefers-color-scheme: light) {
+  .xr-side__case-actions, .xr-side__detail-head { --xr-danger: #b42318; }
+}
+
 .xr-side__type-badge {
   display: inline-block;
   margin-bottom: 14px;
@@ -750,6 +790,7 @@ body.xr-side {
 
 /* Add-to-case picker (20.2) */
 .xr-side__addcase { margin-top: 16px; }
+.xr-side__addcase summary { cursor: pointer; font-weight: 600; }
 .xr-side__addcase-list {
   max-height: 220px;
   overflow-y: auto;

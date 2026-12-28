@@ -338,6 +338,27 @@ export async function saveArticle({ article, source = 'capture', publishedToRela
     return record;
 }
 
+// Case tags do not change the edition. Read, verify and update inside ONE
+// transaction so a concurrent recapture or another case's tags cannot be lost.
+export async function editArticleTags(url, expectedHash, change) {
+    const db = await openArchiveDb();
+    const hash = await urlHash(url);
+    const transaction = db.transaction(ARTICLES_STORE, 'readwrite');
+    const store = transaction.objectStore(ARTICLES_STORE);
+    const rec = await req(store.get(hash));
+    if (expectedHash !== undefined && (!rec || expectedHash !== rec.articleHash)) {
+        throw new Error('Edition changed. Refresh and check it again.');
+    }
+    if (!rec?.article) return null;
+    const tags = change(Array.isArray(rec.article.entities) ? rec.article.entities : []);
+    if (!tags) return null;
+    rec.article.entities = tags;
+    store.put(rec);
+    await tx(transaction);
+    notifyVaultDirty('archive');
+    return { url: rec.url, published: !!rec.publishedToRelay };
+}
+
 /**
  * Retrieve an article from the cache. Returns null if not found.
  * Bumps `lastAccessed` on hit as a side effect (async and fire-and-

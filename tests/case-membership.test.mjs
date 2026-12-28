@@ -49,6 +49,22 @@ async function seedArchive(url, extra = {}) {
     return await saveArticle({ article: { url, title: url, content: '<p>x</p>', entities: [], ...extra }, ...extra.saveOpts });
 }
 
+test('membership: concurrent case filing preserves both tags and rejects an outdated edition', async () => {
+    await reset();
+    const first = await EntityModel.create({ name: 'Council vote', type: 'case' });
+    const second = await EntityModel.create({ name: 'Actual spending', type: 'case' });
+    const url = 'https://ex.com/payments';
+    const original = await seedArchive(url);
+    const expected = new Map([[url,original.articleHash]]);
+    await Promise.all([first,second].map(p => addArticlesToCase(p.id,[url],expected)));
+    const saved = await getArticle(url);
+    assert.deepEqual(new Set(saved.article.entities.map(e => e.entity_id)),new Set([first.id,second.id]));
+    assert.equal(saved.articleHash,original.articleHash);
+    await assert.rejects(removeArticleFromCase(first.id,url,'old-edition'),/Edition changed/);
+    await assert.rejects(addArticlesToCase(second.id,[url],new Map([[url,'old-edition']])),/Edition changed/);
+    assert.equal((await getArticle(url)).article.entities.length,2);
+});
+
 test('membership: candidates exclude both tag- and claim-members', async () => {
     await reset();
     const kase = await EntityModel.create({ name: 'Case', type: 'case' });

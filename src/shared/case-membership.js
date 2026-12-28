@@ -21,9 +21,19 @@
 // checks (20.1) always resolve.
 
 import { Utils } from './utils.js';
+import { inactive, readCaseStates } from './case-status.js';
 import { EntityModel } from './entity-model.js';
 import { ClaimModel } from './claim-model.js';
-import { listArticleSummaries, getArticle, saveArticle } from './archive-cache.js';
+import { listArticleSummaries, editArticleTags } from './archive-cache.js';
+
+// IndexedDB tag edits do not trigger storage.onChanged in open Library tabs.
+export const CASE_TAG_CHANNEL = 'xray.case-tags';
+function notifyLibrary() {
+    if (typeof BroadcastChannel === 'undefined') return;
+    const channel = new BroadcastChannel(CASE_TAG_CHANNEL);
+    channel.postMessage('refresh');
+    channel.close();
+}
 
 /**
  * The url sets that already make an archive record a member of this
@@ -113,20 +123,6 @@ export async function listAddableArticles(caseEntityId) {
     return { candidates };
 }
 
-// Persist an entity-ref mutation on one archive record without
-// disturbing its identity/provenance. `saveArticle` preserves cachedAt
-// / publishedToRelay / publishedEventId for an existing row, but NOT
-// `source`, and it recomputes the hash unless `_articleHash` is passed
-// — so both ride through explicitly.
-async function rewriteEntities(rec, nextEntities) {
-    await saveArticle({
-        article: { ...rec.article, entities: nextEntities, _articleHash: rec.articleHash },
-        source: rec.source || 'capture',
-        publishedToRelay: rec.publishedToRelay || false,
-        publishedEventId: rec.publishedEventId || null
-    });
-}
-
 /**
  * Tag the given archived urls with this case (canonical root, empty
  * context). Idempotent: a record already tagged with any family member
@@ -135,9 +131,10 @@ async function rewriteEntities(rec, nextEntities) {
  * caller warns that the wire copy won't carry the case until
  * re-published).
  */
-export async function addArticlesToCase(caseEntityId, urls) {
+export async function addArticlesToCase(caseEntityId, urls, expected = null) {
     const root = await EntityModel.resolveCanonical(caseEntityId);
     if (!root) throw new Error(`addArticlesToCase: case entity not found: ${caseEntityId}`);
+    if (inactive(await readCaseStates(), root.id)) throw new Error('Restore this case before adding sources.');
     const family = await EntityModel.aliasFamily(root.id);
     const familyIds = new Set((family && family.ids && family.ids.length) ? family.ids : [root.id]);
 
@@ -147,14 +144,13 @@ export async function addArticlesToCase(caseEntityId, urls) {
     const published = [];
 
     for (const url of urls || []) {
-        const rec = await getArticle(url);
-        if (!rec || !rec.article) { skipped.push(url); continue; }
-        const entities = Array.isArray(rec.article.entities) ? rec.article.entities : [];
-        if (entities.some((e) => e && familyIds.has(e.entity_id))) { skipped.push(url); continue; }
-        await rewriteEntities(rec, [...entities, ref]);
+        const rec = await editArticleTags(url, expected?.get(url), entities =>
+            entities.some(e => e && familyIds.has(e.entity_id)) ? null : [...entities,ref]);
+        if (!rec) { skipped.push(url); continue; }
         added.push(rec.url);
-        if (rec.publishedToRelay) published.push(rec.url);
+        if (rec.published) published.push(rec.url);
     }
+    if (added.length) notifyLibrary();
     return { added, skipped, published };
 }
 
@@ -163,14 +159,13 @@ export async function addArticlesToCase(caseEntityId, urls) {
  * entity_id is in the case alias family. (Claim-mediated membership is
  * unaffected; a row that is also claim-referenced stays a member.)
  */
-export async function removeArticleFromCase(caseEntityId, url) {
+export async function removeArticleFromCase(caseEntityId, url, expectedHash) {
     const family = await EntityModel.aliasFamily(caseEntityId);
     const familyIds = new Set((family && family.ids && family.ids.length) ? family.ids : [caseEntityId]);
-    const rec = await getArticle(url);
-    if (!rec || !rec.article) return { removed: false };
-    const entities = Array.isArray(rec.article.entities) ? rec.article.entities : [];
-    const next = entities.filter((e) => !(e && familyIds.has(e.entity_id)));
-    if (next.length === entities.length) return { removed: false };
-    await rewriteEntities(rec, next);
-    return { removed: true };
+    const result = await editArticleTags(url, expectedHash, entities => {
+        const next = entities.filter(e => !familyIds.has(e?.entity_id));
+        return next.length === entities.length ? null : next;
+    });
+    if (result) notifyLibrary();
+    return { removed: !!result };
 }

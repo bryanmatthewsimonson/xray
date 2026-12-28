@@ -36,6 +36,7 @@ import { isValidSuggestedBy } from './assessment-taxonomy.js';
 // Authored-field validation (Phase 19 §4) reads the field registry;
 // entity-field-schemas.js is dependency-free, so no cycle.
 import { getFieldDef } from './entity-field-schemas.js';
+import { inactive, readCaseStates } from './case-status.js';
 
 // Phase 24.1 — the domain-separation label for entity child-key
 // derivation (docs/ENTITY_IDENTITY_DESIGN.md). Versioned: changing the
@@ -624,11 +625,12 @@ export const EntityModel = {
      * type changes don't rederive the id — this is intentional: the id
      * is the stable identifier for relay-published kind-0 events.
      */
-    update: async (id, updates) => {
+    update: async (id, updates, validate) => {
         await mutateRegistry((all) => {
         const record = all[id];
         if (!record) throw new Error(`Entity not found: ${id}`);
 
+        validate?.(record, all);
         const patched = { ...record };
         if (updates.name != null)        patched.name = assertValidName(updates.name);
         if (updates.type != null)      { assertValidType(updates.type); patched.type = updates.type; }
@@ -662,6 +664,20 @@ export const EntityModel = {
         return await EntityModel.get(id);
     },
 
+    // The side panel rechecks references while holding the Library
+    // lock. A retired case never takes its signing key or aliases with it.
+    retireEmptyCase: (id, checkReferences) => withEntityStoreLock(async () => {
+        const records = await readRegistryStrict();
+        const root = records[id];
+        if (!root || root.type !== 'case' || root.canonical_id || EntityModel.isForeign(root) ||
+            root.publishedAt || root.publishedEventId || Object.values(records).some(e => e.canonical_id === id)) {
+            throw new Error('This case cannot be permanently deleted.');
+        }
+        await checkReferences(root);
+        delete records[id];
+        if (!await Storage.set('entities', records)) throw new Error('Could not remove this case.');
+    }),
+
     /**
      * Delete an entity and its keypair. Any other entity aliased to this
      * one loses its canonical link (set to null) rather than being
@@ -672,6 +688,9 @@ export const EntityModel = {
         const record = await mutateRegistry((all) => {
         const record = all[id];
         if (!record) return { write: false, result: null };
+        // Check the current type under the registry lock. A panel can
+        // still show a generic entity after another tab made it a case.
+        if (record.type === 'case') throw new Error('Use case Trash to remove a case.');
 
         // Unlink aliases that pointed here.
         for (const [otherId, other] of Object.entries(all)) {
@@ -705,13 +724,15 @@ export const EntityModel = {
      * type icon + name directly. Sorted: exact match first, then
      * prefix match, then anywhere-in-name, then by name.
      */
-    search: async (query, { limit = 20 } = {}) => {
+    search: async (query, { limit = 20, activeCasesOnly = false } = {}) => {
         const q = normalizeName(query);
         if (!q) return [];
         const all = await EntityModel.getAll();
 
         const scored = [];
+        const states = activeCasesOnly ? await readCaseStates() : null;
         for (const entity of Object.values(all)) {
+            if (states && entity.type === 'case' && inactive(states, canonicalIdOf(entity.id, all))) continue;
             const n = normalizeName(entity.name);
             let score = -1;
             if (n === q)                 score = 3;
@@ -754,7 +775,7 @@ export const EntityModel = {
      *
      * Returns the updated alias record.
      */
-    linkAlias: async (aliasId, canonicalId) => {
+    linkAlias: async (aliasId, canonicalId, validate) => {
         if (aliasId === canonicalId) throw new Error('Cannot alias an entity to itself');
 
         await mutateRegistry((all) => {
@@ -762,6 +783,7 @@ export const EntityModel = {
         const canonical = all[canonicalId];
         if (!alias)     throw new Error(`Alias entity not found: ${aliasId}`);
         if (!canonical) throw new Error(`Canonical entity not found: ${canonicalId}`);
+        validate?.(alias, canonical);
         if (alias.type !== canonical.type) {
             throw new Error(`Type mismatch: alias is ${alias.type}, canonical is ${canonical.type}`);
         }
