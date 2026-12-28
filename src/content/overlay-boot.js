@@ -2,7 +2,7 @@
 //
 // Keeps `src/content/index.js` compact, guarantees that every capture suspends
 // the overlay (including captures triggered during early boot!), and reacts
-// immediately when overlay flags, claims, notes, or site-mute settings change
+// immediately when overlay flags, local records, or site-mute settings change
 // so open tabs update without requiring a manual page reload.
 
 import { Utils } from '../shared/utils.js';
@@ -26,6 +26,9 @@ const REACTIVE_REFRESH_KEYS = new Set([
     'overlay_site_off',
     'overlay_prefs',
     'article_claims',
+    'article_questions',
+    'article_quotes',
+    'url_aliases',
     'behavioral_findings',
     'claim_assessments',
     'evidence_links',
