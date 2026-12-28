@@ -71,6 +71,8 @@ function fill(select, values, label, selected, format = v => v) {
 }
 
 export function mountBrowse() {
+    // Restore the canonical Library address before signing or comparing.
+    if (location.search) history.replaceState(null, '', location.pathname);
     const root = document.getElementById('xr-browse');
     const get = name => document.getElementById('shelf-' + name);
     const cards = get('results');

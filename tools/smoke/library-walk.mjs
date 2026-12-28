@@ -58,6 +58,10 @@ try {
     }
     const fromSettings = await launchFrom('src/options/options.html', 'Research Library');
     await fromSettings.waitForFunction(() => document.documentElement.dataset.xrReady === 'library');
+    // The comparison handler accepts messages only from the exact Library URL.
+    await fromSettings.goto(url + '?from=smoke');
+    await fromSettings.waitForFunction(() => document.documentElement.dataset.xrReady === 'library');
+    assert.equal(fromSettings.url(), url);
     await fromSettings.close();
     const page = await launchFrom('src/sidepanel/index.html', 'Library');
     const errors = [], otherPages = [];
