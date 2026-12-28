@@ -38,7 +38,7 @@ export function commentRows(article, events) {
         const speaker = node.author?.name || node.author?.handle || node.authorName ||
             (typeof node.author === 'string' ? node.author : '');
         const text = node.body || node.text;
-        const id = node.id || 'row-' + result.size;
+        const id = node.id || node.commentId || 'row-' + result.size;
         if (text && !node.deleted) result.set(String(id), {
             id: 'comment:' + id, kind: 'Comment', text, speaker, location: node.dateText,
             details: parent ? ['Reply to ' + parent] : []

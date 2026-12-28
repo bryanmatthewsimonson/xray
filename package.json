@@ -49,6 +49,8 @@
       "companion",
       "companion/**",
       "dist/_smoke-*",
+      "web-ext-artifacts",
+      "web-ext-artifacts/**",
       "tools/smoke/out",
       "tools/smoke/out/**",
       "_metadata",

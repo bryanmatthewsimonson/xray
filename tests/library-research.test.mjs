@@ -66,6 +66,19 @@ test('Research preserves nested replies, author and original date text, and neve
     assert.equal(rows[2].text, 'No.');
 });
 
+test('Research matches captured comment IDs to relay copies and prefers the original ID', () => {
+    const comments = [
+        { commentId: 'yt-1', text: 'Local reply' },
+        { id: 'primary', commentId: 'other', text: 'Another comment' }
+    ];
+    const events = ['yt-1', 'primary'].map(id => ({ tags: [['d', id]], content: 'Published copy' }));
+    const rows = commentRows({ comments }, events);
+    assert.deepEqual(rows.map(r => [r.id, r.text]), [
+        ['comment:yt-1', 'Local reply'],
+        ['comment:primary', 'Another comment']
+    ]);
+});
+
 test('Compare requires two distinct claims and an explicit assertion for raw passages', () => {
     assert.equal(pinFor(entry), null);
     assert.equal(pinFor(entry, { kind: 'Source' }), null);
