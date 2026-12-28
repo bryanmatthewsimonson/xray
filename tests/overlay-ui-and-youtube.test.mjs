@@ -457,6 +457,46 @@ test('stripOverlayNodes removes all overlay chrome and unwraps fallback <mark> e
     assert.equal(article.textContent, 'preserved text');
 });
 
+test('open overlays refresh on saved questions, quotes and alias changes, deferring hidden tabs', async (t) => {
+    const { chrome } = globalThis;
+    const doc = makeStubDocument();
+    globalThis.document = doc;
+    globalThis.window = { location: { href: 'https://example.org/interview' } };
+    memStore['xray:flags'] = { inlineOverlay: true };
+    let changed;
+    let lookups = 0;
+    chrome.storage.onChanged = { addListener(fn) { changed = fn; } };
+    chrome.runtime.sendMessage = (message, cb) => {
+        if (message.type === 'xray:overlay:lookup') lookups++;
+        cb({ ok: true, items: [] });
+    };
+    t.after(() => {
+        delete chrome.storage.onChanged;
+        delete chrome.runtime.sendMessage;
+        delete memStore['xray:flags'];
+        delete globalThis.document;
+        delete globalThis.window;
+    });
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+    const { bootOverlay } = await import('../src/content/overlay-boot.js');
+    await bootOverlay();
+    assert.equal(lookups, 1);
+    changed({ article_questions: {} }, 'local');
+    t.mock.timers.tick(500);
+    assert.equal(lookups, 2);
+    changed({ article_quotes: {} }, 'local');
+    t.mock.timers.tick(500);
+    assert.equal(lookups, 3);
+    doc.hidden = true;
+    changed({ url_aliases: {} }, 'local');
+    t.mock.timers.tick(500);
+    assert.equal(lookups, 3);
+    doc.hidden = false;
+    doc._dispatch('visibilitychange');
+    t.mock.timers.tick(500);
+    assert.equal(lookups, 4);
+});
+
 test('withOverlaySuspended suspends before fn and ALWAYS resumes even when fn throws; content/index.js routes capture through capturePage', async () => {
     const events = [];
     const ctrl = {
