@@ -130,6 +130,14 @@ test('resolve: DOI beats URL; normalized URL matches; alias healing matches', ()
     assert.equal(rows[2].member.articleHash, 'h3');
 });
 
+test('resolve: equal title scores keep library order even when the first word hits a later member', () => {
+    const first = {title:'Municipal budget for ferry repairs'};
+    const second = {title:'Approved budget for ferry projects'};
+    const [match] = resolveReferenceCandidates([{title:'Approved budget for ferry repairs'}],[first,second]);
+    assert.equal(match.member, first);
+    assert.equal(match.score, 0.8);
+});
+
 test('resolve: title tier only SUGGESTS, respects floors, never asserts', () => {
     const close = resolveReferenceCandidates(
         [{ key: 't:x', origins: ['audit-document'], url: null, doi: null,

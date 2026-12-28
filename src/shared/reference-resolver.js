@@ -229,11 +229,18 @@ export function collectReferenceCandidates({
  *                              score: number|null, captureUrl: string|null}>}
  */
 export function resolveReferenceCandidates(candidates, members, { resolve } = {}) {
+    return (candidates || []).map(createReferenceResolver(members, { resolve }));
+}
+
+// Build one lookup for a snapshot so a large library can resolve references
+// incrementally. Only titles sharing a word can have a nonzero F1 score.
+export function createReferenceResolver(members, { resolve } = {}) {
     const heal = typeof resolve === 'function' ? resolve : (u) => u;
 
     const byDoi = new Map();
     const byUrl = new Map();
-    const titled = [];
+    const byWord = new Map();
+    let order = 0;
     for (const m of members || []) {
         if (!m) continue;
         if (m.doi) byDoi.set(String(m.doi).toLowerCase(), m);
@@ -243,10 +250,17 @@ export function resolveReferenceCandidates(candidates, members, { resolve } = {}
             const healed = heal(norm);
             if (healed && healed !== norm && !byUrl.has(healed)) byUrl.set(healed, m);
         }
-        if (m.title && titleTokens(m.title).length >= MIN_TITLE_TOKENS) titled.push(m);
+        const tokens = titleTokens(m.title);
+        if (tokens.length < MIN_TITLE_TOKENS) continue;
+        const words = new Set(tokens);
+        const row = { member: m, size: words.size, order: order++ };
+        for (const word of words) {
+            if (!byWord.has(word)) byWord.set(word, []);
+            byWord.get(word).push(row);
+        }
     }
 
-    return (candidates || []).map((c) => {
+    return (c) => {
         // Tier 1 — DOI, the strongest identity.
         if (c.doi && byDoi.has(c.doi)) {
             return { ...c, status: 'resolved', member: byDoi.get(c.doi), match: 'doi', score: 1, captureUrl: null };
@@ -263,15 +277,24 @@ export function resolveReferenceCandidates(candidates, members, { resolve } = {}
             }
         }
         // Tier 3 — title similarity. Offered, never asserted.
-        if (c.title && titleTokens(c.title).length >= MIN_TITLE_TOKENS) {
+        const tokens = titleTokens(c.title);
+        if (tokens.length >= MIN_TITLE_TOKENS) {
+            const words = new Set(tokens);
+            const counts = new Map();
+            for (const word of words) {
+                for (const row of byWord.get(word) || []) counts.set(row, (counts.get(row) || 0) + 1);
+            }
             let best = null;
             let bestScore = 0;
-            for (const m of titled) {
-                const score = titleSimilarity(c.title, m.title);
-                if (score > bestScore) { best = m; bestScore = score; }
+            for (const [row, overlap] of counts) {
+                const score = 2 * overlap / (words.size + row.size);
+                if (!best || score > bestScore || (score === bestScore && row.order < best.order)) {
+                    best = row;
+                    bestScore = score;
+                }
             }
             if (best && bestScore >= TITLE_MATCH_MIN) {
-                return { ...c, status: 'suggested', member: best, match: 'title',
+                return { ...c, status: 'suggested', member: best.member, match: 'title',
                     score: Math.round(bestScore * 100) / 100, captureUrl: null };
             }
         }
@@ -284,7 +307,7 @@ export function resolveReferenceCandidates(candidates, members, { resolve } = {}
             : (c.doi ? `https://doi.org/${c.doi}` : null);
         return { ...c, status: captureUrl ? 'capturable' : 'unknown',
             member: null, match: null, score: null, captureUrl };
-    });
+    };
 }
 
 /** Distribution summary for a set of resolved rows (one article or a
