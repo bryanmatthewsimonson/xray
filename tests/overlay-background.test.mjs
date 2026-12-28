@@ -17,6 +17,7 @@ const EXT_ID = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const EXT_ORIGIN = `chrome-extension://${EXT_ID}`;
 
 const memStore = {};
+const storageListeners = new Set();
 globalThis.chrome = {
     runtime: {
         id: EXT_ID,
@@ -24,6 +25,7 @@ globalThis.chrome = {
         lastError: null
     },
     storage: {
+        onChanged: { addListener: (listener) => storageListeners.add(listener) },
         local: {
             get(keys, cb) {
                 if (keys === null || keys === undefined) return cb({ ...memStore });
@@ -34,6 +36,7 @@ globalThis.chrome = {
             },
             set(obj, cb) {
                 Object.assign(memStore, obj);
+                for (const listener of storageListeners) listener(obj, 'local');
                 if (cb) cb();
             },
             remove(keys, cb) {
@@ -49,6 +52,9 @@ const { handleOverlayMessage, summarizeByRelayStats, _resetOverlayCachesForTests
 const { LOOKUP_FORBIDDEN_KEYS } = await import('../src/shared/context/lookup-strip.js');
 const { FLAGS_DEFAULTS } = await import('../src/shared/metadata/feature-flags.js');
 const { saveArticle, _resetForTests: resetArchiveDb } = await import('../src/shared/archive-cache.js');
+const { QuestionModel } = await import('../src/shared/question-model.js');
+const { QuoteModel } = await import('../src/shared/quote-model.js');
+const { buildQuestionEvent, buildQuoteEvent } = await import('../src/shared/atom-builders.js');
 
 const PK_ALICE = 'a'.repeat(64);
 const PK_STRANGER = 'c'.repeat(64);
@@ -78,6 +84,8 @@ function makeMockIo(overrides = {}) {
             getBySourceUrl: async () => overrides.claims || [],
             getAll: async () => overrides.claims || []
         },
+        questions: { getAll: async () => overrides.questions || {} },
+        quotes: { getAll: async () => overrides.quotes || {} },
         assessments: { getAll: async () => [] },
         links: { getAll: async () => [] },
         findings: { getAll: async () => [] },
@@ -151,6 +159,120 @@ test('guard: all three overlay feature flags ship default-off in FLAGS_DEFAULTS'
     assert.equal(FLAGS_DEFAULTS.inlineOverlay, false);
     assert.equal(FLAGS_DEFAULTS.networkOverlay, false);
     assert.equal(FLAGS_DEFAULTS.liveUrlDiscovery, false);
+});
+
+test('Mine: standalone questions and quotes invalidate cached misses independently, including on deletion', async (t) => {
+    const url = 'https://example.org/unarchived';
+    const lookup = () => handleOverlayMessage({ type: 'xray:overlay:lookup', url }, contentSender(url));
+    const reads = t.mock.method(globalThis.chrome.storage.local, 'get');
+    const atomReads = () => reads.mock.calls.filter(({ arguments: [keys] }) =>
+        keys?.includes('article_questions') || keys?.includes('article_quotes')).length;
+
+    assert.equal((await lookup()).disabled, true);
+    assert.equal(atomReads(), 0);
+    memStore['xray:flags'] = { inlineOverlay: true, networkOverlay: false };
+    assert.deepEqual((await lookup()).items, []);
+    const warmReads = atomReads();
+    assert.deepEqual((await lookup()).items, []);
+    assert.equal(atomReads(), warmReads, 'a warm miss must skip the two registries');
+
+    const question = await QuestionModel.create({ source_url: url, verbatim: 'Who paid?' });
+    const beforeHit = atomReads();
+    assert.equal((await lookup()).summary.questions, 1);
+    assert.equal(atomReads() - beforeHit, 2, 'reuse both registries after rebuilding the index');
+    await QuestionModel.delete(question.id);
+    assert.deepEqual((await lookup()).items, []);
+    const quote = await QuoteModel.create({ source_url: url, verbatim: 'We paid.' });
+    assert.equal((await lookup()).summary.quotes, 1);
+    await QuoteModel.delete(quote.id);
+    assert.deepEqual((await lookup()).items, []);
+    const afterDelete = atomReads();
+    await lookup();
+    assert.equal(atomReads(), afterDelete, 'deleted sources must leave the URL index');
+});
+
+test('Mine: a write during a URL scan cannot cache a stale miss for the canonical YouTube page', async (t) => {
+    const url = 'https://www.youtube.com/watch?v=abc123def45';
+    const lookup = () => handleOverlayMessage({ type: 'xray:overlay:lookup', url }, contentSender(url));
+    memStore['xray:flags'] = { inlineOverlay: true };
+    const read = QuoteModel.getAll;
+    t.mock.method(QuoteModel, 'getAll', async () => {
+        const prior = await read();
+        await QuoteModel.create({ source_url: 'https://youtu.be/abc123def45?t=12', verbatim: 'An update.' });
+        return prior;
+    }, { times: 1 });
+    await lookup();
+    assert.equal((await lookup()).summary.quotes, 1);
+});
+
+test('Mine: saved Reader anchors and timing reach lookup, private details stay in the card', async () => {
+    const url = 'https://example.org/interview';
+    memStore['xray:flags'] = { inlineOverlay: true, networkOverlay: false };
+    await saveArticle({ article: { url, title: 'Interview', markdown: 'Who paid? We paid.' } });
+    await QuestionModel.create({
+        source_url: url, verbatim: 'Who paid?', canonical_question: 'PRIVATE generalization',
+        asked_by: 'PRIVATE interviewer', in_source_answer: 'PRIVATE answer',
+        anchor: { selector: [{ type: 'TextQuoteSelector', exact: 'Who paid?', extra: 'PRIVATE' }] }
+    });
+    await QuoteModel.create({
+        source_url: url, verbatim: 'We paid.', speaker: 'PRIVATE speaker', context_note: 'PRIVATE context',
+        anchor: { selector: [{ type: 'FragmentSelector', value: 't=12,16' }] }
+    });
+    await QuoteModel.create({ source_url: OTHER_URL, original_source_url: url, verbatim: 'PRIVATE citation' });
+    await QuestionModel.create({ source_url: 'https://www.example.org/interview', verbatim: 'PRIVATE other host?' });
+
+    const lookup = await handleOverlayMessage({ type: 'xray:overlay:lookup', url }, contentSender(url));
+    assert.equal(lookup.summary.questions, 1);
+    assert.equal(lookup.summary.quotes, 1);
+    assert.ok(lookup.items.every((item) => item.ring === 'mine' && item.allowFuzzy));
+    assert.deepEqual(lookup.items.find((i) => i.kind === 'question').anchor,
+        [{ type: 'TextQuoteSelector', exact: 'Who paid?' }]);
+    const quote = lookup.items.find((i) => i.kind === 'quote');
+    assert.deepEqual([quote.quote, quote.seconds, quote.endSeconds], ['We paid.', 12, 16]);
+    assert.ok(!JSON.stringify(lookup).includes('PRIVATE'));
+
+    const card = await handleOverlayMessage({ type: 'xray:overlay:card', url }, cardSender(url));
+    assert.equal(card.items.length, 2);
+    assert.equal(card.items.find((i) => i.kind === 'question').detail.canonical_question, 'PRIVATE generalization');
+    assert.equal(card.items.find((i) => i.kind === 'quote').detail.context_note, 'PRIVATE context');
+});
+
+test('Mine: a saved alias works in both directions without an archive, including after a cached miss', async () => {
+    const { chrome } = globalThis;
+    const alias = 'https://archive.ph/a1234';
+    const url = 'https://example.org/original';
+    const lookup = (page) => handleOverlayMessage({ type: 'xray:overlay:lookup', url: page }, contentSender(page));
+    memStore['xray:flags'] = { inlineOverlay: true };
+    await QuestionModel.create({ source_url: alias, verbatim: 'What happened?' });
+    assert.deepEqual((await lookup(url)).items, []);
+    chrome.storage.local.set({ url_aliases: JSON.stringify({ [alias]: url }) });
+    assert.equal((await lookup(url)).summary.questions, 1);
+    await QuoteModel.create({ source_url: url, verbatim: 'This happened.' });
+    assert.equal((await lookup(alias)).summary.quotes, 1);
+    chrome.storage.local.set({ url_aliases: '{}' });
+    assert.equal((await lookup(url)).summary.questions, 0);
+    assert.equal((await lookup(alias)).summary.quotes, 0);
+});
+
+test('Mine: deduplicate my published copies but keep the same question and quote from a followed author', async () => {
+    const me = 'b'.repeat(64);
+    const question = { id: 'q1', source_url: PAGE_URL, verbatim: 'Who paid?' };
+    const quote = { id: 'qt1', source_url: PAGE_URL, verbatim: 'We paid.' };
+    const events = [me, PK_ALICE].flatMap((userPubkey) => [
+        { ...buildQuestionEvent(question, { userPubkey }), id: 'question-' + userPubkey },
+        { ...buildQuoteEvent(quote, { userPubkey }), id: 'quote-' + userPubkey }
+    ]);
+    const io = makeMockIo({ questions: { q1: question }, quotes: { qt1: quote }, circleResult: { events } });
+    io.selfPubkeys = async () => [me];
+    const res = await handleOverlayMessage({ type: 'xray:overlay:lookup', url: PAGE_URL }, contentSender(), io);
+    for (const kind of ['question', 'quote']) {
+        const items = res.items.filter((i) => i.kind === kind);
+        assert.deepEqual(items.map((i) => i.ring).sort(), ['circle', 'mine']);
+        assert.equal(items.find((i) => i.ring === 'mine').allowFuzzy, true);
+        assert.equal(items.find((i) => i.ring === 'circle').allowFuzzy, false);
+    }
+    assert.equal(io._state.badges[0].summary.questions, 2);
+    assert.equal(io._state.badges[0].summary.quotes, 2);
 });
 
 test('lookup returns disabled+empty when inlineOverlay is off; when enabled, strips all forbidden keys and updates toolbar doorbell badge', async () => {

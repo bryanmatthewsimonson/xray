@@ -24,6 +24,8 @@ import { normalize as normalizeUrl } from '../shared/metadata/url-normalizer.js'
 import { getArticle } from '../shared/archive-cache.js';
 import { loadAliasMap, loadDiscoveryAliasMap, resolveWithMap } from '../shared/url-aliases.js';
 import { ClaimModel } from '../shared/claim-model.js';
+import { QuestionModel, QUESTIONS_STORAGE_KEY } from '../shared/question-model.js';
+import { QuoteModel, QUOTES_STORAGE_KEY } from '../shared/quote-model.js';
 import { AssessmentModel } from '../shared/assessment-model.js';
 import { EvidenceLinker } from '../shared/evidence-linker.js';
 import { ForensicModel } from '../shared/forensic-model.js';
@@ -83,15 +85,17 @@ const DEFAULT_RELAYS = Object.freeze([
 
 // Bounded session-scoped in-memory caches of Tier 1 / Tier 2 relay pulls +
 // expanded strangers, plus a lightweight URL-presence index so browsing
-// unannotated pages skips deserializing all 8 storage registries.
+// unannotated pages skips deserializing the local registries.
 const pullCache = new Map();        // canonicalUrl -> { ..., expiresAt }
 const expandedAuthorsByUrl = new Map(); // canonicalUrl -> Set<pubkey>
 let _syncInFlight = null;
-let _localUrlIndex = null;          // Set<canonicalUrl> | null (invalidated on storage change)
+let _localUrlIndex = null;          // Promise<Set<canonicalUrl>> | null (invalidated on storage change)
 let _localUrlWatcherBound = false;
 
 const LOCAL_INDEX_STORAGE_KEYS = new Set([
     'article_claims',
+    QUESTIONS_STORAGE_KEY,
+    QUOTES_STORAGE_KEY,
     'behavioral_findings',
     'page_notes',
     'url_aliases'
@@ -112,21 +116,51 @@ function ensureLocalUrlWatcher() {
     });
 }
 
-async function getLocalUrlIndex(io) {
-    if (io !== defaultIo) return null;
-    if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.onChanged) return null;
+// Use the same local source identities for the presence check and the
+// full lookup. Never expand private records to guessed discovery hosts.
+function localSourceUrls(raw, aliasMap) {
+    const urls = canonicalUrlCandidates(raw);
+    const aliases = urls.filter((url) => aliasMap?.[url]);
+    return aliases.length ? urls.concat(aliases.map((url) => resolveWithMap(aliasMap, url))) : urls;
+}
+
+async function readLocalSources(io) {
+    const [claims, questions, quotes, findings] = await Promise.all([
+        safeCall(() => io.claims.getAll(), {}),
+        safeCall(() => io.questions.getAll(), {}),
+        safeCall(() => io.quotes.getAll(), {}),
+        safeCall(() => io.findings.getAll(), {})
+    ]);
+    return { claims, questions, quotes, findings };
+}
+
+async function localSourcesForPage(io, { article, candidates, aliasMap }) {
+    if (article || io !== defaultIo || !globalThis.chrome?.storage?.onChanged) return readLocalSources(io);
     ensureLocalUrlWatcher();
-    if (_localUrlIndex) return _localUrlIndex;
+    // Reuse the initial read for this lookup, but cache only the URL set.
+    // A write during the scan can invalidate the promise immediately.
+    let sources;
+    if (!_localUrlIndex) {
+        sources = readLocalSources(io);
+        _localUrlIndex = buildLocalUrlIndex(io, aliasMap, sources);
+    }
+    const urls = await _localUrlIndex;
+    if (!candidates.some((u) => urls.has(u))) return null;
+    return sources || readLocalSources(io);
+}
+
+async function buildLocalUrlIndex(io, aliasMap, sources) {
     const urls = new Set();
     const addUrl = (raw) => {
         if (typeof raw !== 'string' || !raw) return;
-        for (const c of canonicalUrlCandidates(raw)) urls.add(c);
+        for (const c of localSourceUrls(raw, aliasMap)) urls.add(c);
     };
-    const [claims, findings, notes] = await Promise.all([
-        safeCall(() => io.claims.getAll(), {}),
-        safeCall(() => io.findings.getAll(), {}),
+    const [{ claims, questions, quotes, findings }, notes] = await Promise.all([
+        sources,
         safeCall(() => io.notes.list ? io.notes.list() : [], [])
     ]);
+    for (const q of Object.values(questions || {})) addUrl(q?.source_url);
+    for (const q of Object.values(quotes || {})) addUrl(q?.source_url);
     for (const c of Object.values(claims || {})) {
         if (!c) continue;
         if (c.source_url) addUrl(c.source_url);
@@ -144,7 +178,6 @@ async function getLocalUrlIndex(io) {
     }
     const noteArr = Array.isArray(notes) ? notes : Object.values(notes || {});
     for (const n of noteArr) if (n && n.url) addUrl(n.url);
-    _localUrlIndex = urls;
     return urls;
 }
 
@@ -321,6 +354,8 @@ const defaultIo = {
         getBySourceUrl: (u) => ClaimModel.getBySourceUrl(u),
         getAll: () => ClaimModel.getAll()
     },
+    questions: { getAll: () => QuestionModel.getAll() },
+    quotes: { getAll: () => QuoteModel.getAll() },
     assessments: { getAll: () => AssessmentModel.getAll() },
     links: { getAll: () => EvidenceLinker.getAll() },
     findings: { getAll: () => ForensicModel.getAll() },
@@ -503,20 +538,11 @@ async function assemble(url, io, { allowTier2AutoPull = false, transientOutage =
     ];
     const selfPubkeys = await safeCall(() => io.selfPubkeys(), []);
 
-    // Fast negative-lookup path: if this page is neither locally archived
-    // nor present in the cached URL set of local claims/findings/notes, skip
-    // deserializing all 8 full chrome.storage.local registries on every tab!
-    const localUrlIdx = await getLocalUrlIndex(io);
-    const hasLocalHit = !!article
-        || !localUrlIdx
-        || candidates.some((u) => localUrlIdx.has(u));
-
-    // Local Mine-ring data (only read full registries when this page can match)
+    // Only read the remaining registries when this page can match.
+    const sources = await localSourcesForPage(io, { article, candidates, aliasMap });
     let notes = [];
-    let allClaimsObj = {};
     let allAssessmentsObj = {};
     let allLinksObj = {};
-    let allFindingsObj = {};
     let allPropsObj = {};
     let allVerdictsObj = {};
     let allIntegrityObj = {};
@@ -525,13 +551,11 @@ async function assemble(url, io, { allowTier2AutoPull = false, transientOutage =
     let localExtraction = null;
     let localCaseBriefs = [];
 
-    if (hasLocalHit) {
+    if (sources) {
         [
             notes,
-            allClaimsObj,
             allAssessmentsObj,
             allLinksObj,
-            allFindingsObj,
             allPropsObj,
             allVerdictsObj,
             allIntegrityObj,
@@ -541,10 +565,8 @@ async function assemble(url, io, { allowTier2AutoPull = false, transientOutage =
             localCaseBriefs
         ] = await Promise.all([
             safeCall(() => io.notes.forUrls(candidates), []),
-            safeCall(() => io.claims.getAll(), {}),
             safeCall(() => io.assessments.getAll(), {}),
             safeCall(() => io.links.getAll(), {}),
-            safeCall(() => io.findings.getAll(), {}),
             safeCall(() => io.propositions.getAll(), {}),
             safeCall(() => io.verdicts.getAll(), {}),
             safeCall(() => io.integrity.getAll(), {}),
@@ -565,14 +587,9 @@ async function assemble(url, io, { allowTier2AutoPull = false, transientOutage =
     const localRuns = localRunsGroups.flat().filter(Boolean);
 
     const candSet = new Set(candidates);
-    const pageClaims = [];
-    for (const c of Object.values(allClaimsObj || {})) {
-        if (!c || !c.source_url) continue;
-        const cands = canonicalUrlCandidates(c.source_url);
-        const matchesDirect = cands.some((u) => candSet.has(u));
-        const matchesAlias = !matchesDirect && cands.some((u) => candSet.has(resolveWithMap(aliasMap, u)));
-        if (matchesDirect || matchesAlias) pageClaims.push(c);
-    }
+    // A quote's original_source_url is a citation, not its capture page.
+    const onPage = (records) => Object.values(records || {}).filter((record) =>
+        localSourceUrls(record?.source_url, aliasMap).some((u) => candSet.has(u)));
 
     // Group local verdicts by proposition id
     const byProposition = {};
@@ -673,14 +690,16 @@ async function assemble(url, io, { allowTier2AutoPull = false, transientOutage =
             article,
             articleHash,
             extraHashes: priorHashes,
-            claims: pageClaims,
-            allClaimsById: allClaimsObj || {},
+            claims: onPage(sources?.claims),
+            questions: onPage(sources?.questions),
+            quotes: onPage(sources?.quotes),
+            allClaimsById: sources?.claims || {},
             assessments: Object.values(allAssessmentsObj || {}),
             links: Object.values(allLinksObj || {}),
             propositions: allPropsObj || {},
             verdicts: { byProposition },
             integrityFindings: Object.values(allIntegrityObj || {}),
-            findings: Object.values(allFindingsObj || {}),
+            findings: Object.values(sources?.findings || {}),
             auditRuns: localRuns || [],
             extraction: localExtraction || null,
             caseBriefs: localCaseBriefs || [],
