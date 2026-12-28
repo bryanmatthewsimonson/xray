@@ -23,7 +23,7 @@ import { ClaimModel, exactFromAnchor } from '../shared/claim-model.js';
 import { EvidenceLinker } from '../shared/evidence-linker.js';
 import { HypothesisEdgeModel } from '../shared/hypothesis-model.js';
 import * as ArchiveCache from '../shared/archive-cache.js';
-import { recordAlias, resolveAlias, loadAliasMap, resolveWithMap } from '../shared/url-aliases.js';
+import { recordAlias, resolveAlias, loadAliasMap, resolveWithMap, readerDiscoveryUrl } from '../shared/url-aliases.js';
 import { installEntityTagger, rehydrateEntityMarks, renderEntitiesBar, extractParagraphContext } from './entity-tagger.js';
 import { openClaimModal, openEvidenceLinkModal, openOthersClaimsModal, renderClaimsBar, rehydrateClaimMarks } from './claim-extractor.js';
 import { openAssessModal } from '../shared/assess-modal.js';
@@ -1036,7 +1036,8 @@ function timeRangeOfQuote(quote) {
  *   'never'            — skip the check entirely.
  */
 async function checkArchiveAvailability({ forceRelay = false } = {}) {
-    const url = state.article && state.article.url;
+    const article = state.article;
+    const url = article?.url;
     if (!url) return;
 
     const prefs = await loadPreferences();
@@ -1094,9 +1095,11 @@ async function checkArchiveAvailability({ forceRelay = false } = {}) {
     const probeRelay = forceRelay || mode === 'always' || currentLen < 1500;
     if (probeRelay) {
         try {
+            const lookupUrl = await readerDiscoveryUrl(article);
+            if (!lookupUrl) return;
             const resp = await browserApi.runtime.sendMessage({
                 type: 'xray:archive:reconstruct',
-                url
+                url: lookupUrl
             });
             if (resp && resp.ok && resp.found && resp.article) {
                 const reconstructedBody = resp.article.content || '';
@@ -3184,7 +3187,9 @@ async function refreshClaimsBar({ limit, reuseList = false } = {}) {
         }
         if (ev.target.closest('#xr-claims-others')) {
             const relays = await getConfiguredRelays();
-            const result = await openOthersClaimsModal({ url: state.article.url, relays });
+            const url = await readerDiscoveryUrl(state.article);
+            if (!url) return toast('Could not determine a safe URL for this lookup.', 'error');
+            const result = await openOthersClaimsModal({ url, relays });
             if (result && result.assessed) await refreshClaimsBar();
             return;
         }

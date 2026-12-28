@@ -40,7 +40,7 @@ globalThis.chrome={runtime:{id:ext,getURL:path=>'chrome-extension://'+ext+'/'+pa
 const load=name=>import(pathToFileURL(resolve('src/'+name+'.js')));
 const {NostrClient}=await load('shared/nostr-client');
 const {enrichArticleForPlatform}=await load('shared/platforms/index');
-const {recordAlias,loadAliasMap}=await load('shared/url-aliases');
+const {recordAlias,loadAliasMap,readerDiscoveryUrl}=await load('shared/url-aliases');
 const {normalize}=await load('shared/metadata/url-normalizer');
 const {handleOverlayMessage:send,_resetOverlayCachesForTests:reset}=await load('background/overlay');
 NostrClient.connectToRelay=async()=>{throw Error('network disabled')};
@@ -108,7 +108,7 @@ async function save(a,b){assert.ok(await recordAlias(a,b));}
 // Release invariants. Assert exact boundaries, plus positive controls to prevent
 // a disabled implementation from passing a privacy test by doing nothing.
 const {collectBackup,mergeBackup}=await load('shared/backup');
-const {pullPageFromRelays:pull,buildGraphJoinFilters:join}=await load('shared/context/relay-pull');
+const {pullPageFromRelays:pull,buildGraphJoinFilters:join,buildArchiveReconstructFilters,buildClaimLookupFilters}=await load('shared/context/relay-pull');
 const {resolveEventWebIdentity:identity}=await load('shared/context/anchor-resolve');
 const excluded=async url=>{
     const seen=await lookup(url);
@@ -152,6 +152,63 @@ test('G02 The actual extractor and both canonical pickers preserve privacy befor
         }
     }
 });
+test('Reader archive and claim filters use the pre-sort mirror address without changing the article',async()=>{
+    const builders=[buildArchiveReconstructFilters,buildClaimLookupFilters];
+    for(const [opts,target] of [
+        [{tab:way+page+'%23:~:text='+marker},page],
+        [{tab:way+today+escaped},page+'?z=9'],
+        [{tab:way+page+'?utm_source=abc%23:~:foo=1&%74ext='+marker},page],
+        [{tab:way+selected},normalize(original)],
+        [{canonical:long+escaped},page+'?z=9'],
+        [{og:long+escaped},page+'?z=9']
+    ]){
+        start();
+        const {article}=await capture(opts);
+        const stored=article.url;
+        assert.ok(stored.includes(marker));
+        await readerObservation(article);
+        const url=await readerDiscoveryUrl(article);
+        assert.equal(article.url,stored);
+        for(const build of builders){
+            const filters=build(url);
+            assert.equal(filters.length,2);
+            clean({'#r':filters[0]['#r'],'#i':filters[1]['#i']},target);
+        }
+    }
+    for(const literal of [page+plain,page+'/issue%2312',page+'?tag=%23node']){
+        const url=await readerDiscoveryUrl({url:literal});
+        for(const build of builders)assert.ok(build(url)[0]['#r'].includes(literal));
+    }
+});
+
+test('Reader never sends an ambiguous sorted mirror query when provenance is absent or unrelated',async()=>{
+    start();
+    const {article}=await capture({canonical:long+escaped});
+    for(const build of [buildArchiveReconstructFilters,buildClaimLookupFilters])assert.deepEqual(build(article.url),[]);
+    const hint=JSON.parse(mem[companion])[normalize(short)];
+    for(const invalid of [null,{...hint,for:middle},{...hint,url:middle},{...hint,via:'https://other.example'},
+        {...hint,url:page+'?text='+marker+'&z=9'}]){
+        mem[companion]=JSON.stringify({[normalize(short)]:invalid});
+        assert.equal(await readerDiscoveryUrl(article),'');
+    }
+    failedOp='get';
+    assert.equal(await readerDiscoveryUrl(article),'');
+    assert.equal(await readerDiscoveryUrl({...article,capture_url:way+today+escaped}),page+'?z=9');
+    assert.equal(await readerDiscoveryUrl({...article,capture_url:way+middle+plain}),'');
+});
+
+test('Reader suppresses a pre-sorted directive tail while retaining ordinary text search URLs',async()=>{
+    start();
+    const sorted=way+normalize(escaped);
+    const {article}=await capture({tab:sorted});
+    assert.equal(await readerDiscoveryUrl(article),'');
+    for(const build of [buildArchiveReconstructFilters,buildClaimLookupFilters])assert.deepEqual(build(sorted),[]);
+    const search=page+'?text=topic';
+    const cleanCapture=await capture({tab:way+search});
+    assert.equal(await readerDiscoveryUrl(cleanCapture.article),search);
+    assert.equal(await readerDiscoveryUrl({url:search}),search);
+});
+
 test('G03 DOM recovery and alias flattening are private in either write order',async()=>{
     for(const hidden of [page+combined,escaped,selected]){
         for(const first of [false,true]){

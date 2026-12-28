@@ -30,7 +30,13 @@ const {
     isArticleSnapshotOfUrls,
     buildUrlLookupFilters,
     buildGraphJoinFilters,
-    pullPageFromRelays
+    pullPageFromRelays,
+    buildArchiveReconstructFilters,
+    pickReconstructedArticle,
+    buildClaimLookupFilters,
+    filterClaimsForPage,
+    mergeRelayQueryResponses,
+    isImportedDocumentUrl
 } = await import('../src/shared/context/relay-pull.js');
 const { discoveryUrlCandidates } = await import('../src/shared/context/anchor-resolve.js');
 const { EventBuilder } = await import('../src/shared/event-builder.js');
@@ -852,4 +858,280 @@ test('PR #2b P0/P1 (B4 + v2 rebuild + B2 + B5): v1->v2 upgrade with open v1 hand
     // B5: YouTube exact wire URL matches both exact short URL and canonical watch URL
     assert.ok((await queryCircleForUrl('https://youtu.be/abcdef12345?t=95')).events.some((e) => e.id === 'c_yt_exact'));
     assert.ok((await queryCircleForUrl('https://www.youtube.com/watch?v=abcdef12345')).events.some((e) => e.id === 'c_yt_exact'));
+});
+
+test('PR #2c P0/P1 (B2 + B5 + D4 + outage): archive reconstruction, Reader claim lookup filters, page isolation, deterministic ties, and relay outage merging', async () => {
+    const { CASE_BRIEF_MARKER } = await import('../src/shared/corpus-publish.js');
+    const { ENTITY_PAGE_MARKER } = await import('../src/shared/entity-page-publish.js');
+
+    // 1. B5: Both archive & Reader claim filters preserve exact publisher YouTube URL AND canonical watch URL in #i and #r
+    const rawYt = 'https://youtu.be/abcdef12345?t=95';
+    const archYt = buildArchiveReconstructFilters(rawYt);
+    const claimYt = buildClaimLookupFilters(rawYt);
+    for (const filters of [archYt, claimYt]) {
+        assert.equal(filters.length, 2);
+        assert.ok(filters[0]['#r'].includes(rawYt));
+        assert.ok(filters[0]['#r'].includes('https://www.youtube.com/watch?v=abcdef12345'));
+        assert.ok(filters[1]['#i'].includes(rawYt), '#i must retain exact publisher YouTube wire ID');
+        assert.ok(filters[1]['#i'].includes('https://www.youtube.com/watch?v=abcdef12345'), '#i must include canonical watch URL');
+        assert.ok(filters[1]['#i'].every((u) => !u.includes('#')));
+    }
+    const fragFilters = buildClaimLookupFilters('https://example.com/story#:~:text=excerpt');
+    assert.ok(fragFilters[1]['#i'].every((u) => !u.includes('#')), '#i strips W3C text fragments');
+
+    // 2. B2 + B3 baseline + D4: pickReconstructedArticle rejects outbound links, conflicting r/i, two conflicting web i, rebuttals, and synthetic 30023s
+    const urlA = 'https://example.com/source-a';
+    const urlB = 'https://example.org/target-b';
+    const citing = await EventBuilder.buildArticleEvent(
+        { url: urlA, title: 'Citing A', markdown: 'See B', content: 'See B', links: [{ url: urlB, text: 'B' }] },
+        [],
+        PK_ALICE
+    );
+    citing.id = 'arch_citing';
+    assert.ok(citing.tags.some((t) => t[0] === 'r' && t[1] === urlB), 'fixture emits secondary outbound r tag');
+
+    const conflictRI = {
+        id: 'arch_cf_ri', kind: 30023, pubkey: PK_ALICE, created_at: 500,
+        tags: [['d', 'cf-ri'], ['r', urlA], ['i', urlB], ['title', 'Wrong A']], content: 'Wrong body A'
+    };
+    const twoWebI = {
+        id: 'arch_cf_i2', kind: 30023, pubkey: PK_ALICE, created_at: 501,
+        tags: [['d', 'cf-i2'], ['i', urlA], ['i', urlB], ['title', 'Wrong I2']], content: 'Wrong body I2'
+    };
+    const syntheticBrief = {
+        id: 'arch_syn_b', kind: 30023, pubkey: PK_ALICE, created_at: 502,
+        tags: [['d', 'syn-b'], ['r', urlB], ['t', CASE_BRIEF_MARKER], ['title', 'Brief']], content: 'Brief narrative'
+    };
+    const syntheticEntity = {
+        id: 'arch_syn_e', kind: 30023, pubkey: PK_ALICE, created_at: 503,
+        tags: [['d', 'syn-e'], ['r', urlB], ['t', ENTITY_PAGE_MARKER], ['title', 'Entity']], content: 'Entity narrative'
+    };
+    const rebuttal = {
+        id: 'arch_rebut', kind: 30023, pubkey: PK_ALICE, created_at: 504,
+        tags: [['d', 'reb'], ['r', urlA], ['responds-to', urlB, 'rebuts'], ['title', 'Rebut']], content: 'Rebuttal'
+    };
+    assert.equal(
+        pickReconstructedArticle([citing, conflictRI, twoWebI, syntheticBrief, syntheticEntity, rebuttal], urlB, EventBuilder.reconstructArticleFromEvent),
+        null,
+        'NONE of outbound citation, conflicting r/i, dual web i, synthetic brief/entity, or rebuttal may win reconstruction'
+    );
+
+    // Genuine i-only (with preceding doi: i) + duplicate delivery + D4 deterministic tie-break on equal created_at
+    const validHigh = {
+        id: 'ffff_higher_id', kind: 30023, pubkey: PK_BOB, created_at: 600,
+        tags: [['d', 'cap-b-2'], ['i', 'doi:10.1234/xyz'], ['i', urlB], ['title', 'Capture Bob']], content: 'Bob body'
+    };
+    const validLow = {
+        id: '0000_lower_id', kind: 30023, pubkey: PK_ALICE, created_at: 600,
+        tags: [['d', 'cap-b-1'], ['i', 'doi:10.1234/xyz'], ['i', urlB], ['title', 'Capture Alice']], content: 'Alice body'
+    };
+    const pickOrder1 = pickReconstructedArticle([validHigh, validLow, validLow], urlB, EventBuilder.reconstructArticleFromEvent);
+    const pickOrder2 = pickReconstructedArticle([validLow, validHigh, validHigh], urlB, EventBuilder.reconstructArticleFromEvent);
+    assert.equal(pickOrder1.pick.id, '0000_lower_id', 'D4: equal created_at breaks deterministically by lowest lexical id');
+    assert.equal(pickOrder2.pick.id, '0000_lower_id', 'D4: reversed input order produces identical winner');
+    assert.equal(pickOrder1.altCount, 1, 'duplicate deliveries are deduplicated before counting alternatives');
+
+    // 3. B2 Reader claim filter: rejects conflicting r=A, i=B on B; admits genuine i-only claim on B
+    const claimConflict = {
+        id: 'cl_cf', kind: 30040, pubkey: PK_ALICE, created_at: 700,
+        tags: [['d', 'c-cf'], ['r', urlA], ['i', urlB]], content: 'Claim actually about A'
+    };
+    const claimValidIOnly = {
+        id: 'cl_ok', kind: 30040, pubkey: PK_ALICE, created_at: 701,
+        tags: [['d', 'c-ok'], ['i', 'doi:10.1234/xyz'], ['i', urlB]], content: 'Genuine web-i-only claim on B'
+    };
+    const filteredB = filterClaimsForPage([claimConflict, claimValidIOnly, claimValidIOnly], urlB);
+    assert.deepEqual(filteredB.map((e) => e.id), ['cl_ok'], 'Reader claim filter must drop conflicting r=A/i=B and deduplicate genuine i-only claims');
+
+    // 4. Relay availability merging: resolved all-failed stats -> allUnreachable: true; partial rejection preserves surviving hit
+    const totalOutage = mergeRelayQueryResponses([
+        { ok: true, events: [], byRelay: { 'wss://dead.example': { received: 0, eose: true, failed: true, error: 'connect failed' } } },
+        { ok: true, events: [], byRelay: { 'wss://dead.example': { received: 0, eose: true, failed: true, error: 'connect failed' } } }
+    ]);
+    assert.equal(totalOutage.allUnreachable, true, 'all-failed byRelay stats must report allUnreachable instead of false empty');
+    assert.equal(totalOutage.relaysAnswered, 0);
+    assert.equal(totalOutage.relaysFailed, 1);
+    assert.equal(totalOutage.byRelay['wss://dead.example'].failed, true);
+
+    const partialSurvive = mergeRelayQueryResponses([
+        { ok: false, error: 'filter rejected' },
+        { ok: true, events: [claimValidIOnly], byRelay: { 'wss://live.example': { received: 1, eose: true, failed: false } } }
+    ]);
+    assert.equal(partialSurvive.allUnreachable, false);
+    assert.equal(partialSurvive.relaysAnswered, 1);
+    assert.equal(partialSurvive.events.length, 1);
+
+    const genuineEmpty = mergeRelayQueryResponses([
+        { ok: true, events: [], byRelay: { 'wss://live.example': { received: 0, eose: true, failed: false } } }
+    ]);
+    assert.equal(genuineEmpty.allUnreachable, false);
+    assert.equal(genuineEmpty.relaysAnswered, 1);
+    assert.equal(genuineEmpty.partialFailure, false);
+});
+
+test('PR #523 review regressions (B1/B2/F1/F2/F3/M1/M2): post-reconstruction address check, imported docs, code-unit ties, mirror/fragment cleanup, exact-host precedence, strict input validation, and missing-stats/partial-failure reporting', async () => {
+    const { syntheticTranscriptUrl } = await import('../src/shared/transcript-article.js');
+    const { CASE_BRIEF_MARKER } = await import('../src/shared/corpus-publish.js');
+    const urlA = 'https://alpha.example/post';
+    const urlB = 'https://beta.example/story';
+    const urlW = 'https://www.beta.example/story';
+
+    // B1: newer url=A, source=A, or non-web first r + i=B must NOT displace a genuine B capture or inflate altCount
+    const genuineB = {
+        id: '1'.repeat(64), kind: 30023, pubkey: PK_ALICE, created_at: 100,
+        tags: [['d', 'good-b'], ['i', 'doi:10.1/test'], ['i', 'isbn:123'], ['i', urlB], ['title', 'B']], content: 'Correct B'
+    };
+    for (const tags of [[['url', urlA], ['i', urlB]], [['source', urlA], ['i', urlB]], [['r', 'doi:10.1/x'], ['i', urlB]]]) {
+        const conflicting = {
+            id: '2'.repeat(64), kind: 30023, pubkey: PK_BOB, created_at: 200,
+            tags: [['d', 'foreign'], ...tags, ['title', 'A']], content: 'Foreign A'
+        };
+        const chosen = pickReconstructedArticle([genuineB, conflicting], urlB, EventBuilder.reconstructArticleFromEvent);
+        assert.equal(chosen.article.url, urlB);
+        assert.equal(chosen.article.textContent, 'Correct B');
+        assert.equal(chosen.altCount, 0);
+        assert.equal(pickReconstructedArticle([conflicting], urlB, EventBuilder.reconstructArticleFromEvent), null);
+    }
+    // Control: capture-url mirror stays eligible
+    const mirror = 'https://archive.ph/AbC12';
+    const mirrorEv = {
+        id: '3'.repeat(64), kind: 30023, pubkey: PK_ALICE, created_at: 100,
+        tags: [['d', 'mir'], ['r', urlA], ['capture-url', mirror], ['r', mirror], ['title', 'Mirror']], content: 'Mirror body'
+    };
+    const mirrorPick = pickReconstructedArticle([mirrorEv], mirror, EventBuilder.reconstructArticleFromEvent);
+    assert.equal(mirrorPick.article.url, urlA);
+    assert.equal(mirrorPick.article.capture_url, mirror);
+
+    // B2: bounded synthetic imported documents (transcript, PDF, EPUB) recover exact r-only archive & claims while rejecting arbitrary file:// and secondary citations
+    const transcriptUrl = await syntheticTranscriptUrl('Text', 'Fixture');
+    for (const importedUrl of [
+        transcriptUrl,
+        'file:///imported/0123456789abcdef/report.pdf',
+        'file:///imported/epub/0123456789abcdef/ch1'
+    ]) {
+        assert.equal(isImportedDocumentUrl(importedUrl), true);
+        const archF = buildArchiveReconstructFilters(importedUrl);
+        const claimF = buildClaimLookupFilters(importedUrl);
+        assert.deepEqual(archF, [{ kinds: [30023], '#r': [importedUrl], limit: 50 }]);
+        assert.deepEqual(claimF, [{ kinds: [30040], '#r': [importedUrl], limit: 200 }]);
+
+        const capture = await EventBuilder.buildArticleEvent({ url: importedUrl, title: 'Imp', markdown: 'Body', content: 'Body' }, [], PK_ALICE);
+        const claim = EventBuilder.buildClaimEvent({ id: 'imp-c', text: 'Imported claim', about: [] }, importedUrl, 'Imp', PK_ALICE, {});
+        capture.id = '4'.repeat(64);
+        claim.id = '5'.repeat(64);
+        assert.equal(pickReconstructedArticle([capture], importedUrl, EventBuilder.reconstructArticleFromEvent)?.article.url, importedUrl);
+        assert.deepEqual(filterClaimsForPage([claim], importedUrl).map((e) => e.id), [claim.id]);
+
+        // Secondary r citation, synthetic case-brief, and cross-leaking onto web urlB are rejected
+        const secondaryRef = { id: '6'.repeat(64), kind: 30023, pubkey: PK_BOB, created_at: 300, tags: [['d', 'sec'], ['r', urlA], ['r', importedUrl]], content: 'Ref' };
+        const syntheticImp = { id: '7'.repeat(64), kind: 30023, pubkey: PK_BOB, created_at: 300, tags: [['d', 'syn'], ['r', importedUrl], ['t', CASE_BRIEF_MARKER]], content: 'Brief' };
+        assert.equal(pickReconstructedArticle([secondaryRef, syntheticImp], importedUrl, EventBuilder.reconstructArticleFromEvent), null);
+        assert.deepEqual(filterClaimsForPage([{ ...secondaryRef, kind: 30040 }], importedUrl), []);
+        const impWithWebI = { id: '8'.repeat(64), kind: 30040, pubkey: PK_BOB, created_at: 300, tags: [['d', 'imp-i'], ['r', importedUrl], ['i', urlB]], content: 'Imported' };
+        assert.deepEqual(filterClaimsForPage([impWithWebI], urlB), [], 'imported-doc primary r must not leak onto web urlB via i');
+    }
+    for (const badFile of ['file:///etc/passwd', 'file:///imported/0123456789abcdef/..', 'file:///imported/nothex/doc.pdf']) {
+        assert.equal(isImportedDocumentUrl(badFile), false);
+        assert.deepEqual(buildArchiveReconstructFilters(badFile), []);
+        assert.deepEqual(buildClaimLookupFilters(badFile), []);
+    }
+
+    // F1: locale-independent code-unit tie-break ('aa' < 'b0' regardless of locale or case)
+    const aaEv = { id: 'aa'.padEnd(64, '0'), kind: 30023, pubkey: PK_ALICE, created_at: 500, tags: [['d', 'd1'], ['r', urlB]], content: 'AA' };
+    const b0Ev = { id: 'b0'.padEnd(64, '0'), kind: 30023, pubkey: PK_BOB, created_at: 500, tags: [['d', 'd2'], ['r', urlB]], content: 'B0' };
+    assert.equal(pickReconstructedArticle([b0Ev, aaEv], urlB, EventBuilder.reconstructArticleFromEvent).pick.id, aaEv.id);
+    assert.equal(pickReconstructedArticle([aaEv, b0Ev], urlB, EventBuilder.reconstructArticleFromEvent).pick.id, aaEv.id);
+
+    // F2: strip W3C text fragments and Wayback-encoded directives before emitting #r/#i, preserving literal %23 paths
+    const wayback = 'https://web.archive.org/web/20250101/';
+    for (const dirty of [urlB + '#:~:text=SELECTION', wayback + urlB + '%23:~:text=SELECTION']) {
+        for (const build of [buildArchiveReconstructFilters, buildClaimLookupFilters]) {
+            const [rF, iF] = build(dirty);
+            assert.ok(rF['#r'].includes(urlB) && iF['#i'].includes(urlB), `clean URL missing for ${dirty}`);
+            assert.ok([...rF['#r'], ...iF['#i']].every((u) => !u.includes('SELECTION')), `SELECTION leaked for ${dirty}`);
+        }
+    }
+    const literalPath = urlB + '/issue%2312';
+    assert.ok(buildArchiveReconstructFilters(wayback + literalPath)[0]['#r'].includes(literalPath));
+
+    // F3: exact host capture beats newer guessed www. capture with altCount=0; www. still works as fallback when alone
+    const exactOld = { id: 'a'.repeat(64), kind: 30023, pubkey: PK_ALICE, created_at: 100, tags: [['d', 'ex'], ['r', urlB]], content: 'Exact' };
+    const wwwNew = { id: 'b'.repeat(64), kind: 30023, pubkey: PK_BOB, created_at: 200, tags: [['d', 'ww'], ['r', urlW]], content: 'WWW' };
+    const exactWin = pickReconstructedArticle([wwwNew, exactOld], urlB, EventBuilder.reconstructArticleFromEvent);
+    assert.deepEqual([exactWin.article.url, exactWin.altCount], [urlB, 0]);
+    const wwwFallback = pickReconstructedArticle([wwwNew], urlB, EventBuilder.reconstructArticleFromEvent);
+    assert.deepEqual([wwwFallback.article.url, wwwFallback.altCount], [urlW, 0]);
+
+    // M1 & M2: invalid/non-HTTP(S) inputs emit [] filters; empty byRelay with zero events is allUnreachable; partial failure flagged
+    for (const invalid of ['', null, 42, 'not-a-url', 'ftp://example.test/a', 'ftp://youtu.be/abcdef12345', 'javascript:alert(1)']) {
+        assert.deepEqual(buildArchiveReconstructFilters(invalid), []);
+        assert.deepEqual(buildClaimLookupFilters(invalid), []);
+    }
+    const missingStats = mergeRelayQueryResponses([{ ok: true, events: [], byRelay: {} }]);
+    assert.equal(missingStats.allUnreachable, true);
+    assert.equal(missingStats.error, 'no relay responses');
+    const partialEmpty = mergeRelayQueryResponses([
+        { ok: false, error: 'r failed' },
+        { ok: true, events: [], byRelay: { 'wss://live.example': { received: 0, eose: true, failed: false } } }
+    ]);
+    assert.equal(partialEmpty.allUnreachable, false);
+    assert.equal(partialEmpty.partialFailure, true);
+});
+
+test('import identity requires the literal first r, even with a second exact r and a web i', () => {
+    const url = 'file:///imported/epub/0123456789abcdef/Part%201%2Fch%204%235';
+    const web = 'https://example.org/story';
+    const event = { id: 'e'.repeat(64), pubkey: PK_ALICE, created_at: 10, content: 'Chapter', kind: 30023 };
+    const row = (first) => ({ ...event, tags: [['d', 'chapter'], first, ['r', url], ['i', web]] });
+    for (const first of [['r'], ['r', ''], ['r', ' '], ['r', ' ' + url + ' '], ['r', null]]) {
+        const capture = row(first);
+        assert.equal(pickReconstructedArticle([capture], url, () => assert.fail('ineligible capture rebuilt')), null);
+        const claim = { ...capture, kind: 30040 };
+        assert.deepEqual(filterClaimsForPage([claim], url), []);
+        assert.deepEqual(filterClaimsForPage([claim], web), []);
+    }
+    const eligible = row(['r', url]);
+    assert.equal(pickReconstructedArticle([eligible], url, EventBuilder.reconstructArticleFromEvent)?.article.url, url);
+    const claim = { ...eligible, kind: 30040 };
+    assert.deepEqual(filterClaimsForPage([claim], url), [claim]);
+    assert.deepEqual(filterClaimsForPage([claim], web), []);
+    const doi = { ...row(['r', 'doi:10.1/example']), kind: 30040 };
+    assert.deepEqual(filterClaimsForPage([doi], web), [doi]);
+});
+
+test('import IDs reject URL dot segments and backslashes, preserving encoded chapter IDs', () => {
+    for (const dir of ['imported', 'imported/epub']) {
+        const prefix = 'file:///' + dir + '/0123456789abcdef/';
+        for (const leaf of ['.', '..', '%2e', '%2E%2e', '.%2E', '%2e.', '..\\chapter', 'part\\chapter']) {
+            const url = prefix + leaf;
+            assert.equal(isImportedDocumentUrl(url), false, url);
+            assert.deepEqual(buildArchiveReconstructFilters(url), []);
+            assert.deepEqual(buildClaimLookupFilters(url), []);
+        }
+        for (const leaf of ['Part%201%2Fch%204%235', '1%2E2.pdf', 'chapter%5C1']) {
+            assert.equal(isImportedDocumentUrl(prefix + leaf), true);
+        }
+    }
+});
+
+test('a completed sibling filter cannot mask missing or incomplete relay responses', () => {
+    const relay = 'wss://one.example', other = 'wss://two.example';
+    const done = { received: 0, eose: true };
+    const hit = { id: '1'.repeat(64), pubkey: PK_BOB, kind: 30040, tags: [['d', 'one']] };
+    const response = (byRelay, events = []) => ({ ok: true, byRelay, events });
+    const complete = response({ [relay]: { received: 1, eose: true } }, [hit]);
+    for (const sibling of [response({ [relay]: { received: 0, eose: false } }), response({}),
+        response(undefined), response({ [relay]: done, [other]: done })]) {
+        for (const pair of [[complete, sibling], [sibling, complete]]) {
+            const merged = mergeRelayQueryResponses(pair);
+            assert.equal(merged.partialFailure, true);
+            assert.equal(merged.allUnreachable, false);
+            assert.deepEqual(merged.events, [hit]);
+        }
+    }
+    const timedOut = response({ [relay]: { received: 0, eose: false } });
+    assert.equal(mergeRelayQueryResponses([timedOut, response({ [relay]: done })]).partialFailure, true);
+    assert.equal(mergeRelayQueryResponses([timedOut, timedOut]).allUnreachable, true);
+    assert.equal(mergeRelayQueryResponses([response({ [relay]: { received: 1, eose: false } }, [hit])]).partialFailure, true);
+    assert.equal(mergeRelayQueryResponses([complete, response({ [relay]: done })]).partialFailure, false);
 });
