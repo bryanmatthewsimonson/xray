@@ -1077,3 +1077,61 @@ test('PR #523 review regressions (B1/B2/F1/F2/F3/M1/M2): post-reconstruction add
     assert.equal(partialEmpty.allUnreachable, false);
     assert.equal(partialEmpty.partialFailure, true);
 });
+
+test('import identity requires the literal first r, even with a second exact r and a web i', () => {
+    const url = 'file:///imported/epub/0123456789abcdef/Part%201%2Fch%204%235';
+    const web = 'https://example.org/story';
+    const event = { id: 'e'.repeat(64), pubkey: PK_ALICE, created_at: 10, content: 'Chapter', kind: 30023 };
+    const row = (first) => ({ ...event, tags: [['d', 'chapter'], first, ['r', url], ['i', web]] });
+    for (const first of [['r'], ['r', ''], ['r', ' '], ['r', ' ' + url + ' '], ['r', null]]) {
+        const capture = row(first);
+        assert.equal(pickReconstructedArticle([capture], url, () => assert.fail('ineligible capture rebuilt')), null);
+        const claim = { ...capture, kind: 30040 };
+        assert.deepEqual(filterClaimsForPage([claim], url), []);
+        assert.deepEqual(filterClaimsForPage([claim], web), []);
+    }
+    const eligible = row(['r', url]);
+    assert.equal(pickReconstructedArticle([eligible], url, EventBuilder.reconstructArticleFromEvent)?.article.url, url);
+    const claim = { ...eligible, kind: 30040 };
+    assert.deepEqual(filterClaimsForPage([claim], url), [claim]);
+    assert.deepEqual(filterClaimsForPage([claim], web), []);
+    const doi = { ...row(['r', 'doi:10.1/example']), kind: 30040 };
+    assert.deepEqual(filterClaimsForPage([doi], web), [doi]);
+});
+
+test('import IDs reject URL dot segments and backslashes, preserving encoded chapter IDs', () => {
+    for (const dir of ['imported', 'imported/epub']) {
+        const prefix = 'file:///' + dir + '/0123456789abcdef/';
+        for (const leaf of ['.', '..', '%2e', '%2E%2e', '.%2E', '%2e.', '..\\chapter', 'part\\chapter']) {
+            const url = prefix + leaf;
+            assert.equal(isImportedDocumentUrl(url), false, url);
+            assert.deepEqual(buildArchiveReconstructFilters(url), []);
+            assert.deepEqual(buildClaimLookupFilters(url), []);
+        }
+        for (const leaf of ['Part%201%2Fch%204%235', '1%2E2.pdf', 'chapter%5C1']) {
+            assert.equal(isImportedDocumentUrl(prefix + leaf), true);
+        }
+    }
+});
+
+test('a completed sibling filter cannot mask missing or incomplete relay responses', () => {
+    const relay = 'wss://one.example', other = 'wss://two.example';
+    const done = { received: 0, eose: true };
+    const hit = { id: '1'.repeat(64), pubkey: PK_BOB, kind: 30040, tags: [['d', 'one']] };
+    const response = (byRelay, events = []) => ({ ok: true, byRelay, events });
+    const complete = response({ [relay]: { received: 1, eose: true } }, [hit]);
+    for (const sibling of [response({ [relay]: { received: 0, eose: false } }), response({}),
+        response(undefined), response({ [relay]: done, [other]: done })]) {
+        for (const pair of [[complete, sibling], [sibling, complete]]) {
+            const merged = mergeRelayQueryResponses(pair);
+            assert.equal(merged.partialFailure, true);
+            assert.equal(merged.allUnreachable, false);
+            assert.deepEqual(merged.events, [hit]);
+        }
+    }
+    const timedOut = response({ [relay]: { received: 0, eose: false } });
+    assert.equal(mergeRelayQueryResponses([timedOut, response({ [relay]: done })]).partialFailure, true);
+    assert.equal(mergeRelayQueryResponses([timedOut, timedOut]).allUnreachable, true);
+    assert.equal(mergeRelayQueryResponses([response({ [relay]: { received: 1, eose: false } }, [hit])]).partialFailure, true);
+    assert.equal(mergeRelayQueryResponses([complete, response({ [relay]: done })]).partialFailure, false);
+});

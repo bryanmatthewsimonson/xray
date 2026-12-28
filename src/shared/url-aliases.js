@@ -21,7 +21,7 @@
 
 import { Storage } from './storage.js';
 import { Utils } from './utils.js';
-import { extractRawMirrorTarget, mirrorDiscoverySource, resolveUrlIdentityFromUrl, stripMirrorDirective } from './url-identity.js';
+import { extractRawMirrorTarget, matchesDiscoverySource, mirrorDiscoverySource, resolveUrlIdentityFromUrl, stripMirrorDirective } from './url-identity.js';
 
 const KEY = 'url_aliases';
 const DISCOVERY_KEY = 'url_discovery_aliases';
@@ -92,6 +92,28 @@ export async function loadAliasMap() {
 export async function loadDiscoveryAliasMap() {
     const m = await Storage.get(DISCOVERY_KEY, {});
     return m && typeof m === 'object' && !Array.isArray(m) ? m : {};
+}
+
+/** Reader relay lookups only. Keep the stored identity for cache, joins and publication. */
+export async function readerDiscoveryUrl({ url, capture_url: captureUrl }) {
+    if (!extractRawMirrorTarget(captureUrl) || typeof url !== 'string') return url;
+    const original = norm(url);
+    const stripped = stripMirrorDirective(url, true);
+    // A retained text field could be the tail of a sorted or dropped directive.
+    const unambiguous = (normalized) => /[?&]text=/i.test(normalized) ? '' : normalized;
+    // Read the wrapper first. Dropping a tracking field can erase the marker entirely.
+    if (resolveUrlIdentityFromUrl(captureUrl)?.original === original) {
+        const clean = mirrorDiscoverySource(captureUrl);
+        if (clean !== captureUrl) return unambiguous(norm(clean));
+        if (stripped === null) return url;
+    }
+    if (stripped === null) return unambiguous(original) ? url : '';
+    // Short snapshot URLs need the hint saved from the long canonical at capture.
+    const hints = await loadDiscoveryAliasMap().catch(() => ({}));
+    const hint = hints[norm(captureUrl)];
+    if (hint?.for === original && hint.via === new URL(captureUrl).origin &&
+        matchesDiscoverySource(original, hint.url)) return unambiguous(hint.url);
+    return unambiguous(norm(stripped)); // Empty when the original query order cannot be recovered.
 }
 
 /**

@@ -971,10 +971,13 @@ export function openOthersClaimsModal({ url, relays }) {
         // Render + wire the foreign-claim cards (re-run after each
         // assessment so badges update in place).
         const paint = async (events, byRelay, partialFailure = false) => {
-            body.innerHTML = await renderOthersClaims(events, byRelay, { partialFailure });
+            const importUrl = isImportedDocumentUrl(url) ? url : '';
+            const refs = [];
+            body.innerHTML = await renderOthersClaims(events, byRelay, { partialFailure, importUrl, refs });
+            foreignClaimRefs = refs;
             body.querySelectorAll('[data-action="assess-foreign"]').forEach((btn) => {
                 btn.addEventListener('click', async () => {
-                    const ref = lastSeenForeignClaims()[Number(btn.dataset.fidx)];
+                    const ref = refs[Number(btn.dataset.fidx)];
                     if (!ref) return;
                     childOpen = true;
                     if (modal.style) modal.style.display = 'none';
@@ -1041,12 +1044,11 @@ export function openOthersClaimsModal({ url, relays }) {
  * canonical-keyed assessment map so already-judged foreign claims
  * render their badges.
  */
-async function renderOthersClaims(events, byRelay, { partialFailure = false } = {}) {
+async function renderOthersClaims(events, byRelay, { partialFailure, importUrl, refs }) {
     const [assessMap, canon] = await Promise.all([
         assessmentsByCanonicalRef(),
         makeClaimRefCanonicalizer()
     ]);
-    foreignClaimRefs = [];
     const relayCount = Object.keys(byRelay || {}).length;
     const eventCount = (events || []).length;
     const partialCue = partialFailure ? ' <span class="xr-others-modal__partial">(partial — some queries failed)</span>' : '';
@@ -1061,6 +1063,7 @@ async function renderOthersClaims(events, byRelay, { partialFailure = false } = 
     </div>`;
 
     if (eventCount === 0) {
+        if (partialFailure) return summary + `<div class="xr-others-modal__empty">No claims returned so far. Some queries did not finish. Try again to check for more claims.</div>`;
         return summary + `<div class="xr-others-modal__empty">No kind-30040 events for this URL on the queried relays — you may be first, or the piece hasn't been tagged yet.</div>`;
     }
 
@@ -1074,7 +1077,7 @@ async function renderOthersClaims(events, byRelay, { partialFailure = false } = 
     const authorCards = [...byAuthor.entries()].map(([pubkey, evs]) => {
         evs.sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
         const shortNpub = pubkey.slice(0, 12);
-        const claims = evs.map((ev) => renderForeignClaim(ev, assessMap, canon)).join('');
+        const claims = evs.map((ev) => renderForeignClaim(ev, assessMap, canon, importUrl, refs)).join('');
         return `
           <section class="xr-others-modal__author">
             <header class="xr-others-modal__author-head">
@@ -1106,7 +1109,7 @@ export function lastSeenForeignClaims() {
 // Phase 11.3: each row carries an Assess action + any existing
 // assessment's badges (matched by the event's coordinate — which
 // collapses to the local id when the claim is actually ours).
-function renderForeignClaim(event, assessMap, canon) {
+function renderForeignClaim(event, assessMap, canon, importUrl, refs) {
     const tags = event.tags || [];
     const firstOf = (name) => {
         const t = tags.find((x) => x[0] === name);
@@ -1133,14 +1136,14 @@ function renderForeignClaim(event, assessMap, canon) {
     // Assessability needs a coordinate (d + author pubkey) and the
     // url/text snapshots the assessment record stores.
     const dTag = firstOf('d');
-    const firstR = firstOf('r');
-    const url = isImportedDocumentUrl(firstR) ? firstR : (resolveEventWebIdentity(event).primaryUrl || firstR);
+    // filterClaimsForPage already verified the literal first r for this import.
+    const url = importUrl || resolveEventWebIdentity(event).primaryUrl;
     let assessBlock = '';
     let badges = '';
     if (dTag && event.pubkey && text && url) {
         const coord = `30040:${event.pubkey}:${dTag}`;
         const aboutPubkeys = tags.filter((t) => t[0] === 'p' && t[3] === 'about').map((t) => t[1]);
-        const idx = foreignClaimRefs.push({ coord, url, text, event_id: event.id || null, about_pubkeys: aboutPubkeys }) - 1;
+        const idx = refs.push({ coord, url, text, event_id: event.id || null, about_pubkeys: aboutPubkeys }) - 1;
         const existing = assessMap && canon ? assessMap.get(canon(coord)) : null;
         badges = renderAssessmentBadges(existing, globalThis.document);
         assessBlock = `<button type="button" class="xr-claims__btn" data-action="assess-foreign" data-fidx="${idx}"

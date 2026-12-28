@@ -400,7 +400,7 @@ export async function pullPageFromRelays({
 
 // X-Ray's bounded synthetic identities for local PDFs, URL-less transcripts, and EPUB chapters.
 // eslint-disable-next-line no-control-regex
-const IMPORTED_DOC_URL_RE = /^file:\/\/\/imported\/(?:epub\/)?[0-9a-f]{16}\/(?!\.\.?$)[^/?#\s\x00-\x1f\x7f]+$/;
+const IMPORTED_DOC_URL_RE = /^file:\/\/\/imported\/(?:epub\/)?[0-9a-f]{16}\/(?!(?:\.|%2[eE]){1,2}$)[^/\\?#\s\x00-\x1f\x7f]+$/;
 
 /** True iff `url` matches X-Ray's synthetic local-import identity format (never arbitrary `file://` paths). */
 export function isImportedDocumentUrl(url) {
@@ -408,42 +408,31 @@ export function isImportedDocumentUrl(url) {
 }
 
 function firstRTag(ev) {
-    const r = Array.isArray(ev?.tags) ? ev.tags.find((t) => Array.isArray(t) && t[0] === 'r' && typeof t[1] === 'string' && t[1].trim()) : null;
-    return r ? r[1].trim() : '';
+    // A malformed primary must never promote a later citation to the document identity.
+    return Array.isArray(ev?.tags) ? ev.tags.find((t) => Array.isArray(t) && t[0] === 'r') : undefined;
 }
 
 function cleanCallerWebSource(url) {
     if (typeof url !== 'string' || !url || !exactWebDiscoveryKey(url)) return '';
     const cleaned = mirrorDiscoverySource(url);
-    if (!cleaned) return '';
-    const h = cleaned.indexOf('#'), noHash = h === -1 ? cleaned : cleaned.slice(0, h);
-    return exactWebDiscoveryKey(noHash) ? noHash : '';
+    // A flattened query may already have sorted the directive's fields ahead of its marker.
+    if (!cleaned || (cleaned === url && stripMirrorDirective(url, true) === '')) return '';
+    const noHash = cleaned.split('#', 1)[0];
+    const key = exactWebDiscoveryKey(noHash);
+    if (!key || (cleaned !== url && /[?&]text=/i.test(key))) return '';
+    return noHash;
 }
 
 function buildSingleKindUrlFilters(url, kind, limit) {
     if (isImportedDocumentUrl(url)) return [{ kinds: [kind], '#r': [url], limit }];
     const src = cleanCallerWebSource(url);
     if (!src) return [];
-    const rUrls = [];
-    const iUrls = [];
-    const addR = (u) => { if (u && !rUrls.includes(u)) rUrls.push(u); };
-    const addI = (u) => { if (u && !iUrls.includes(u)) iUrls.push(u); };
-    addR(src);
-    const exact = exactWebDiscoveryKey(src);
-    const disc = discoveryUrlKey(src);
-    addR(exact);
-    addR(disc);
-    addI(exact);
-    addI(disc);
-    for (const cand of discoveryUrlCandidates(src)) {
-        addR(cand);
-        addI(exactWebDiscoveryKey(cand));
-        addI(discoveryUrlKey(cand));
-    }
-    const filters = [];
-    if (rUrls.length) filters.push({ kinds: [kind], '#r': rUrls, limit });
-    if (iUrls.length) filters.push({ kinds: [kind], '#i': iUrls, limit });
-    return filters;
+    // Candidates are already fragment-free web keys. Only legacy r also needs the raw spelling.
+    const keys = [...new Set([exactWebDiscoveryKey(src), discoveryUrlKey(src), ...discoveryUrlCandidates(src)])];
+    return [
+        { kinds: [kind], '#r': [...new Set([src, ...keys])], limit },
+        { kinds: [kind], '#i': keys, limit }
+    ];
 }
 
 /** Build `#r` + fragment-free `#i` filters for `kind 30023` archive reconstruction. */
@@ -498,7 +487,7 @@ export function pickReconstructedArticle(events, url, reconstructFn) {
     const candidates = [];
     for (const ev of unique) {
         if (imported) {
-            if (isSyntheticArticleEvent(ev) || firstRTag(ev) !== url) continue;
+            if (isSyntheticArticleEvent(ev) || firstRTag(ev)?.[1] !== url) continue;
             const rebuilt = reconstructFn(ev);
             if (!rebuilt || rebuilt.url !== url) continue;
             candidates.push({ ev, article: rebuilt, isExact: true });
@@ -524,11 +513,16 @@ export function pickReconstructedArticle(events, url, reconstructFn) {
 export function filterClaimsForPage(events, url) {
     if (!Array.isArray(events) || !events.length || typeof url !== 'string' || !url) return [];
     if (isImportedDocumentUrl(url)) {
-        return dedupeReplaceableDeterministic(events.filter((ev) => ev && ev.kind === 30040 && firstRTag(ev) === url));
+        return dedupeReplaceableDeterministic(events.filter((ev) => ev && ev.kind === 30040 && firstRTag(ev)?.[1] === url));
     }
     const sets = pageUrlMatchSets(url);
     if (!sets) return [];
-    return dedupeReplaceableDeterministic(events.filter((ev) => ev && ev.kind === 30040 && !isImportedDocumentUrl(firstRTag(ev)) && eventMatchesPageUrls(ev, sets.pageSet)));
+    return dedupeReplaceableDeterministic(events.filter((ev) => {
+        if (ev?.kind !== 30040) return false;
+        const r = firstRTag(ev);
+        if (r && (typeof r[1] !== 'string' || !r[1].trim() || /^\s*file:/i.test(r[1]))) return false;
+        return eventMatchesPageUrls(ev, sets.pageSet);
+    }));
 }
 
 /**
@@ -546,10 +540,11 @@ export function mergeRelayQueryResponses(responses) {
     }
     const events = dedupeReplaceableDeterministic(okResps.flatMap((r) => r.events));
     const byRelay = {};
-    let hadFailedStat = false;
+    // Coverage is per filter and relay. A sibling's EOSE cannot complete a timed-out query.
+    let incomplete = false;
     for (const r of okResps) {
         for (const [relayUrl, stat] of Object.entries(r.byRelay || {})) {
-            if (stat && stat.failed) hadFailedStat = true;
+            if (!stat?.eose || stat.failed) incomplete = true;
             const prev = byRelay[relayUrl] || { received: 0, eose: false, answered: false, failed: false };
             const answeredNow = !!(stat && !stat.failed && (stat.eose || stat.received > 0));
             const answered = prev.answered || answeredNow;
@@ -570,7 +565,9 @@ export function mergeRelayQueryResponses(responses) {
     }
     const failedFilters = list.length - okResps.length;
     const allUnreachable = okResps.length === 0 || (relaysAnswered === 0 && events.length === 0);
-    const partialFailure = !allUnreachable && (failedFilters > 0 || relaysFailed > 0 || hadFailedStat);
+    const relayCount = relaysAnswered + relaysFailed;
+    const missingStats = okResps.some((r) => !relayCount || Object.keys(r.byRelay || {}).length < relayCount);
+    const partialFailure = !allUnreachable && (failedFilters > 0 || incomplete || missingStats);
     return {
         events,
         byRelay,
