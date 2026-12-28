@@ -20,7 +20,7 @@ import { fetchCorpus, FALLBACK_RELAYS } from './corpus.js';
 import { saveRecords, loadRecords, getMeta, setMeta, clearAll } from './portal-cache.js';
 import {
     buildItems, applyFilters, typeCounts, facetValues, isOtherClient,
-    kindLabel, pageWindow, TYPE_DEFS, CORE_TAB_KEYS, EMPTY_FILTERS } from './library.js';
+    entitySubjectPubkey, kindLabel, pageWindow, TYPE_DEFS, CORE_TAB_KEYS, EMPTY_FILTERS } from './library.js';
 import { buildBuckets, brushRange } from './timeline.js';
 import { el, svgEl, clear, truncate, shortKey } from './dom.js';
 import { mountTranscriptImport } from './import-transcript.js';
@@ -401,17 +401,17 @@ function buildRow(item) {
             badges.appendChild(b);
         }
     }
-    if ((item.typeKey === 'entity' || item.typeKey === 'case') && item.event.pubkey) {
+    const subjectPk = (item.typeKey === 'entity' || item.typeKey === 'case')
+        ? entitySubjectPubkey(item) : null;
+    if (subjectPk) {
         const btn = el('button', 'xr-badge xr-badge--action', item.typeKey === 'case' ? '☰ Dashboard' : '✳ Spokes');
         btn.type = 'button';
         if (item.typeKey === 'case') btn.dataset.xr = SMOKE_ANCHORS.caseDashboard;
         btn.title = item.typeKey === 'case'
             ? 'Open this case\'s published-items dashboard'
             : 'Open this entity\'s spokes graph';
-        btn.addEventListener('click', () => {
-            if (item.typeKey === 'case') viewCallbacks.onOpenCase(item.event.pubkey);
-            else viewCallbacks.onFocusEntity(item.event.pubkey);
-        });
+        const openSubject = item.typeKey === 'case' ? viewCallbacks.onOpenCase : viewCallbacks.onFocusEntity;
+        btn.addEventListener('click', () => openSubject(subjectPk));
         badges.appendChild(btn);
     }
     head.appendChild(badges);
