@@ -1,11 +1,5 @@
-// Transcriber client — the ONLY module that talks to the two loopback
-// services behind the "Transcribe locally" feature: the companion
-// transcription API (companion/transcriber/, default 127.0.0.1:8756)
-// and the optional LM Studio OpenAI-compatible endpoint for drafting
-// claim candidates (default localhost:1234). Runs in the background
-// service worker (the llm-client.js topology: pages reach it via
-// xray:transcribe:* messages).
-//
+// Companion jobs run in the background worker over Native Messaging
+// (opt-in) or the manual loopback API. LM Studio always uses loopback.
 // Security invariant: both base URLs are PINNED TO LOOPBACK literals.
 // Only the companion PORT and the LM Studio path/port are
 // configurable — validating a fully user-configurable URL against
@@ -17,6 +11,7 @@
 
 import { loadFlags, isEnabled } from './metadata/feature-flags.js';
 import { SUGGESTABLE_ENTITY_TYPES, LLM_SUGGEST_KINDS_STORAGE, normalizeSuggestKinds } from './llm-prompts.js';
+import { nativeCompanion, onDemandEnabled } from './native-companion.js';
 import { youtubeVideoId } from './media-key.js';
 
 export const TRANSCRIBER_DEFAULT_PORT = 8756;
@@ -47,7 +42,8 @@ export const LMSTUDIO_DEFAULT_MODEL = 'qwen/qwen3.6-27b';
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
 
-const START_HINT = 'Start it with `uv run xray-transcriber` — setup guide: companion/transcriber/README.md.';
+const START_HINT = 'Set up on-demand startup in Settings → Advanced or run `uv run xray-transcriber` manually. See companion/transcriber/README.md.';
+const LOCAL_ERROR = 'Local transcription is optional. Install the companion with --local or choose a cloud engine in Settings → Advanced.';
 
 // ------------------------------------------------------------------
 // Storage + URL plumbing
@@ -63,7 +59,10 @@ function storageGet(keys) {
     return new Promise((resolve) => {
         const area = storageArea();
         if (!area) { resolve({}); return; }
-        try { area.get(keys, (res) => resolve(res || {})); }
+        try {
+            if (globalThis.browser?.storage?.local === area) area.get(keys).then(resolve, () => resolve({}));
+            else area.get(keys, (res) => resolve(res || {}));
+        }
         catch (_) { resolve({}); }
     });
 }
@@ -116,11 +115,15 @@ function unreachable(port) {
     return {
         ok: false,
         unreachable: true,
-        error: `Companion transcription service not reachable at ${transcriberBaseUrl(port)}. ${START_HINT}`
+        error: `X-Ray companion not reachable at ${transcriberBaseUrl(port)}. ${START_HINT}`
     };
 }
 
 async function companionFetch(path, { port, init = {}, timeoutMs = 0, fetchFn = fetch } = {}) {
+    if (await onDemandEnabled()) {
+        const result = await nativeCompanion.request(path, init.body ? JSON.parse(init.body) : {});
+        return { ...result, native: true };
+    }
     const base = transcriberBaseUrl(port);
     const opts = { ...init };
     // Optional shared secret (the companion's TRANSCRIBER_TOKEN):
@@ -144,7 +147,7 @@ async function companionFetch(path, { port, init = {}, timeoutMs = 0, fetchFn = 
     try { body = await resp.json(); } catch (_) { /* non-JSON error body */ }
     if (!resp.ok) {
         const detail = (body && (body.detail || body.error)) || `HTTP ${resp.status}`;
-        return { ok: false, status: resp.status, error: `Transcriber request failed: ${detail}` };
+        return { ok: false, status: resp.status, error: `X-Ray companion request failed: ${detail}` };
     }
     return { ok: true, body };
 }
@@ -192,12 +195,12 @@ export async function startTranscription(videoUrl, { port, fetchFn = fetch, prov
     // with its own wording, which reads like a broken feature rather
     // than an out-of-date service. A YouTube URL with no parseable id
     // is deliberately treated as generic (likely a typo; the companion
-    // cannot run it either). Probe /health and name the fix. Unreachable
-    // falls through — the POST below fails with the normal reachable
-    // error, the one that already carries the setup hint.
+    // cannot run it either). Reuse this check for an explicit engine.
+    let probe;
     if (!youtubeVideoId(body.url)) {
-        const probe = await companionFetch('/health', { port, fetchFn, timeoutMs: 3000 });
-        if (probe.ok && !(probe.body && probe.body.generic_urls)) {
+        probe = await companionFetch('/health', { port, fetchFn, timeoutMs: 3000 });
+        if (!probe.ok) return probe;
+        if (!probe.body?.generic_urls) {
             return {
                 ok: false,
                 // Two different causes, and the common one is the cheap
@@ -231,18 +234,17 @@ export async function startTranscription(videoUrl, { port, fetchFn = fetch, prov
         // companion IGNORES these fields and runs its env default, so an
         // explicit "Local" pick could silently upload audio to a cloud
         // env default. Refuse unless the build honors per-request
-        // engines OR its default already matches the choice. Unreachable
-        // falls through — the POST fails with the normal reachable error.
-        const ping = await companionFetch('/health', { port, fetchFn, timeoutMs: 3000 });
-        if (ping.ok) {
-            const h = ping.body || {};
-            const envDefault = String(h.provider || 'local').trim().toLowerCase();
-            if (!h.request_provider && envDefault !== engine) {
-                return {
-                    ok: false,
-                    error: `The companion service is too old to honor a per-job engine choice — it would run its own default (${envDefault}) instead of ${engine}. Update it: git pull in the X-Ray repo, then restart the service.`
-                };
-            }
+        // engines OR its default already matches the choice.
+        probe ??= await companionFetch('/health', { port, fetchFn, timeoutMs: 3000 });
+        if (!probe.ok) return probe;
+        const h = probe.body || {};
+        if (engine === 'local' && h.local_available === false) return { ok: false, error: LOCAL_ERROR };
+        const envDefault = String(h.provider || 'local').trim().toLowerCase();
+        if (!h.request_provider && envDefault !== engine) {
+            return {
+                ok: false,
+                error: `The companion service is too old to honor a per-job engine choice — it would run its own default (${envDefault}) instead of ${engine}. Update it: git pull in the X-Ray repo, then restart the service.`
+            };
         }
     }
     const res = await companionFetch('/transcribe', {
@@ -288,7 +290,8 @@ export async function prepareMediaArchive(
     { quality = '720', alsoTranscribe = false, provider = null, port, fetchFn = fetch } = {}
 ) {
     const probe = await companionFetch('/health', { port, fetchFn, timeoutMs: 3000 });
-    if (probe.ok && !(probe.body && probe.body.media_archive)) {
+    if (!probe.ok) return probe;
+    if (!probe.body?.media_archive) {
         return {
             ok: false,
             error: 'This companion service does not support Blossom media archiving yet. '
@@ -298,7 +301,7 @@ export async function prepareMediaArchive(
     }
     const body = { url: String(mediaUrl || ''), quality: String(quality || '720') };
     if (alsoTranscribe) {
-        if (probe.ok && !(probe.body && probe.body.media_archive_v2)) {
+        if (!probe.body.media_archive_v2) {
             return {
                 ok: false,
                 error: 'Restart your companion service (`uv run xray-transcriber`) to enable combined download + transcription.'
@@ -320,6 +323,9 @@ export async function prepareMediaArchive(
             chosen = (stored == null || stored === '') ? null : normalizeEngine(mapDirectToCompanion(stored));
         }
         if (chosen === 'ask') chosen = null;
+        if ((chosen || probe.body.provider || 'local') === 'local' && probe.body.local_available === false) {
+            return { ok: false, error: LOCAL_ERROR };
+        }
         if (chosen) {
             body.provider = chosen;
             if (chosen !== 'local') {
@@ -419,6 +425,7 @@ export async function pingTranscriber({ port, fetchFn = fetch, timeoutMs = 3000,
     const res = await companionFetch('/health', { port, fetchFn, timeoutMs });
     if (!res.ok) return res;
     const out = { ok: true, health: res.body };
+    if (res.native) return { ...out, native: true, authOk: true };
     if (probeAuth) {
         // Any token-guarded path works; an unknown job id is the
         // cheapest — it never mutates. 401 = token mismatch; 404 (or

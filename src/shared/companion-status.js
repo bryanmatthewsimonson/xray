@@ -33,16 +33,15 @@ export function engineName(id) {
     return e || 'local';
 }
 
-/**
- * Whether a /health snapshot rules out running local jobs right now.
- * Currently just the missing-HF_TOKEN case — pyannote diarization can't
- * load without it, so the companion fails local jobs immediately
- * (pipeline.py). One definition shared by the Options status panel and
- * the reader's engine picker, so "local is blocked" never drifts
- * between the two surfaces.
- */
+// Missing fields mean an older companion. Only block on an explicit signal.
+export function localBlockReason(health) {
+    if (health?.local_available === false) return 'Install the companion with --local for WhisperX, or choose a cloud engine.';
+    if (health?.hf_token === false) return 'Local WhisperX needs HF_TOKEN on the companion. See companion/transcriber/README.md.';
+    return '';
+}
+
 export function localBlockedByHealth(health) {
-    return !!(health && health.hf_token === false);
+    return Boolean(localBlockReason(health));
 }
 
 /**
@@ -67,6 +66,9 @@ export function deriveCompanionState({ resp, enginePref = '', port = 8756, direc
 
     const startCommand = 'cd companion\\transcriber\nuv run xray-transcriber';
 
+    if (resp.native && !resp.ok) {
+        return { ...base, level: 'err', state: 'On-demand startup failed', detail: resp.error };
+    }
     if (!resp.ok) {
         // The companion-free configuration is a first-class state, not a
         // failure. Saying "transcribing stays unavailable" to a user who
@@ -120,7 +122,7 @@ export function deriveCompanionState({ resp, enginePref = '', port = 8756, direc
 
     const version = h.version ? `v${h.version}` : 'version unknown';
     const device = h.device && h.device !== 'unknown' ? `, ${h.device}` : '';
-    const facts = [`Running (${version}${device})`];
+    const facts = [`${resp.native ? 'On demand' : 'Running'} (${version}${device})`];
 
     // Which engine will ACTUALLY run: this extension's preference wins
     // when the build honors it, otherwise the companion's own default.
@@ -144,20 +146,29 @@ export function deriveCompanionState({ resp, enginePref = '', port = 8756, direc
         };
     }
 
-    // ffmpeg is required for every engine; current builds refuse to
-    // start without it, so this only fires on an older one.
-    if (h.ffmpeg === false) {
+    // A GUI browser may have a different PATH from the installer.
+    if (h.ffmpeg === false || h.ffprobe === false) {
         return {
             level: 'warn',
-            state: 'Running without ffmpeg',
-            detail: `${detail}. ffmpeg is missing, and every engine needs it to download audio.`,
-            steps: ['Install it: winget install Gyan.FFmpeg', 'Restart the service from a NEW terminal.'],
+            state: 'Missing ffmpeg or ffprobe',
+            detail: `${detail}. The companion needs ffmpeg and ffprobe to prepare media.`,
+            steps: [resp.native ? 'Install ffmpeg and ffprobe, then rerun the installer above.' : 'Install ffmpeg and ffprobe and restart the service from a new terminal.'],
             command: ''
         };
     }
 
     // Local jobs need HF_TOKEN or they fail before the download.
     const willRunLocal = enginePref === 'local' || (!enginePref && companionDefault === 'local');
+    if (willRunLocal && h.local_available === false) {
+        return {
+            ...base,
+            level: 'warn',
+            state: 'Ready for media and cloud transcription',
+            detail: 'Full video archiving works. Your default transcription engine requires the optional local install.',
+            steps: [localBlockReason(h)],
+            command: resp.native ? '' : 'uv run --extra local xray-transcriber'
+        };
+    }
     if (willRunLocal && localBlockedByHealth(h)) {
         return {
             level: 'warn',
@@ -165,13 +176,15 @@ export function deriveCompanionState({ resp, enginePref = '', port = 8756, direc
             detail: `${detail}. No Hugging Face token, so local transcription fails before the download starts — you get no transcript at all.`,
             steps: [
                 'Create a read token at https://hf.co/settings/tokens and accept the pyannote/speaker-diarization-community-1 terms.',
-                'Run: setx HF_TOKEN hf_your_token_here',
-                'Restart the service from a NEW terminal — setx never updates open ones.',
+                'On Windows, run setx HF_TOKEN hf_your_token_here',
+                resp.native
+                    ? 'Set HF_TOKEN in the browser environment and restart the browser.'
+                    : 'Restart the service from a NEW terminal — setx never updates open ones.',
                 'Or switch the engine above to AssemblyAI or Deepgram, which need no token.'
             ],
             command: ''
         };
     }
 
-    return { level: 'ok', state: 'Running', detail, steps: [], command: '' };
+    return { level: 'ok', state: resp.native ? 'Ready on demand' : 'Running', detail, steps: [], command: '' };
 }

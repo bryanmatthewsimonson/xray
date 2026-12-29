@@ -350,7 +350,13 @@ test('rule 4: message registry — two listeners, closed literal set, every send
     const code = new Map([...SRC].map(([f, s]) => [f, strip(s, { keepStrings: true })]));
     const bg = code.get('src/background/index.js'), ct = code.get('src/content/index.js');
 
-    const listeners = [...code].filter(([, s]) => /onMessage\.addListener\s*\(/.test(s)).map(([f]) => f);
+    // The companion Port receives replies to outgoing native requests. It
+    // must never become another runtime.onMessage dispatch chain.
+    const native = 'src/shared/native-companion.js';
+    assert.match(code.get(native), /current\.onMessage\.addListener\(/);
+    const listeners = [...code].filter(([f, s]) => /onMessage\.addListener\s*\(/.test(
+        f === native ? s.replace('current.onMessage.addListener(', '') : s
+    )).map(([f]) => f);
     sortedEq(listeners, ['src/background/index.js', 'src/content/index.js'],
         'exactly two onMessage listeners: a third dispatch chain needs the ARCH-3 registry first');
 

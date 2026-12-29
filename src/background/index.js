@@ -50,6 +50,7 @@ import { loadFlags, isEnabled } from '../shared/metadata/feature-flags.js';
 import { publishConfirmed, IDENTITY_KINDS } from '../shared/confirmed-publish.js';
 import { gatePublish } from '../shared/publish-gate.js';
 import { respondCompare } from './compare-handlers.js';
+import { onDemandEnabled } from '../shared/native-companion.js';
 import { getTranscribeConfig, getTranscriberPort, pingTranscriber, startTranscription, getJobStatus, draftClaimCandidates } from '../shared/transcriber-client.js';
 import { startDirectTranscription, getDirectJobStatus, resolveTranscribeRoute, DIRECT_ENGINE_ID } from '../shared/direct-transcribe.js';
 import { transcribeDirectDeepgram, DEEPGRAM_ENGINE_ID } from '../shared/direct-transcribe-deepgram.js';
@@ -200,6 +201,7 @@ async function registerContextMenus() {
  */
 function refreshTranscribeMenuTitle() {
     (async () => {
+        if (await onDemandEnabled()) return; // startup must not launch the companion
         const port = await getTranscriberPort();
         const resp = await pingTranscriber({ port });
         if (!resp || !resp.ok) return;
@@ -861,15 +863,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
 
     // ------------------------------------------------------------------
-    // Local transcription (companion service on 127.0.0.1) — the
-    // xray:transcribe:* family. The fetches live HERE (not the reader
-    // page) per the llm-client topology; the client module pins both
-    // base URLs to loopback literals. The reader drives the job loop —
-    // each poll message resets the MV3 idle timer, so no keepalive.
-    // Note: "transcribe" here means the local WhisperX companion; the
-    // PDF-scan LLM transcription is a different feature (xray:llm:extract
-    // mode 'transcription').
-    // ------------------------------------------------------------------
+    // Only extension pages can start companion jobs or read their results.
+    if (['xray:transcribe:ping', 'xray:transcribe:start', 'xray:transcribe:status'].includes(message.type)
+        && !fromExtensionPage(sender)) {
+        sendResponse({ ok: false, error: 'Extension pages only.' });
+        return false;
+    }
     if (message.type === 'xray:transcribe:config') {
         getTranscribeConfig().then(
             (cfg) => sendResponse({ ok: true, ...cfg }),

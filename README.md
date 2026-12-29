@@ -248,18 +248,16 @@ in — content scripts don't re-inject on extension reload.
 For a persistent Firefox install, package and sign via
 [`web-ext sign`](https://extensionworkshop.com/documentation/develop/web-ext-command-reference/).
 
-### Optional: the transcription companion
+### Optional X-Ray companion
 
-The **Transcribe** button for YouTube (and podcast audio) needs a small
-local Python service that ships in this repo at
-[`companion/transcriber/`](companion/transcriber/README.md). It is
-optional — everything else works without it — but note that it is
-required for **both** the local and the cloud (AssemblyAI / Deepgram)
-engines, because the audio download runs on your machine either way.
-Setup is in
-[`companion/transcriber/README.md`](companion/transcriber/README.md);
-the extension's **Settings → Advanced → Transcription** panel shows
-whether it is running and what to do when it isn't.
+Install the [companion](companion/transcriber/README.md#on-demand-setup)
+once for full YouTube archives to Blossom and companion-routed AssemblyAI
+or Deepgram transcription. **Settings → Advanced → Transcription** shows
+the browser-specific command and the optional on-demand startup switch.
+The browser launches the companion for work and closes it when idle.
+Add `--local` only for WhisperX and speaker diarization on your machine.
+Existing manual HTTP setups still work. Republishing a capture with its
+existing transcript and media references works without the companion.
 
 ## First-run setup
 
@@ -410,6 +408,8 @@ runtime assets (cmaps / standard fonts / wasm) into `dist/`.
 - `https://api.anthropic.com/*` host permission — the opt-in LLM-assist
   features (Suggest, epistemic auditor, moral lens, corpus synthesis)
   call the Anthropic API with **your own** key; X-Ray never proxies.
+- `nativeMessaging` (optional) — start the installed companion on demand
+  and exchange job requests and results.
 - `http://127.0.0.1/*`, `http://localhost/*` host permissions — reach
   services on your own machine: the opt-in local transcription
   companion (`companion/transcriber/`) and a local LM Studio server.

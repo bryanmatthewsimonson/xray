@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+    createReaderBlossomController,
     runBlossomArchiveFlow,
     blossomJobRecordKey,
     describeBlossomProgress,
@@ -14,6 +15,86 @@ import {
 
 const SHA = 'c'.repeat(64);
 const SERVER = { url: 'http://127.0.0.1:3000', allowLan: false, scope: 'loopback' };
+
+function readerWithOfflineCompanion({ article = {}, choice, continueWithoutMedia = false } = {}) {
+    const state = {
+        id: 'capture-1',
+        article: {
+            url: 'https://www.youtube.com/watch?v=abc123DEF45', platform: 'youtube',
+            markdown: '## Transcript\n\nHello',
+            transcription: { segments: [{ start: 0, end: 1, text: 'Hello' }] },
+            ...article
+        }
+    };
+    const messages = [], failures = [];
+    const controller = createReaderBlossomController({
+        getState: () => state,
+        chromeApi: {
+            runtime: {
+                sendMessage(msg, reply) {
+                    messages.push(msg);
+                    if (msg.type === 'xray:blossom:config') return reply({ enabled: true, servers: [SERVER] });
+                    if (msg.type === 'xray:blossom:uploadBlob') {
+                        return reply({ ok: true, entry: { role: 'transcript', sha256: SHA, mime: 'text/vtt' } });
+                    }
+                    reply({ ok: false, unreachable: true, error: 'Companion offline' });
+                }
+            }
+        },
+        saveArchivedArticle: async () => {},
+        openStartModal: async () => {
+            assert.notEqual(choice, undefined, 'no media dialog unless explicitly requested');
+            return choice;
+        },
+        confirmWithoutMedia: async error => { failures.push(error); return continueWithoutMedia; },
+        toast: msg => assert.fail(msg)
+    });
+    return { controller, state, messages, failures };
+}
+
+test('YouTube publish uploads captions directly and reuses them on republish without contacting the companion', async () => {
+    const { controller, state, messages } = readerWithOfflineCompanion();
+    assert.equal(await controller.publishMediaType(), 'video');
+    assert.equal(await controller.maybeArchiveBeforePublish({ archiveMedia: false }), true);
+    assert.equal(await controller.maybeArchiveBeforePublish(), true);
+    const ops = messages.filter(m => m.type !== 'xray:blossom:config');
+    assert.deepEqual(ops.map(m => m.type), ['xray:blossom:uploadBlob']);
+    assert.equal(ops[0].kind, 'transcript-vtt');
+    assert.match(ops[0].text, /WEBVTT[\s\S]+Hello/);
+    assert.equal(state.article.mediaArchive[0].sha256, SHA);
+    assert.equal(state.article.markdown, '## Transcript\n\nHello');
+});
+
+test('an archived primary file is reused, even if attached after the review opened', async () => {
+    const mediaArchive = [{ role: 'primary', sha256: SHA, mime: 'video/mp4' }];
+    const { controller, messages } = readerWithOfflineCompanion({ article: { mediaArchive, transcription: null } });
+    assert.equal(await controller.publishMediaType(), null);
+    assert.equal(await controller.maybeArchiveBeforePublish({ archiveMedia: true }), true);
+    assert.ok(messages.every(m => m.type === 'xray:blossom:config'));
+});
+
+test('optional video download failure requires a choice to publish without it and never requests transcription', async () => {
+    for (const continueWithoutMedia of [false, true]) {
+        const { controller, messages, failures, state } = readerWithOfflineCompanion({
+            choice: { action: 'archive', server: SERVER, archiveMedia: true }, continueWithoutMedia
+        });
+        assert.equal(await controller.maybeArchiveBeforePublish({ archiveMedia: true }), continueWithoutMedia);
+        assert.deepEqual(failures, ['Companion offline']);
+        const ops = messages.filter(m => m.type !== 'xray:blossom:config');
+        assert.deepEqual(ops.map(m => m.type), ['xray:blossom:uploadBlob', 'xray:blossom:prepare']);
+        assert.equal(ops[1].alsoTranscribe, false);
+        assert.deepEqual(state.article.mediaArchive.map(e => e.role), ['transcript']);
+    }
+});
+
+test('cancel stops publication and skip continues, neither attempts a download or asks again', async () => {
+    for (const choice of [null, { action: 'skip' }]) {
+        const { controller, messages, failures } = readerWithOfflineCompanion({ choice });
+        assert.equal(await controller.maybeArchiveBeforePublish({ archiveMedia: true }), !!choice);
+        assert.equal(messages.some(m => m.type === 'xray:blossom:prepare'), false);
+        assert.deepEqual(failures, []);
+    }
+});
 
 function makeStubIo(overrides = {}) {
     const storage = new Map();

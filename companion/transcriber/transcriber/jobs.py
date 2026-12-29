@@ -118,6 +118,10 @@ class JobStore:
         with self.lock:
             self._jobs.pop(job_id, None)
 
+    def active_ids(self) -> list[str]:
+        with self.lock:
+            return [job.job_id for job in self._jobs.values() if job.status in ACTIVE_STATUSES]
+
     def active_count(self) -> int:
         """Number of queued + running + awaiting_auth jobs (the /health queue_depth)."""
         with self.lock:

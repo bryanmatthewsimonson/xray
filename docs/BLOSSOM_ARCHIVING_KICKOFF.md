@@ -193,12 +193,18 @@ START -to END -i <blossom_url> -c copy clip.mp4`). For `2160`/`max`, YouTube
 delivers VP9/AV1 streams; lossless remuxing avoids hours of CPU transcoding
 while preserving HTTP range-seekability in `ffmpeg` and modern browsers.
 
-**One-off override at archive / publish time:**
-- In the reader's **Archive media** modal (and in the publish preflight if
-  `blossomArchiving` is ON and the YouTube capture is not yet archived—or when
-  upgrading quality), an inline **Quality** dropdown prefills from Settings
-  (`720p`) and lets the operator select any preset above for that single job
-  without mutating Settings.
+**Publishing a capture and archiving the source file**
+- Publish and republish use the current text, transcript and existing media
+  references. X-Ray uploads eligible small assets such as WebVTT captions
+  directly to configured Blossom storage. Neither step needs the companion.
+- For a video or audio capture without an archived source file, **Review public
+  release** offers an unchecked option to archive the file. Selecting it uses
+  the [X-Ray companion](../companion/transcriber/README.md#on-demand-setup)
+  to download the file without loading any transcription models. If that fails, the operator can publish
+  without the file or cancel. Cancelling an upload stops publication.
+- The toolbar archive dialog and the optional file archive during publication
+  both offer a **Quality** dropdown. It defaults to the setting (`720p` on
+  installation) and applies the chosen preset to that single job.
 - Re-archiving the same capture at a different quality produces a new `sha256`
   and updates the `role: 'primary'` entry in `article.mediaArchive` (keeping
   older hashes in `article.mediaArchive` only if explicitly retained as
