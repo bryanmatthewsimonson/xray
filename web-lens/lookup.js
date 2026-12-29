@@ -89,7 +89,7 @@ export async function lookup(target, query, relays) {
         const projection = buildPageContext(url, { foreign: {
             everyoneEvents: scoped, expandedUnfollowed: scoped.map(e => e.pubkey), profiles
         } });
-        return { events: scoped, projection, authors };
+        return { events: scoped, projection, authors, profiles };
     }
     if (target.type === 'entity') return dossier(query, target.value);
     const event = await exact(query, target);

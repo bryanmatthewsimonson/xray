@@ -1354,6 +1354,15 @@ it shows work **newest-first and never re-ranks it**; and it collapses
 material from people you *don't* follow into counts, so a hostile relay
 can't flood your view. `npub`s sit beside names everywhere.
 
+The Reader and side panel prefer your local follow label, then a cached
+profile name, then an abbreviated npub. **Profile** marks a self-reported
+name. Hover over the byline to compare the full npub and hexadecimal key.
+The same name can belong to several keys. The Reader credits incorporated
+claims and marks them as excluded from your publications.
+
+See the [two-researcher walk](TWO_RESEARCHER_WALK.md) to test a Follow Pack,
+Circle Sync, a shared subject and a reply.
+
 Three tabs:
 
 - **Feed** — the newest published work from the researchers you follow

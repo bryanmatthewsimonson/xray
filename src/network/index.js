@@ -18,7 +18,7 @@ import { NETWORK_FEED_KINDS, buildAuthorFilters, assembleNetworkFeed, widenRelay
 import { normalizeRelayUrl, pullRelayListFor } from '../shared/entity-sync.js';
 import { hydrateNetworkBlossomMedia } from './blossom-card.js';
 import { Storage } from '../shared/storage.js';
-import { Crypto } from '../shared/crypto.js';
+import { authorChip, researcher, shortNpub } from '../shared/researcher.js';
 import { EntityModel } from '../shared/entity-model.js';
 import { adoptForeignEntity } from '../shared/adopt-entity.js';
 import {
@@ -63,11 +63,6 @@ function escapeHtml(s) {
     return String(s ?? '').replace(/[&<>"']/g, (c) => (
         { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
     ));
-}
-
-function shortNpub(pubkey) {
-    const npub = Crypto.hexToNpub(pubkey) || pubkey;
-    return npub.length > 20 ? `${npub.slice(0, 12)}…${npub.slice(-6)}` : npub;
 }
 
 function setStatus(text) {
@@ -140,14 +135,17 @@ async function refreshProfiles(relays, pubkeys) {
     const newestBy = new Map();
     for (const ev of resp.events) {
         const pk = (ev.pubkey || '').toLowerCase();
+        if (ev.kind !== 0 || !pubkeys.includes(pk)) continue;
         const cur = newestBy.get(pk);
         if (!cur || (ev.created_at || 0) > (cur.created_at || 0)) newestBy.set(pk, ev);
     }
     for (const [pk, ev] of newestBy) {
         let content = {};
         try { content = JSON.parse(ev.content || '{}'); } catch (_) { continue; }
+        if (!content || typeof content !== 'object' || Array.isArray(content)
+            || (state.profiles.get(pk)?.updatedAt || 0) > (ev.created_at || 0)) continue;
         const snapshot = {
-            name: content.name ? String(content.name).slice(0, 200) : null,
+            name: researcher(pk, null, content).name,
             about: content.about ? String(content.about).slice(0, 500) : null,
             updatedAt: ev.created_at || 0
         };
@@ -157,12 +155,9 @@ async function refreshProfiles(relays, pubkeys) {
 }
 
 /** Display name: local label wins; then the profile's claimed name. */
-function displayName(pubkey) {
-    const f = state.follows.find((e) => e.pubkey === pubkey);
-    if (f && f.label) return { name: f.label, claimed: false };
-    const p = state.profiles.get(pubkey);
-    if (p && p.name) return { name: p.name, claimed: true };
-    return { name: shortNpub(pubkey), claimed: false };
+function authorBadge(pubkey) {
+    const follow = state.follows.find(f => f.pubkey === pubkey);
+    return authorChip(researcher(pubkey, follow?.label, state.profiles.get(pubkey)));
 }
 
 // ------------------------------------------------------------------
@@ -186,7 +181,7 @@ async function renderFollows() {
         return `
         <li class="xr-network__follow" data-pk="${escapeHtml(f.pubkey)}">
             <span class="xr-network__follow-label">${escapeHtml(f.label || '(unlabeled)')}</span>
-            <span class="xr-network__npub" title="${escapeHtml(Crypto.hexToNpub(f.pubkey) || f.pubkey)}">${escapeHtml(shortNpub(f.pubkey))}</span>
+            <span class="xr-network__npub" title="${escapeHtml(researcher(f.pubkey).title)}">${escapeHtml(shortNpub(f.pubkey))}</span>
             ${claimed}
             <span class="xr-network__badge">${f.relayHints && f.relayHints.length ? `${f.relayHints.length} relay hint${f.relayHints.length === 1 ? '' : 's'}` : 'no relay hints'}</span>
             <button class="xr-network__btn xr-network__btn--ghost" data-action="unfollow">Unfollow</button>
@@ -467,7 +462,7 @@ function renderFeed() {
             by your follows; adopt to join them to your entity graph:</div>
             ${candidates.slice(0, 8).map((c) => `
             <div class="xr-network__collapsed-row" data-pk="${escapeHtml(c.pubkey)}">
-                <span class="xr-network__npub">${escapeHtml(shortNpub(c.pubkey))}</span>
+                <span class="xr-network__npub">${authorBadge(c.pubkey)}</span>
                 <span>${c.count} ref${c.count === 1 ? '' : 's'} (${escapeHtml(c.roles.join(', '))})</span>
                 ${fofChip(c.pubkey)}
                 <button class="xr-network__btn xr-network__btn--ghost" data-action="adopt">Adopt…</button>
@@ -476,16 +471,13 @@ function renderFeed() {
     }
 
     for (const [author, rows] of groups) {
-        const { name, claimed } = displayName(author);
         const cap = capped.find((c) => c.pubkey === author);
         const selfBadge = rows[0].bucket === 'self' ? '<span class="xr-network__badge xr-network__badge--self">you</span>' : '';
-        const claimedBadge = claimed ? '<span class="xr-network__badge" title="Name from their kind-0 profile — their claim, not a verified fact">profile name</span>' : '';
         parts.push(`
         <section class="xr-network__group">
             <div class="xr-network__group-head">
-                <span class="xr-network__group-name">${escapeHtml(name)}</span>
-                <span class="xr-network__npub">${escapeHtml(shortNpub(author))}</span>
-                ${selfBadge}${claimedBadge}
+                <span class="xr-network__group-name">${authorBadge(author)}</span>
+                ${selfBadge}
                 <span class="xr-network__badge">${rows.length} item${rows.length === 1 ? '' : 's'}${cap ? ` (+${cap.dropped} older hidden)` : ''}</span>
             </div>
             <ol class="xr-network__rows">
@@ -515,7 +507,7 @@ function renderFeed() {
             follow set; collapsed, untrusted:</div>
             ${collapsed.map((c) => `
             <div class="xr-network__collapsed-row" data-pk="${escapeHtml(c.pubkey)}">
-                <span class="xr-network__npub">${escapeHtml(shortNpub(c.pubkey))}</span>
+                <span class="xr-network__npub">${authorBadge(c.pubkey)}</span>
                 <span>${c.count} event${c.count === 1 ? '' : 's'}
                 (${Object.entries(c.kinds).map(([k, n]) => `${escapeHtml(KIND_LABELS[k] || k)}×${n}`).join(', ')})</span>
                 ${fofChip(c.pubkey)}
@@ -592,7 +584,7 @@ function reviewSections(reviewQueue) {
             <div class="xr-network__collapsed-row">
                 <span class="xr-network__kind">${escapeHtml(KIND_LABELS[item.event.kind] || String(item.event.kind))}</span>
                 <span>${escapeHtml(rowTitle(item))}</span>
-                <span class="xr-network__npub">${escapeHtml(shortNpub(item.author))}</span>
+                <span class="xr-network__npub">${authorBadge(item.author)}</span>
             </div>`).join('')}
         </div>`);
     }
@@ -605,7 +597,7 @@ function reviewSections(reviewQueue) {
             ${reviewQueue.openRequests.slice(0, 12).map((r) => `
             <div class="xr-network__collapsed-row">
                 <span class="xr-network__row-title">${escapeHtml(r.targetCoord)}</span>
-                <span class="xr-network__npub">${escapeHtml(shortNpub(r.requestedBy))}</span>
+                <span class="xr-network__npub">${authorBadge(r.requestedBy)}</span>
                 ${r.url ? `<a href="${escapeHtml(r.url)}" target="_blank" rel="noreferrer noopener">source</a>` : ''}
             </div>`).join('')}
         </div>`);
@@ -633,12 +625,10 @@ async function renderQueue() {
         return;
     }
     host.innerHTML = reviewSections(reviewQueue) + byAuthor.map(({ author, count, proposals }) => {
-        const { name } = displayName(author);
         return `
         <section class="xr-network__group" data-author="${escapeHtml(author)}">
             <div class="xr-network__group-head">
-                <span class="xr-network__group-name">${escapeHtml(name)}</span>
-                <span class="xr-network__npub">${escapeHtml(shortNpub(author))}</span>
+                <span class="xr-network__group-name">${authorBadge(author)}</span>
                 <span class="xr-network__badge">${count} proposal${count === 1 ? '' : 's'}</span>
                 <button class="xr-network__btn xr-network__btn--ghost" data-action="decline-all">Decline all</button>
             </div>
@@ -687,7 +677,7 @@ async function onQueueClick(ev) {
     if (btn.dataset.action === 'accept') {
         const result = await acceptProposal(proposal);
         if (result.status === 'incorporated') {
-            setStatus(`Accepted the ${CLASS_LABELS[proposal.class].toLowerCase()} — provenance recorded (nostr:${proposal.author.slice(0, 12)}…).`);
+            setStatus(`Accepted the ${CLASS_LABELS[proposal.class].toLowerCase()} — provenance recorded (${shortNpub(proposal.author)}).`);
         } else {
             setStatus(`Accept failed: ${result.error?.message || result.error}`);
         }

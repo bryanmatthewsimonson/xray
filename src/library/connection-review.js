@@ -1,3 +1,4 @@
+import { shortNpub } from '../shared/researcher.js';
 import { action, dialog, el, shortKey } from './dom.js';
 import { exactFromAnchor, parseClaimEvent } from '../shared/claim-model.js';
 import { prepareConnection, publishConnection } from './connection.js';
@@ -18,7 +19,7 @@ function citation(pin, step, side) {
     if (!step.reuse && claim.anchor?.some(s => s?.prefix || s?.suffix)) {
         card.append(el('small', '', 'The saved locator includes surrounding words. Inspect the tags below.'));
     }
-    if (step.reuse) card.append(el('small', '', 'Signed by ' + shortKey(step.event.pubkey)));
+    if (step.reuse) card.append(el('small', '', 'Signed by ' + shortNpub(step.event.pubkey)));
     card.append(el('small', '', pin.title), el('small', '', pin.url));
     if (pin.hash) card.append(el('small', '', 'Edition ' + shortKey(pin.hash)));
     return card;
@@ -73,7 +74,7 @@ export async function reviewConnection({ input, sentence, events, back, refresh,
     details.append(el('small', '', 'Signing key · ' + plan.pubkey),
         el('small', '', 'Check publication on ' + plan.reads.join(', ')), raw);
     const byline = el('div', 'publish-byline');
-    byline.append(el('b', '', 'Signing as ' + shortKey(plan.pubkey)), el('span', '', 'To ' + plan.relays.join(', ')));
+    byline.append(el('b', '', 'Signing as ' + shortNpub(plan.pubkey)), el('span', '', 'To ' + plan.relays.join(', ')));
     body.append(byline, details, el('small', '', 'Public on Nostr. Copies may persist. Private reasoning stays here.'));
     if (plan.storeFirst) body.append(el('small', '', 'Signed events may be retried automatically by the outbox.'));
     const receipt = el('div', 'publish-receipt');

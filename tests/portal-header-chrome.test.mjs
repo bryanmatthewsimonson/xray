@@ -52,21 +52,21 @@ const PK_B = 'b'.repeat(64);
 
 test('one identity: "Showing events signed by <shortKey>"', () => {
     const line = identitySummaryLine({ identities: [{ pubkey: PK_A }], viewers: [] });
-    assert.match(line, /^Showing events signed by 76c03326…0039$/);
+    assert.match(line, /^Showing events signed by npub1wmqrxf4…03h093$/);
 });
 
 test('two identities are listed, not counted — you should see WHOSE events', () => {
     const line = identitySummaryLine({ identities: [{ pubkey: PK_A }, { pubkey: PK_B }], viewers: [] });
-    assert.match(line, /76c03326…0039/);
-    assert.match(line, /bbbbbbbb…bbbb/);
+    assert.match(line, /npub1wmqrxf4…03h093/);
+    assert.match(line, /npub1hwamhwa…xw04hu/);
 });
 
 test('viewers are named as viewing, never folded into "signed by"', () => {
     // identity.js fences manual-only pubkeys as VIEWERS (never "me"); the
     // summary must keep that distinction visible.
     const line = identitySummaryLine({ identities: [{ pubkey: PK_A }], viewers: [{ pubkey: PK_B }] });
-    assert.match(line, /signed by 76c03326…0039/);
-    assert.match(line, /viewing bbbbbbbb…bbbb/);
+    assert.match(line, /signed by npub1wmqrxf4…03h093/);
+    assert.match(line, /viewing npub1hwamhwa…xw04hu/);
     assert.ok(line.indexOf('signed by') < line.indexOf('viewing'));
 });
 

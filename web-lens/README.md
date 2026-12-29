@@ -40,6 +40,10 @@ Choose relays that carry the records you intend to share. The build pins the Web
 
 Addresses follow [NIP-19](https://github.com/nostr-protocol/nips/blob/master/19.md). An addressable record can change. Inspect the event ID to identify the exact version you read. The viewer chooses the newest matching version returned, breaking timestamp ties by the lowest event ID.
 
+### Recognizing signers
+
+For a source view, the viewer reuses the profiles returned with the source query. Other views can request kind-0 metadata for up to 40 displayed signers from the same configured relays. The record appears first. A missing or malformed profile leaves the abbreviated npub in view. Hover to compare the full keys. The viewer fetches no avatars and sends no separate profile requests for the members of a Follow Pack. **Copy for import** copies their public npubs only.
+
 ### Reading snapshots and briefs
 
 The viewer formats the Markdown stored in a signed article snapshot. For a structured case brief it generates Markdown from the signed fields. Where a member article address immediately precedes its hash, numbered citations open that address in the viewer. The address can resolve to a newer snapshot. Compare the cited hash with the article's `x` tag before relying on a specific version.
@@ -58,5 +62,7 @@ The viewer limits each filter to 40 records per relay, the verification budget t
 node --test tests/web-lens.test.mjs
 npm run smoke:lens
 ```
+
+For the full extension-to-viewer test run `npm run smoke:group`. See the [two-researcher walk](../docs/TWO_RESEARCHER_WALK.md).
 
 The browser walk uses Playwright Chromium, the default build configuration, simulated WebSockets and signed fixtures. It opens all four address types at phone width, exercises the 404 fallback, checks invalid signatures and confirms that an unsafe URL sends no request. It checks formatted briefs, inline and standalone snapshots, raw Markdown and inert media. It requires a locally installed Playwright Chromium or an `XR_CHROME` executable. The normal extension build and ZIP remain separate.

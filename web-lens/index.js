@@ -1,3 +1,4 @@
+import { researcher, shortNpub } from '../src/shared/researcher.js';
 import { parseClaimEvent } from '../src/shared/claim-model.js';
 import { parseQuestionEvent, parseQuoteEvent } from '../src/shared/atom-builders.js';
 import { briefDocument, renderDocument } from './markdown.js';
@@ -43,9 +44,37 @@ function copy(parent, label, text) {
     };
 }
 
+// Paint immediately. A missing profile must never hide a verified record.
+const signers = new Map();
+function paintSigner(node, key, profile) {
+    const identity = researcher(key, null, profile);
+    node.textContent = identity.text;
+    node.title = identity.title;
+}
+async function showProfiles(data, query) {
+    const paint = (key, profile) => {
+        for (const node of signers.get(key) || []) paintSigner(node, key, profile);
+    };
+    if (data.profiles) {
+        for (const [key, profile] of Object.entries(data.profiles)) paint(key, profile);
+        return;
+    }
+    // Only signers of displayed records, never the keys listed inside a pack.
+    const authors = [...signers.keys()].slice(0, 40);
+    if (!authors.length) return;
+    const { events } = await query({ kinds: [0], authors, limit: 40 });
+    for (const event of events) {
+        try { paint(event.pubkey, JSON.parse(event.content)); } catch { /* retain npub */ }
+    }
+}
 function provenance(parent, event) {
     const meta = el(parent, 'div', null, 'meta');
-    el(meta, 'div', 'Signed by ' + event.pubkey.slice(0, 14) + '… · Kind ' + event.kind);
+    const line = el(meta, 'div', 'Signed by ');
+    const signer = el(line, 'bdi');
+    paintSigner(signer, event.pubkey);
+    if (!signers.has(event.pubkey)) signers.set(event.pubkey, []);
+    signers.get(event.pubkey).push(signer);
+    line.append(' · Kind ' + event.kind);
     const coord = eventCoord(event);
     if (coord) {
         const path = base + lensPath({ coord });
@@ -134,8 +163,8 @@ function packView(event, pack) {
     el(card, 'h2', pack.title);
     el(card, 'p', 'Review these keys, then paste the list into X-Ray’s Follow Pack importer.');
     const list = el(card, 'ol');
-    for (const p of pack.entries) el(list, 'li', [p.label, p.pubkey].filter(Boolean).join(' · '));
-    if (pack.entries.length) copy(card, 'Copy for import', pack.entries.map(p => p.pubkey).join('\n'));
+    for (const p of pack.entries) el(list, 'li', [p.label, researcher(p.pubkey).npub].filter(Boolean).join(' · '));
+    if (pack.entries.length) copy(card, 'Copy for import', pack.entries.map(p => researcher(p.pubkey).npub).join('\n'));
     else el(card, 'p', 'No public members in this pack.');
     provenance(card, event);
 }
@@ -154,7 +183,7 @@ function pageView({ projection, events }) {
     }
     for (const a of section.querySelectorAll('a')) if (!publicSource(a.href)) a.removeAttribute('href');
     for (const ev of events.filter(e => e.kind === 30023)) record(details(results, 'Article · ' +
-        (ev.tags.find(t => t[0] === 'title')?.[1] || ev.pubkey.slice(0, 12))), ev);
+        (ev.tags.find(t => t[0] === 'title')?.[1] || shortNpub(ev.pubkey))), ev);
     const all = details(results, 'Signed records and individual links');
     for (const ev of events) provenance(all, ev);
 }
@@ -213,7 +242,10 @@ if (target?.type !== 'home') {
         window.addEventListener('pagehide', () => controller.abort(), { once: true });
         const { stats, query } = reader(LENS_RELAYS, controller.signal);
         message('Reading public relays and checking signatures…');
-        lookup(target, query, LENS_RELAYS).then(data => show(target, data, stats)).catch(() => {
+        lookup(target, query, LENS_RELAYS).then(data => {
+            show(target, data, stats);
+            showProfiles(data, query).catch(() => { /* optional attribution */ });
+        }).catch(() => {
             if (!controller.signal.aborted) message('Unable to read these records. Please retry.', true);
         });
     }

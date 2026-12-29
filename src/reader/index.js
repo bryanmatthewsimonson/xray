@@ -10,6 +10,8 @@
 //      with the unsigned event. (Publish wiring lands in the next
 //      commit; for now the button shows an "about to publish" toast.)
 
+import { authorDirectory } from '../network/author-directory.js';
+import { authorChip } from '../shared/researcher.js';
 import { ContentExtractor } from '../shared/content-extractor.js';
 import { markReady } from '../shared/smoke-anchors.js';
 import { EventBuilder } from '../shared/event-builder.js';
@@ -1107,9 +1109,10 @@ async function checkArchiveAvailability({ forceRelay = false } = {}) {
                 const reconstructedBody = resp.article.content || '';
                 if (shouldOfferArchive(currentBody, reconstructedBody, mode,
                         currentHash, resp.article._articleHash)) {
+                    const author = await authorDirectory([resp.authorPubkey]);
                     renderArchiveBanner({
                         source:    'relay',
-                        author:    resp.authorPubkey,
+                        author:    author(resp.authorPubkey),
                         createdAt: resp.createdAt,
                         article:   resp.article,
                         metric:    resp.altCount > 0
@@ -1162,7 +1165,7 @@ function renderArchiveBanner({ source, article, metric, cachedAt, createdAt, aut
         : (createdAt ? new Date(createdAt * 1000).toLocaleDateString() : '');
     const sourceLabel = source === 'cache'
         ? `📦 Your archive (${escapeHtml(ago)})`
-        : `🌐 Relay archive by ${escapeHtml((author || '').slice(0, 12) + '…')} (${escapeHtml(ago)})`;
+        : `🌐 Relay archive by ${authorChip(author)} (${escapeHtml(ago)})`;
 
     banner.innerHTML = `
       <div class="xr-archive-banner__body">

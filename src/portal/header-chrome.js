@@ -13,7 +13,7 @@
 //
 // No DOM, no imports beyond the short-key formatter.
 
-import { shortKey } from './dom.js';
+import { shortNpub } from '../shared/researcher.js';
 
 /**
  * The Add ▾ menu, placeholder first. "Transcribe a URL" is flag-gated
@@ -64,8 +64,8 @@ export function moreMenuOptions() {
  * @returns {string}
  */
 export function identitySummaryLine({ identities = [], viewers = [] }) {
-    const mine = identities.map((i) => shortKey(i.pubkey));
-    const theirs = viewers.map((v) => shortKey(v.pubkey));
+    const mine = identities.map((i) => shortNpub(i.pubkey));
+    const theirs = viewers.map((v) => shortNpub(v.pubkey));
     let line = mine.length
         ? `Showing events signed by ${mine.join(', ')}`
         : 'No archive identity yet';

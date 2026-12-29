@@ -11,7 +11,8 @@
 // for entities you didn't create; the local registry only enriches
 // names when present. Read-only — nothing here writes or publishes.
 
-import { el, clear, truncate, shortKey } from './dom.js';
+import { shortNpub } from '../shared/researcher.js';
+import { el, clear, truncate } from './dom.js';
 import { Utils } from '../shared/utils.js';
 import { dedupeReplaceable } from '../shared/nostr-events.js';
 
@@ -71,7 +72,7 @@ export function renderEntityCorpusView(host, { pubkey, relays, entityIndex = {},
     head.appendChild(back);
     head.appendChild(el('span', 'xr-view__title', local ? `${local.name} — corpus` : 'Entity corpus'));
     head.appendChild(el('span', 'xr-badge xr-badge--muted', 'wire-first · read-only'));
-    const key = el('span', 'xr-view__counts', shortKey(pubkey));
+    const key = el('span', 'xr-view__counts', shortNpub(pubkey));
     key.title = pubkey;
     head.appendChild(key);
     host.appendChild(head);

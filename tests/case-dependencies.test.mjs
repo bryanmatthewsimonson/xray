@@ -286,7 +286,7 @@ test('premiseVerdictMarkers: one marker per established-false verdict on a trans
     assert.equal(row.verdict_id, 'v1');
     assert.deepEqual(row.distribution.by_state, { 'established-false': 1, 'established-true': 2 });
     assert.ok(!('unanimous' in row.distribution), 'no consensus-shaped flag rides on a row');
-    assert.deepEqual(row.distribution.authors_by_state['established-true'].map((a) => a.author), ['111111111111…', '222222222222…']);
+    assert.deepEqual(row.distribution.authors_by_state['established-true'].map((a) => a.author), ['npub1zyg3zyg…e4sl3h', 'npub1yg3zyg3…2pw2gm']);
     assert.deepEqual(row.distribution.authors_by_state['established-true'].map((a) => a.id), ['e'.repeat(64), 'f'.repeat(64)], 'wire rows are keyed by event id, never the shared d tag');
 });
 
@@ -354,7 +354,7 @@ test('premiseVerdictMarkers: a wire established-false verdict is its own marker,
     const r = premiseVerdictMarkers(d, C);
     assert.equal(r.count, 2);
     assert.deepEqual(r.derivation.map((x) => x.source), ['local', 'wire']);
-    assert.equal(r.derivation[1].author, '333333333333…');
+    assert.equal(r.derivation[1].author, 'npub1xvenxve…35z8z4');
     assert.equal(r.derivation[1].verdict_id, 'a'.repeat(64));
     assert.equal(premiseVerdictMarkers(verdictData(), A).count, 0, 'A has no premises');
     const noVerdicts = verdictData({ verdicts: { byProposition: {} }, wire: { verdicts: [] } });
@@ -370,7 +370,7 @@ test('premiseMarkerLabel / premiseMarkerTooltip: who and by what standard, every
     const tip = premiseMarkerTooltip(row, { [A]: { text: 'A says.' } });
     assert.match(tip, new RegExp(`^Premise: “A says\\.” \\(via ${C} → ${B} → ${A}\\)\\n`));
     assert.match(tip, /Established false ×1 — Dr Ferran \(Beyond reasonable doubt\)/);
-    assert.match(tip, /Established true ×2 — 111111111111… \(Preponderance of the evidence\), 222222222222… \(Clear and convincing\)/);
+    assert.match(tip, /Established true ×2 — npub1zyg3zyg…e4sl3h \(Preponderance of the evidence\), npub1yg3zyg3…2pw2gm \(Clear and convincing\)/);
     assert.ok(tip.endsWith('One adjudicator\'s verdict, shown beside the others. No verdict on this claim is recomputed.'));
 });
 
