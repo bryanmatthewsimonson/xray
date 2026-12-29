@@ -81,6 +81,26 @@ export function dedupeReplaceable(events) {
 
 import { Crypto } from './crypto.js';
 
+const eventHex = /^[0-9a-f]{64}$/;
+export function isSignedEventShape(event) {
+    if (!event || typeof event.id !== 'string' || typeof event.pubkey !== 'string'
+        || typeof event.sig !== 'string' || !eventHex.test(event.id) || !eventHex.test(event.pubkey) || !/^[0-9a-f]{128}$/.test(event.sig)
+        || typeof event.content !== 'string' || !Number.isSafeInteger(event.created_at)
+        || event.created_at < 0 || !Array.isArray(event.tags) || event.tags.length > 1024
+        || !event.tags.every(t => Array.isArray(t) && t.length && t.every(v => typeof v === 'string'))
+        || !Number.isInteger(event.kind) || event.kind < 0 || event.kind > 65535) return false;
+    return true;
+}
+
+// Subset used by URL graph discovery. Never trust a relay to apply filters.
+export function matches(event, filter) {
+    if (!isSignedEventShape(event) || !filter.kinds.includes(event.kind)
+        || (filter.authors && !filter.authors.includes(event.pubkey))) return false;
+    if (event.kind >= 30000 && event.kind < 40000 && event.tags.filter(t => t[0] === 'd').length !== 1) return false;
+    return Object.entries(filter).every(([key, values]) =>
+        !key.startsWith('#') || event.tags.some(t => t[0] === key.slice(1) && values.includes(t[1])));
+}
+
 const VERIFIED_IDS_MAX = 20000;
 const _verifiedIds = new Set(); // insertion-ordered → cheap FIFO eviction
 

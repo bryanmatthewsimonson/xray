@@ -14,6 +14,10 @@ Built as a native MV3 WebExtension; ships its own NOSTR crypto
 *"X-Ray" — because it lets you see through a page to what the network
 has already said about it.*
 
+Building an independent client? The [protocol SDK](packages/core/README.md)
+provides the same URL identity, anchor resolution, research event formats
+and verified discovery in a standalone ESM package.
+
 ## Status
 
 **v0.8.0** (tagged 2026-07-20): every phase through 28, plus a post-28

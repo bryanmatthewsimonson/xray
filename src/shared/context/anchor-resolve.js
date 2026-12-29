@@ -203,8 +203,11 @@ function normalizeWithMap(raw, trim = true) {
         const rawIndex = i;
         i += ch.length;
         for (const c of ch.normalize('NFKC')) {
-            for (const f of foldChar(c)) {
-                chars.push(f);
+            // RegExp, indexOf and DOM ranges count UTF-16 code units.
+            // A code point (e.g. an emoji) may occupy two of them.
+            const folded = foldChar(c);
+            for (let j = 0; j < folded.length; j++) {
+                chars.push(folded[j]);
                 idx.push(rawIndex);
             }
         }
@@ -272,6 +275,7 @@ export function buildTextIndex(segments) {
             start,
             end: text.length,
             ref: seg.ref,
+            raw: String(seg.text),
             rawStart: n.idx[0],
             rawIdx: n.idx
         });
@@ -297,11 +301,14 @@ export function locate(index, start, end) {
     }
     const eEntry = map[ei];
     const eLocal = Math.min(lastChar, eEntry.end - 1) - eEntry.start;
+    const rawLast = eEntry.rawIdx[Math.max(eLocal, 0)];
+    // NFKC can also fold an astral character to one BMP character.
+    const width = eEntry.raw.codePointAt(rawLast) > 0xffff ? 2 : 1;
     return {
         startRef: sEntry.ref,
         startOffset: sEntry.rawIdx[Math.min(sLocal, sEntry.rawIdx.length - 1)],
         endRef: eEntry.ref,
-        endOffset: eEntry.rawIdx[Math.max(eLocal, 0)] + 1
+        endOffset: rawLast + width
     };
 }
 

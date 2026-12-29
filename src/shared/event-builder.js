@@ -9,7 +9,6 @@
 
 import { Storage } from './storage.js';
 import { Crypto } from './crypto.js';
-import { Utils } from './utils.js';
 import { arxivIdentity, arxivUrlId } from './platforms/scholar-meta.js';
 import { ContentExtractor } from './content-extractor.js';
 import { buildRespondsToTag, RESPONDS_TO_RELATIONSHIPS } from './metadata/builders.js';
@@ -126,7 +125,16 @@ export function parseArticleMetadataHeader(content) {
   return { matchedLength: m[0].length, url, title, byline, siteName };
 }
 
-export const EventBuilder = {
+// The SDK supplies plain Markdown and its own subject map. Keep the
+// extension adapters out of its dependency graph, including at import time.
+export const EventBuilder = /* @__PURE__ */ createEventBuilder({
+  getEntity: id => Storage.entities.get(id),
+  htmlToMarkdown: text => ContentExtractor.htmlToMarkdown(text),
+  markdownToHtml: text => ContentExtractor.markdownToHtml(text)
+});
+
+export function createEventBuilder({ getEntity, htmlToMarkdown, markdownToHtml }) {
+const EventBuilder = {
   transcriptLangValue,
 
   // Assemble the publish-path article BODY — the markdown that follows
@@ -148,7 +156,7 @@ export const EventBuilder = {
     // anchors to. Conversion runs ONCE per body, ever.
     let markdownContent = article.content || '';
     if (markdownContent && markdownContent.includes('<') && !article._contentIsMarkdown) {
-      markdownContent = ContentExtractor.htmlToMarkdown(markdownContent);
+      markdownContent = htmlToMarkdown(markdownContent);
     }
 
     // For video content, include description and transcript as separate sections
@@ -458,7 +466,7 @@ export const EventBuilder = {
     // Add entity tags
     const taggedPubkeys = new Set();
     for (const entityRef of entities) {
-      const entity = await Storage.entities.get(entityRef.entity_id);
+      const entity = await getEntity(entityRef.entity_id);
       if (entity && entity.keypair) {
         // Add pubkey reference
         tags.push(['p', entity.keypair.pubkey, '', entityRef.context]);
@@ -471,7 +479,7 @@ export const EventBuilder = {
 
         // If this entity is an alias, also tag the canonical entity
         if (entity.canonical_id) {
-          const canonical = await Storage.entities.get(entity.canonical_id);
+          const canonical = await getEntity(entity.canonical_id);
           if (canonical && canonical.keypair && !taggedPubkeys.has(canonical.keypair.pubkey)) {
             tags.push(['p', canonical.keypair.pubkey, '', entityRef.context]);
             taggedPubkeys.add(canonical.keypair.pubkey);
@@ -1277,7 +1285,7 @@ export const EventBuilder = {
     // Convert remaining markdown back to HTML
     let htmlContent = '';
     try {
-      htmlContent = ContentExtractor.markdownToHtml(markdown);
+      htmlContent = markdownToHtml(markdown);
     } catch (e) {
       htmlContent = markdown.split('\n\n').map(p => `<p>${p}</p>`).join('');
     }
@@ -1472,3 +1480,5 @@ export const EventBuilder = {
     return article;
   }
 };
+return EventBuilder;
+}

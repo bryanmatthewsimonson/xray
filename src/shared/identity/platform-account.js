@@ -43,7 +43,6 @@
 // pubkey it would be meaningless noise — nothing queries for events
 // signed by an account pubkey, only events that reference one.
 
-import { Utils } from '../utils.js';
 import { Crypto } from '../crypto.js';
 
 // Domain separation tag. Bump the version suffix only if the derivation
@@ -166,7 +165,7 @@ export async function deriveAccountPubkey(platform, stableId) {
   // deterministic. In practice the loop body runs exactly once.
   for (let counter = 0; counter < 1000; counter++) {
     const material = counter === 0 ? seed : seed + ':' + counter;
-    const candidateHex = await Utils.sha256(material);  // 64 hex chars
+    const candidateHex = await Crypto.sha256(material);  // 64 hex chars
     try {
       // getPublicKey throws 'out of range' if the scalar is 0 or >= N.
       const pubkey = Crypto.getPublicKey(candidateHex);

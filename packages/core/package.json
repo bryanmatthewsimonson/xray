@@ -1,0 +1,25 @@
+{
+  "name": "@xray-protocol/core",
+  "version": "0.1.0",
+  "description": "X-Ray research events, URL identity, anchors and verified discovery for independent clients",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bryanmatthewsimonson/xray.git",
+    "directory": "packages/core"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": ["dist/index.js", "dist/LICENSE", "index.d.ts"],
+  "scripts": {
+    "prepack": "node build.mjs"
+  }
+}
