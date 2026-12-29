@@ -5,8 +5,8 @@ header, footer, .brand, .search-box, .xr-ov-card-meta { display:flex; align-item
 header { padding:24px 0; border-bottom:1px solid var(--line); justify-content:space-between; font-size:14px }
 .brand { color:var(--ink); font-size:21px; text-decoration:none; letter-spacing:-.04em; font-weight:750; gap:8px }
 .brand span { font-weight:420; color:var(--muted) }
-a { color:var(--green); text-underline-offset:3px }
-a:hover { color:#8c400c }
+a[href] { color:var(--green); text-underline-offset:3px }
+a[href]:hover { color:#8c400c }
 main { max-width:940px; margin:0 auto; min-height:64vh }
 #intro { margin:clamp(52px,9vh,110px) 0 32px }
 .eyebrow, .xr-ov-kind, .label { color:var(--green); text-transform:uppercase; letter-spacing:.11em; font:600 12px/1.6 ui-monospace,monospace }
@@ -33,6 +33,18 @@ small, footer, .xr-ov-muted, .xr-ov-card-meta, .meta, #guide p { color:var(--mut
 #guide[hidden], [hidden] { display:none }
 footer { flex-wrap:wrap; margin-top:48px; padding:23px 0 36px; border-top:1px solid var(--line) }
 .record, .xr-ov-card, .xr-ov-audit-fence, .packet { border:1px solid var(--line); border-radius:14px; margin:14px 0; padding:clamp(15px,3vw,26px); background:white }
+.record > h1 { font-size:clamp(30px,4.2vw,44px); margin:.22em 0 .5em; text-wrap:balance }
+.capture-info { color:var(--muted); font-size:14px; border-bottom:1px solid var(--line); padding-bottom:6px }
+.prose { max-width:72ch; margin:1em 0 1.5em; font-size:clamp(16px,1.8vw,18px); line-height:1.65 }
+.prose :is(h1,h2) { margin:1.1em 0 .45em; font-size:clamp(24px,3vw,31px); line-height:1.2 }
+.prose :is(h3,h4,h5,h6) { font-size:1.05em; line-height:1.35; margin:1em 0 .4em }
+.prose :is(ul,ol) { margin:.5em 0 1em; padding-left:1.5em }
+.prose li + li { margin-top:.35em }
+.prose blockquote { font-size:1.12em; padding:0 .85em }
+.prose hr { margin:1.5em 0; border:0; border-top:1px solid var(--line) }
+.prose table { display:block; overflow-x:auto; border-collapse:collapse; font-size:.9em }
+.prose :is(th,td) { border:1px solid var(--line); padding:.4em .65em; text-align:left; min-width:6em }
+.prose th { background:#f3f6f2 }
 .pair { grid-template-columns:1fr 1fr; gap:12px }
 .pair > * { min-width:0 }
 .xr-ov-card-meta { flex-wrap:wrap; justify-content:space-between; margin-bottom:10px }

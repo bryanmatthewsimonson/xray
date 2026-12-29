@@ -842,6 +842,8 @@ Choose **Copy share link** in the Reader, Research Library, case brief or overla
 - A new case brief produces a readable article and a structured brief. The link targets the structured record. Reopening a saved brief may require confirming publication again.
 - In a public Follow Pack, choose **Copy for import**, review the keys, then paste them into Settings under **Import investigator Follow Pack** and choose **Import Follow Pack & sync**.
 
+Web Lens formats article snapshots and case briefs for reading. Follow a numbered citation to open a referenced snapshot when available. Expand **View raw Markdown** to see the article text or the Markdown generated from the structured brief. **Inspect signed event** shows the original record.
+
 ### Review before publishing
 
 The Reader and case brief show the signing key, write relays and public material before sending. The Reader counts the initial records and names enabled batches whose size depends on earlier results. Check the source URL, full text, tags and publishing options. Additional events can disclose related identities and casework. Public copies may persist indefinitely.

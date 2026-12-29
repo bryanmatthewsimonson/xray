@@ -7,6 +7,7 @@ import { publicSource, lensPath } from '../src/shared/context/lens-source.js';
 import { buildCaseBriefEvent } from '../src/shared/corpus-publish.js';
 import { renderCard, renderCorpusSection } from '../src/overlay/render.js';
 import { lookup, route } from '../web-lens/lookup.js';
+import { briefDocument, renderDocument } from '../web-lens/markdown.js';
 import { matches, reader } from '../web-lens/query.js';
 import { signWith, TV1, TV2, TV3 } from './tools/fixture-keys.mjs';
 
@@ -18,6 +19,60 @@ const claimRef = eventCoord(claim);
 const pack = await signWith({ kind: 30000, tags: [['d', 'people'], ['p', TV2.pubkey, 'wss://not-a-relay.example']],
     created_at: 1700000000, content: 'private data is not an import list' }, TV1);
 const follow = naddr(eventCoord(pack));
+
+test('capture metadata is separate from the article and cannot become a Setext heading', async () => {
+    const article = await fixture('30023-capture-article');
+    const { metadata, html } = renderDocument({ markdown: article.content });
+    assert.match(metadata, /<strong>Author<\/strong>: Jane Reporter/);
+    assert.doesNotMatch(metadata, /<h[1-6]>/);
+    assert.match(html, /^<h1>The Story<\/h1>/);
+    assert.match(html, /<a href="https:\/\/example.org\/ref" rel="noreferrer noopener">link<\/a>/);
+    assert.doesNotMatch(html, /Jane Reporter/);
+    const other = renderDocument({ markdown: '---\nAn ordinary heading\n---\n\nParagraph' });
+    assert.equal(other.metadata, '');
+    assert.match(other.html, /<h2>An ordinary heading<\/h2>/);
+});
+
+test('briefs link numbered citations only to paired member articles, never to the sibling or a missing member', async () => {
+    const brief = await fixture('30068-case-brief');
+    const refs = brief.tags.filter(t => t[0] === 'a' && t[3] === 'member');
+    const { html } = renderDocument(briefDocument(brief));
+    assert.match(html, /<h2>Positions<\/h2>/);
+    assert.match(html, /<li><strong>Lab leak:<\/strong>/);
+    assert.match(html, /<blockquote>\s*<p>No signatures/);
+    assert.ok(html.includes(`[<a href="${addressPath(refs[0][1])}" rel="noreferrer noopener">1</a>]`));
+    assert.ok(html.includes(`[<a href="${addressPath(refs[1][1])}" rel="noreferrer noopener">2</a>]`));
+    const partial = briefDocument({ ...brief, tags: brief.tags.filter(t => t !== refs[0]) });
+    assert.deepEqual([...partial.members], [addressPath(refs[1][1])]);
+    assert.doesNotMatch(partial.markdown, /Lab leak\n\nA research-related incident\.\n\n\*Held by/);
+    const wrongKind = briefDocument({ ...brief, tags: brief.tags.map(t => t[3] === 'member' ? ['a', claimRef, '', 'member'] : t) });
+    assert.equal(wrongKind.members.size, 0);
+    assert.doesNotMatch(renderDocument(wrongKind).html, /href="a\//);
+});
+
+test('signed Markdown articles preserve nested formatting, escaped citation brackets and ordered lists', async () => {
+    const article = await fixture('30023-case-brief-article');
+    const { html } = renderDocument({ markdown: article.content });
+    assert.match(html, /<em>A synthesis.*<strong>Where did it start\?<\/strong>.*<\/em>/);
+    assert.match(html, /\[<a href="https:\/\/example.com\/leak" [^>]+>1<\/a>\]/);
+    assert.match(html, /<ol>\s*<li><a [^>]+>The Lab-Leak Case<\/a>/);
+});
+
+test('Markdown cannot embed media, activate raw HTML or link to private or relative destinations', () => {
+    const markdown = [
+        '<script>bad()</script> <img src=x onerror=bad()>',
+        '![&lt;diagram&gt;](https://example.org/tracking.gif)',
+        '[private](https://127.0.0.1/) [token](https://example.org/?token=x)',
+        '[relative](a/naddr1foo) [script](javascript:bad) <http://example.org/>',
+        '[safe](https://example.org/?a=1&b=2#fragment)',
+        '`<script>`', '|a|b|\n|:-|--:|\n|1|2|'
+    ].join('\n\n');
+    const { html } = renderDocument({ markdown });
+    assert.doesNotMatch(html, /<(?:script|img|iframe|svg)\b|tracking\.gif| style=/);
+    assert.match(html, /<code>&lt;script&gt;<\/code>/);
+    assert.match(html, /<table>/);
+    assert.deepEqual([...html.matchAll(/ href="([^"]+)"/g)].map(m => m[1]), ['https://example.org/?a=1&amp;b=2']);
+});
 
 test('NIP-19 encodes raw UTF-8 d, 32-byte author, unsigned big-endian kind and no relay hints', () => {
     const ref = '30040:' + TV1.pubkey + ':claim:π';

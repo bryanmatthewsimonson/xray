@@ -1,6 +1,6 @@
 import { parseClaimEvent } from '../src/shared/claim-model.js';
 import { parseQuestionEvent, parseQuoteEvent } from '../src/shared/atom-builders.js';
-import { parseCaseBriefEvent, renderCaseBriefMarkdown } from '../src/shared/corpus-publish.js';
+import { briefDocument, renderDocument } from './markdown.js';
 import { parseRelationshipEvent } from '../src/shared/evidence-linker.js';
 import { parseAdjudicatedVerdictEvent } from '../src/shared/truth-builders.js';
 import { parseEntityRecordEvent } from '../src/shared/identity-builders.js';
@@ -54,6 +54,18 @@ function provenance(parent, event) {
     }
     details(meta, 'Inspect signed event', JSON.stringify(event, null, 2));
 }
+function documentView(card, doc, title) {
+    const { html, metadata } = renderDocument(doc);
+    const body = document.createElement('div');
+    body.className = 'prose';
+    body.innerHTML = html;
+    const first = body.firstElementChild;
+    if (first?.matches('h1') && (!title || first.textContent.trim() === title.trim())) card.append(first);
+    else el(card, 'h2', title || 'Untitled');
+    if (metadata) el(card, 'div', null, 'capture-info').innerHTML = metadata;
+    card.append(body);
+    details(card, 'View raw Markdown', doc.markdown);
+}
 function record(parent, ev) {
     if (!ev) return el(parent, 'p', 'Referenced claim unavailable on these relays.');
     const card = el(parent, 'article', null, 'record');
@@ -64,8 +76,7 @@ function record(parent, ev) {
     try {
         switch (ev.kind) {
             case 30023:
-                el(card, 'h2', tag('title') || 'Untitled');
-                el(card, 'pre', ev.content);
+                documentView(card, { markdown: ev.content }, tag('title'));
                 for (const media of parseImetaTags(ev.tags)) {
                     if (!publicSource(media.url)) continue;
                     link(card, 'Open archived media ↗', media.url);
@@ -93,13 +104,9 @@ function record(parent, ev) {
                 if (v.caveats) el(card, 'p', v.caveats);
                 break;
             }
-            case 30068: {
-                const b = parseCaseBriefEvent(ev);
-                el(card, 'h2', b.caseName || b.title);
-                el(card, 'p', b.brief.summary);
-                details(card, 'Positions, sources and gaps', renderCaseBriefMarkdown(b.brief, b)).open = true;
+            case 30068:
+                documentView(card, briefDocument(ev));
                 break;
-            }
             case 30071: {
                 const subject = parseEntityRecordEvent(ev);
                 el(card, 'h2', subject.name);

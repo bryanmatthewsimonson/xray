@@ -40,6 +40,12 @@ Choose relays that carry the records you intend to share. The build pins the Web
 
 Addresses follow [NIP-19](https://github.com/nostr-protocol/nips/blob/master/19.md). An addressable record can change. Inspect the event ID to identify the exact version you read. The viewer chooses the newest matching version returned, breaking timestamp ties by the lowest event ID.
 
+### Reading snapshots and briefs
+
+The viewer formats the Markdown stored in a signed article snapshot. For a structured case brief it generates Markdown from the signed fields. Where a member article address immediately precedes its hash, numbered citations open that address in the viewer. The address can resolve to a newer snapshot. Compare the cited hash with the article's `x` tag before relying on a specific version.
+
+**View raw Markdown** shows the text used for display. **Inspect signed event** shows the record received from the relay. The viewer bundles `markdown-it` locally, escapes embedded HTML, displays image descriptions without fetching images, and filters external links through the same public HTTPS checks as source lookups.
+
 ## Privacy and limits
 
 Opening a link reveals the route and query to the hosting service. The viewer sends the lookup and related public identifiers to its configured relays. No analytics, embedded remote media, automatic source fetches or server-side previews are required. Archived media links are external. The publisher signs the reference. The viewer does not check the bytes of an external file.
@@ -53,4 +59,4 @@ node --test tests/web-lens.test.mjs
 npm run smoke:lens
 ```
 
-The browser walk uses Playwright Chromium, the default build configuration, simulated WebSockets and signed fixtures. It opens all four address types at phone width, exercises the 404 fallback, checks invalid signatures and confirms that an unsafe URL sends no request. It requires a locally installed Playwright Chromium or an `XR_CHROME` executable. The normal extension build and ZIP remain separate.
+The browser walk uses Playwright Chromium, the default build configuration, simulated WebSockets and signed fixtures. It opens all four address types at phone width, exercises the 404 fallback, checks invalid signatures and confirms that an unsafe URL sends no request. It checks formatted briefs, inline and standalone snapshots, raw Markdown and inert media. It requires a locally installed Playwright Chromium or an `XR_CHROME` executable. The normal extension build and ZIP remain separate.
