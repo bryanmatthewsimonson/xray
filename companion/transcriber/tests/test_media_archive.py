@@ -266,6 +266,7 @@ class StreamingBlossomUpload(unittest.TestCase):
 
 class MediaEndpointsAndHygiene(unittest.TestCase):
     def setUp(self):
+        self.enterContext(mock.patch.object(server.providers, "local_available", return_value=True))
         self._real_store = server.store
         server.store = JobStore()
         self.addCleanup(lambda: setattr(server, "store", self._real_store))

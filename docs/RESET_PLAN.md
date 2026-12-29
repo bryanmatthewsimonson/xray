@@ -1143,7 +1143,7 @@ directory moves):
 
 | Lane | Owns today | First job |
 |---|---|---|
-| `bus` | `background/index.js`, `nostr-client.js`, `session-articles.js`, `llm-jobs.js` (#374), `transcriber-client.js`, `direct-transcribe*.js`, `screenshot.js`, `companion-status.js` | dispatcher map + one handler file per family |
+| `bus` | `background/index.js`, `nostr-client.js`, `session-articles.js`, `llm-jobs.js` (#374), `transcriber-client.js`, `native-companion.js`, `direct-transcribe*.js`, `screenshot.js`, `companion-status.js` | dispatcher map + one handler file per family |
 | `capture` | `content/**`, `page/api-interceptor.js`, `platforms/**`, `content-detector.js`, `content-extractor.js`, `content-islands.js`, `url-import.js`, `url-identity.js`, `url-aliases.js`, `epub-parse.js`, `pdf-*.js`, `media-hints.js`, `html-snapshot.js`, `rules/` | platform fixtures + canary; the DNR removal |
 | `identity` | `page/nip07-bridge.js`, `crypto.js`, `signer.js`, `local-key-manager.js`, `nsecbunker-client.js`, `identity/**`, `identity-*.js`, `workspace-keys.js`, `media-key.js` | #324; on-demand bridge injection |
 | `wire` | `event-builder.js`, `nostr-events.js`, every `*-publish.js`, `truth-builders.js`, `audit/builders.js`, `audit/publish-batch.js`, `metadata/builders.js`, `publish-gate.js`, `confirmed-publish.js`, `wire-copy.js`, `docs/NIP_DRAFT.md`, the Art. 10 table | the kinds registry; every PR carries `Wire format:` |

@@ -51,6 +51,7 @@
     "sidePanel",
     "declarativeNetRequest"
   ],
+  "optional_permissions": ["nativeMessaging"],
   "host_permissions": [
     "<all_urls>",
     "https://api.anthropic.com/*",

@@ -80,6 +80,7 @@ class TranscribeEndpoint(unittest.TestCase):
     """POST /transcribe called as a plain function (no TestClient dep)."""
 
     def setUp(self):
+        self.enterContext(mock.patch.object(server.providers, "local_available", return_value=True))
         # Admission must never hit the network (README: unit tests are
         # "no network, no GPU") — these tests predate media_url.py's
         # DNS-resolving admission gate and only ever cared about

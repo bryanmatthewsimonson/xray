@@ -857,6 +857,26 @@
       <hr />
       <h3 class="xr-opt__subhead">Transcription</h3>
 
+      <label class="xr-opt__field xr-opt__field--inline">
+        <input type="checkbox" id="companion-on-demand" />
+        <span>Start the X-Ray companion on demand for archiving and transcription</span>
+      </label>
+      <p class="xr-opt__hint">
+        Install once from the X-Ray repository root with uv, ffmpeg and Node.js or Deno on PATH.
+        The base install handles full video archives and cloud transcription.
+        Add <code>--local</code> for WhisperX and set HF_TOKEN for speaker labels.
+      </p>
+      <code class="xr-opt__cmd" id="companion-install"></code>
+      <p class="xr-opt__hint">
+        Then enable the checkbox and allow the browser permission. This setting takes effect
+        immediately. Leave it off for a manually started HTTP service. Finish active jobs before switching.
+      </p>
+      <p class="xr-opt__field xr-opt__field--inline">
+        <button class="xr-opt__btn" id="companion-install-copy" type="button">Copy install command</button>
+        <button class="xr-opt__btn" id="transcriber-check" type="button">Recheck now</button>
+        <span class="xr-opt__hint">Checks the companion once in on-demand mode. Manual mode checks automatically.</span>
+      </p>
+
       <!-- Live service state. One stable container, repainted in place
            (never re-created) so the aria-live announcement survives —
            the #signing-active precedent. -->
@@ -876,9 +896,8 @@
       <p class="xr-opt__hint" style="margin-top:-8px">
         Off by default. <strong>The engines this checkbox enables</strong>
         — Local, and the companion-routed AssemblyAI and Deepgram — need
-        the companion service from <code>companion/transcriber/</code> in
-        the X-Ray repo running on this machine; the two cloud ones skip
-        the GPU but still download the audio locally through it. If you
+        the companion on this machine. The two cloud engines download audio
+        locally through it. You can archive video with this checkbox off. If you
         want to transcribe with <em>nothing installed</em>, you want the
         direct option below instead. Adds a "Capture &amp; transcribe" right-click
         item on any https page and a Transcribe button in the reader
@@ -966,33 +985,28 @@
         <span class="xr-opt__hint" id="dg-key-status"></span>
         <button class="xr-opt__btn" id="dg-key-clear" type="button">Clear key</button>
       </p>
-      <label class="xr-opt__field">
-        <span>Companion service port</span>
-        <input type="number" id="pref-transcriber-port" min="1" max="65535"
-               placeholder="8756" />
-      </label>
-      <label class="xr-opt__field">
-        <span>Companion auth token — leave blank unless you set TRANSCRIBER_TOKEN on the service</span>
-        <input type="password" id="pref-transcriber-token" autocomplete="off"
-               placeholder="paste to save; leave blank to keep the current token" />
-        <span class="xr-opt__hint">
-          Not your Hugging Face or provider key. This is only the shared
-          secret the companion's own <code>TRANSCRIBER_TOKEN</code> sets,
-          if you set one — <code>HF_TOKEN</code> is an environment
-          variable on the service, and cloud keys go in the fields above.
-        </span>
-      </label>
-      <p class="xr-opt__field xr-opt__field--inline">
-        <span class="xr-opt__hint" id="transcriber-token-status"></span>
-        <button class="xr-opt__btn" id="transcriber-token-clear" type="button">Clear token</button>
-      </p>
-      <p class="xr-opt__field xr-opt__field--inline">
-        <button class="xr-opt__btn" id="transcriber-check" type="button"
-                title="Re-check the companion service now">Recheck now</button>
-        <span class="xr-opt__hint">
-          The panel above re-checks on its own while this tab is open.
-        </span>
-      </p>
+      <div id="companion-http">
+        <label class="xr-opt__field">
+          <span>Companion service port (manual HTTP)</span>
+          <input type="number" id="pref-transcriber-port" min="1" max="65535"
+                 placeholder="8756" />
+        </label>
+        <label class="xr-opt__field">
+          <span>Companion auth token — leave blank unless you set TRANSCRIBER_TOKEN on the service</span>
+          <input type="password" id="pref-transcriber-token" autocomplete="off"
+                 placeholder="paste to save; leave blank to keep the current token" />
+          <span class="xr-opt__hint">
+            Not your Hugging Face or provider key. This is only the shared
+            secret the companion's own <code>TRANSCRIBER_TOKEN</code> sets,
+            if you set one — <code>HF_TOKEN</code> is an environment
+            variable on the service, and cloud keys go in the fields above.
+          </span>
+        </label>
+        <p class="xr-opt__field xr-opt__field--inline">
+          <span class="xr-opt__hint" id="transcriber-token-status"></span>
+          <button class="xr-opt__btn" id="transcriber-token-clear" type="button">Clear token</button>
+        </p>
+      </div>
       <label class="xr-opt__field xr-opt__field--inline">
         <input type="checkbox" id="pref-transcript-claim-drafts" />
         <span>Suggest (local): claim + entity candidates from transcripts via a local model (LM Studio)</span>

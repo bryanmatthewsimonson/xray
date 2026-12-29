@@ -17,6 +17,7 @@ import {
     LMSTUDIO_URL_STORAGE, LMSTUDIO_MODEL_STORAGE, sanitizePort, loopbackUrl
 } from '../shared/transcriber-client.js';
 import { deriveCompanionState } from '../shared/companion-status.js';
+import { COMPANION_PERMISSION, onDemandEnabled } from '../shared/native-companion.js';
 import { formatBuildInfo, getBuildInfo } from '../shared/build-info.js';
 import {
     DEFAULT_LLM_MODEL, LLM_KEY_STORAGE, LLM_OPENAI_KEY_STORAGE, LLM_GEMINI_KEY_STORAGE,
@@ -1557,6 +1558,27 @@ function setupCompanionStatus() {
     const btn = document.getElementById('transcriber-check');
     const host = document.getElementById('companion-status');
     if (!host) return;
+    const toggle = document.getElementById('companion-on-demand');
+    const http = document.getElementById('companion-http');
+    const id = browserApi.runtime.id;
+    const target = id === 'xray@nostr-article-capture' ? '--firefox' : `--chrome-id ${id}`;
+    document.getElementById('companion-install').textContent =
+        `uv run --no-project companion/transcriber/install.py ${target}`;
+    let nativeMode;
+    const syncMode = async () => {
+        const enabled = await onDemandEnabled();
+        if (enabled !== nativeMode) {
+            nativeMode = enabled;
+            toggle.checked = enabled;
+            http.hidden = enabled;
+            if (enabled) renderCompanionStatus({
+                level: 'ok', state: 'On demand enabled',
+                detail: 'Use Recheck now to test startup. The companion exits automatically when idle.'
+            });
+        }
+        return enabled;
+    };
+    syncMode();
 
     // Reachability transitions are when the auth probe is worth its
     // extra request — not every tick.
@@ -1597,7 +1619,7 @@ function setupCompanionStatus() {
         let timer = null;
         const loop = async () => {
             if (stopped) return;
-            if (!document.hidden && isAdvancedVisible()) await probe();
+            if (!document.hidden && !toggle.disabled && isAdvancedVisible() && !(await syncMode())) await probe();
             if (stopped) return;
             timer = setTimeout(loop, COMPANION_POLL_MS);
         };
@@ -1624,6 +1646,29 @@ function setupCompanionStatus() {
 
     if (!host.dataset.wired) {
         host.dataset.wired = '1';
+        const copy = document.getElementById('companion-install-copy');
+        copy.addEventListener('click', async () => {
+            try {
+                await navigator.clipboard.writeText(document.getElementById('companion-install').textContent);
+                copy.textContent = 'Copied';
+            } catch (_) { copy.textContent = 'Copy failed'; }
+            setTimeout(() => { copy.textContent = 'Copy install command'; }, 2000);
+        });
+        toggle.addEventListener('change', async () => {
+            toggle.disabled = true;
+            try {
+                if (toggle.checked) await browserApi.permissions.request(COMPANION_PERMISSION);
+                else await browserApi.permissions.remove(COMPANION_PERMISSION);
+                toggle.checked = await syncMode();
+                lastReachable = null;
+                await probe();
+            } catch (error) {
+                toggle.checked = !!nativeMode;
+                renderCompanionStatus({ level: 'err', state: 'Permission change failed', detail: error.message });
+            } finally {
+                toggle.disabled = false;
+            }
+        });
         document.addEventListener('visibilitychange', () => {
             if (document.hidden) stopPolling();
             else if (isAdvancedVisible()) startPolling();

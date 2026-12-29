@@ -1,26 +1,100 @@
-# X-Ray Transcriber (local companion service)
+# X-Ray companion
 
-A small local HTTP service that turns a media URL — a YouTube video, a
-podcast episode, or any other public **https** page or direct media
-file yt-dlp can resolve — into a speaker-labelled transcript, entirely
-on your own machine: yt-dlp downloads the audio, WhisperX
-(faster-whisper `large-v3`) transcribes and word-aligns it, and
-pyannote diarization labels the speakers. It listens on
-`127.0.0.1:8756` and serves the X-Ray extension's **"Transcribe"**
-capture (not YouTube-only since the Transcribe Anywhere wave,
-2026-08) — nothing ever leaves your computer.
+One installation handles full video and audio archives, AssemblyAI and
+Deepgram transcription, and optional local WhisperX transcription. You can
+archive a video without enabling transcription, configuring a provider or
+installing any local models.
 
-Optionally, the service can hand transcription to a **cloud provider**
-(AssemblyAI or Deepgram) instead of the local GPU — minutes per episode
-for a few tens of cents, but **the episode audio leaves your machine**.
-See [Cloud providers](#cloud-providers-optional) below; the default is
-and remains fully local.
+## On-demand setup
+
+1. Install `uv`, `ffmpeg` (including `ffprobe`) and Node.js or Deno for
+   YouTube. Make sure the terminal can find them. Reload the updated extension.
+2. Open **Settings → Advanced → Transcription**. Copy the install command
+   shown there and run it from the X-Ray repository root. Chrome needs the
+   exact extension ID, which can change when an unpacked checkout moves.
+   For Chromium use `--chromium-id` in place of `--chrome-id`.
+
+   ```sh
+   # Chrome — replace the placeholder with the ID displayed in Settings
+   uv run --no-project companion/transcriber/install.py --chrome-id YOUR_EXTENSION_ID
+
+   # Firefox
+   uv run --no-project companion/transcriber/install.py --firefox
+   ```
+
+3. Turn on **Start the X-Ray companion on demand** and grant the browser
+   permission. Use **Recheck now** to verify startup. Close the terminal.
+   A base install can show a reminder about the optional local engine
+   when it is still your default. Media archiving is ready.
+4. To transcribe, enable **Transcribe** and choose an engine. For a cloud
+   engine, save its API key in Settings. Audio goes to that provider.
+   For local transcription, append `--local` to the same install command
+   and follow the [Hugging Face setup](#windows-local-transcription-setup)
+   for speaker labels. X-Ray never switches a local request to a cloud
+   provider on its own.
+
+The browser starts the companion via Native Messaging for requests and
+explicit checks. One port serves all readers in a browser profile. It
+stays open through queued jobs, downloads, upload approval and transcription.
+After 15 idle seconds it closes if no work remains. If a reader goes away
+during a job, X-Ray checks until the job finishes or the staged file
+expires. Closing the browser can interrupt active jobs.
+
+There is no HTTP listener in this mode. The installer registers a per-user
+host for the selected browser and exact extension ID. It installs a copy
+of the package in `~/.xray-companion/venv` (Windows
+`%LOCALAPPDATA%\.xray-companion\venv`) and records tool directories.
+It does not copy shell credentials. Browser-launched processes inherit
+the browser's environment. For variables like `HF_TOKEN` and
+`TRANSCRIBER_COOKIES_FILE`, set them in the browser's environment and
+fully restart the browser. Shell-only exports may be missing from GUI apps.
+The port and `TRANSCRIBER_TOKEN` fields apply only to manual HTTP mode.
+
+Run the same command after updates, a changed extension ID or moving
+ffmpeg. Registering another browser reuses the installation and preserves
+the local extra. To switch back, finish any jobs, turn off on-demand
+startup and run the manual service. Append `--unregister` to the install
+command to remove that browser's registration. This leaves the shared
+installation and completed jobs in place.
+
+## Archive a full video to Blossom without transcription
+
+Enable Blossom and select a server. In the reader choose **Archive video…**
+(or **Archived**), choose a video quality and confirm the upload. **Original**
+requests the highest available quality. Leave **Re-transcribe** unchecked
+to keep an existing transcript. The companion downloads and prepares the
+file, then streams it to Blossom after X-Ray signs your approval. The Nostr
+private key stays in the extension.
+
+For a new file, you can also select **Also archive the video file to
+Blossom** in the publish review. An ordinary republish reuses existing
+references and sends eligible small assets such as captions directly to
+Blossom. It never requires the companion.
+
+## Manual HTTP mode
+
+Leave on-demand startup off and run the following from the repository
+root for media and companion-routed cloud transcription.
+
+```sh
+cd companion/transcriber
+uv run xray-transcriber
+```
+
+For local transcription use `uv run --extra local xray-transcriber`.
+Keep this terminal open while using manual mode. Both modes use the same
+job queues, URL checks, download and upload logic and result format.
+
+## Windows local transcription setup
+
+The following Windows instructions include the optional GPU stack. Only
+local transcription needs the large dependency and model downloads.
 
 Expect about **15 minutes of hands-on time**; the ~7 GB of one-time
 downloads (≈3 GB of CUDA wheels at setup, ≈3.5 GB of models on the first
 job) run unattended and can take longer on slow links.
 
-## Requirements
+### Requirements
 
 - Windows 10/11
 - **ffmpeg** — required for *every* engine, cloud included; the service
@@ -32,13 +106,7 @@ job) run unattended and can take longer on slow links.
 - Several GB of one-time downloads (wheels + models), cached forever
 - No Python install needed — `uv` provisions its own
 
-**Cloud engines still need this service.** AssemblyAI and Deepgram let
-you skip the GPU, the Hugging Face token, and the model downloads — but
-not the companion: yt-dlp runs locally, and this service is what uploads
-the audio. `uv sync` installs the CUDA wheel set regardless of which
-engine you use.
-
-## Setup
+### Setup
 
 1. **Install uv** (the Python package manager this project uses):
 
@@ -78,7 +146,7 @@ engine you use.
 
    ```
    cd companion\transcriber
-   uv sync
+   uv sync --extra local
    ```
 
    This downloads ~3 GB of CUDA-enabled wheels. uv auto-installs
@@ -87,14 +155,14 @@ engine you use.
 5. **Run it**:
 
    ```
-   uv run xray-transcriber
+   uv run --extra local xray-transcriber
    ```
 
-   …or double-click `start-transcriber.bat`. The **first job**
+   The **first local job**
    additionally downloads ~3.5 GB of models (Whisper large-v3, the align
    model, the diarization pipeline); they are cached forever after that.
 
-## Stopping it
+## Stopping the manual service
 
 It runs in the foreground, so **`Ctrl+C` in its window** stops it —
 closing the window does the same. There is deliberately no shutdown
@@ -115,7 +183,7 @@ expect to re-run it. Finished results survive a restart; they live in
 The extension notices within a few seconds either way: Options →
 Advanced → Transcription turns red on its own, with the restart command.
 
-## Verify
+## Verify manual mode
 
 ```
 curl http://127.0.0.1:8756/health
@@ -124,7 +192,7 @@ curl http://127.0.0.1:8756/health
 Expected shape:
 
 ```json
-{"status": "ok", "device": "cuda", "queue_depth": 0, "version": "0.1.0", "ffmpeg": true, "hf_token": true,
+{"status": "ok", "device": "cuda", "queue_depth": 0, "version": "0.1.0", "ffmpeg": true, "local_available": true, "hf_token": true,
  "provider": "local", "providers": {"local": true, "assemblyai": false, "deepgram": false},
  "request_provider": true}
 ```
@@ -203,9 +271,11 @@ terminal status for a job that already finished.
 ### `GET /health`
 
 `{"status": "ok", "device": "cuda"|"cpu"|"unknown", "queue_depth": n,
-"version": "...", "ffmpeg": true|false, "hf_token": true|false,
+"version": "...", "ffmpeg": true|false, "local_available": true|false, "hf_token": true|false,
 "provider": "...", "providers": {...}, "request_provider": true,
-"generic_urls": true}` — `queue_depth` counts queued + running jobs;
+"generic_urls": true}` — `queue_depth` counts queued, running and awaiting-approval jobs.
+`local_available` reports whether the optional local dependencies are installed.
+
 `request_provider: true` marks a build that honors per-request
 `provider`/`api_key` on `POST /transcribe`; `generic_urls: true`
 marks a build that admits any public https media URL, not only
@@ -358,9 +428,8 @@ per-job audio, always deleted after the job; `jobs\` for result JSON).
 
 ## Cloud providers (optional)
 
-By default everything runs locally and **nothing leaves your machine**.
-Setting `TRANSCRIBER_PROVIDER` to `assemblyai` or `deepgram` trades that
-away for speed and zero GPU load:
+The default transcription engine is local. Selecting `assemblyai` or
+`deepgram` sends the downloaded audio to that provider.
 
 - **What leaves your machine**: the episode's downloaded AUDIO is
   uploaded to the provider's API, which processes it under *their*
@@ -388,7 +457,7 @@ away for speed and zero GPU load:
 Settings → Advanced → Transcription, pick the engine (or "Ask each
 time", which turns the reader's 🎙 button into a per-video picker with
 time/cost estimates), and paste the provider's API key. Keys are stored
-by the browser on that device, sent to this loopback service with each
+by the browser on that device, sent to the companion with each
 job, kept in memory, and passed to the worker child via its
 environment — never written to disk and never logged. No service
 restart needed; local and cloud jobs run side by side (local strictly
@@ -431,7 +500,7 @@ loaded on the same card. One job runs at a time; further requests queue
 
 ## Security
 
-- Binds **127.0.0.1 only** — nothing on your network can reach it.
+- On-demand mode uses the registered browser pipe. The manual service binds **127.0.0.1 only**.
 - Any local process can use the API; set `TRANSCRIBER_TOKEN` if that
   matters on your machine.
 - CORS never allows plain-web origins (see above).
@@ -462,9 +531,10 @@ uv run python -m unittest discover tests
 
   ```
   uv lock --upgrade-package yt-dlp
-  uv sync
+  uv sync  # add --extra local for manual local transcription
   ```
 
+  For on-demand mode rerun the installer after updating the lock.
   If it persists, export cookies from **Firefox** (e.g. the
   "cookies.txt" extension) and point `TRANSCRIBER_COOKIES_FILE` at the
   file. Use Firefox for the export — Chrome's app-bound cookie

@@ -329,6 +329,8 @@ def health() -> dict:
         "queue_depth": store.active_count(),
         "version": __version__,
         "ffmpeg": shutil.which("ffmpeg") is not None,
+        "ffprobe": shutil.which("ffprobe") is not None,
+        "local_available": providers.local_available(),
         "hf_token": bool(config.HF_TOKEN),
         # The active engine and which providers have their credential
         # set (never the credentials themselves).  Additive fields —
@@ -471,6 +473,7 @@ def _run_job(job: Job) -> None:
 
     proc = subprocess.Popen(
         [sys.executable, "-m", "transcriber.worker", str(spec_path)],
+        stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=None,  # inherit: library chatter lands in the server console
         text=True,
@@ -626,6 +629,28 @@ def _read_result(job_id: str) -> "dict | None":
 # --- entrypoint ----------------------------------------------------------
 
 
+def start_workers(*, probe_device: bool = False) -> None:
+    """Shared by the browser-owned process and the manual HTTP service."""
+    config.ensure_dirs()
+    if providers.local_available():
+        if probe_device:
+            threading.Thread(target=_probe_device, name="device-probe", daemon=True).start()
+        threading.Thread(
+            target=_worker_loop, args=(_local_queue,), name="job-local", daemon=True
+        ).start()
+    for i in range(_CLOUD_WORKERS):
+        threading.Thread(
+            target=_worker_loop, args=(_cloud_queue,), name=f"job-cloud-{i}", daemon=True
+        ).start()
+    for i in range(_MEDIA_WORKERS):
+        threading.Thread(
+            target=_worker_loop, args=(_media_queue,), name=f"job-media-{i}", daemon=True
+        ).start()
+    threading.Thread(
+        target=_sweep_stale_media_loop, name="media-ttl-sweeper", daemon=True
+    ).start()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         prog="xray-transcriber",
@@ -664,27 +689,11 @@ def main() -> None:
     if key_warning:
         log.warning("%s", key_warning)
 
-    config.ensure_dirs()
-    threading.Thread(target=_probe_device, name="device-probe", daemon=True).start()
-    # Both worker pools always run: any request may carry any engine.
-    threading.Thread(
-        target=_worker_loop, args=(_local_queue,), name="job-local", daemon=True
-    ).start()
-    for i in range(_CLOUD_WORKERS):
-        threading.Thread(
-            target=_worker_loop, args=(_cloud_queue,), name=f"job-cloud-{i}", daemon=True
-        ).start()
-    for i in range(_MEDIA_WORKERS):
-        threading.Thread(
-            target=_worker_loop, args=(_media_queue,), name=f"job-media-{i}", daemon=True
-        ).start()
-    threading.Thread(
-        target=_sweep_stale_media_loop, name="media-ttl-sweeper", daemon=True
-    ).start()
-
+    start_workers(probe_device=True)
     log.info(
-        "engines: local (serialized) + cloud up to %d concurrent; "
+        "engines: local %s, cloud up to %d concurrent; "
         "default engine: %s (requests may override per job)",
+        "installed" if providers.local_available() else "unavailable",
         _CLOUD_WORKERS,
         config.PROVIDER,
     )

@@ -23,6 +23,7 @@ from transcriber.jobs import JobStore
 
 class TranscribeEndpoint(unittest.TestCase):
     def setUp(self):
+        self.enterContext(mock.patch.object(server.providers, "local_available", return_value=True))
         # A fresh store per test so dedupe assertions are independent.
         # (The module-level queues just accumulate ids; no worker thread
         # runs in tests — threads start only in server.main().)
