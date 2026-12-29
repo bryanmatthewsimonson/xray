@@ -1,0 +1,394 @@
+[
+  {
+    "kind": 0,
+    "name": "Profile",
+    "status": "active",
+    "family": "Entity metadata and creator binding",
+    "transport": "relay",
+    "emitters": {
+      "entity-profile": "src/shared/event-builder.js#buildProfileEvent"
+    }
+  },
+  {
+    "kind": 1,
+    "name": "MentionNote",
+    "status": "gated",
+    "family": "Entity-signed article mention",
+    "flag": "entityCorpusPublishing",
+    "transport": "relay",
+    "emitters": {
+      "mention-note": "src/shared/mention-notes.js#buildMentionNoteEvent"
+    }
+  },
+  {
+    "kind": 3,
+    "name": "ContactList",
+    "status": "gated",
+    "family": "Opt-in mirror of global follows",
+    "flag": "followListPublishing",
+    "transport": "relay",
+    "emitters": {
+      "follow-list": "src/shared/event-builder.js#buildFollowListEvent"
+    }
+  },
+  {
+    "kind": 5,
+    "name": "DeletionRequest",
+    "status": "active",
+    "family": "Best-effort removal of the signer’s own entity-sync records",
+    "transport": "relay",
+    "emitters": {
+      "deletion": "src/shared/entity-sync.js#clearRemote"
+    }
+  },
+  {
+    "kind": 1985,
+    "name": "Label",
+    "status": "active",
+    "family": "Assessment, forensic and verdict mirrors plus review requests",
+    "transport": "relay",
+    "emitters": {
+      "assessment-mirror": "src/shared/metadata/builders.js#buildAssessmentMirrorEvent",
+      "forensic-mirror": "src/shared/metadata/builders.js#buildForensicFindingMirrorEvent",
+      "verdict-mirror": "src/shared/truth-builders.js#buildVerdictMirrorEvent",
+      "review-label": "src/shared/metadata/builders.js#buildReviewRequestLabelEvent"
+    }
+  },
+  {
+    "kind": 10002,
+    "name": "RelayList",
+    "status": "active",
+    "family": "Preferred relays",
+    "transport": "relay",
+    "emitters": {
+      "relay-list": "src/shared/event-builder.js#buildRelayListEvent"
+    }
+  },
+  {
+    "kind": 10063,
+    "name": "BlossomServerList",
+    "status": "active",
+    "family": "Public media servers",
+    "transport": "relay",
+    "emitters": {
+      "blossom-server-list": "src/shared/blossom.js#buildBlossomServerListEvent"
+    }
+  },
+  {
+    "kind": 22242,
+    "name": "RelayAuth",
+    "status": "active",
+    "family": "NIP-42 relay handshake only",
+    "transport": "relay-auth",
+    "emitters": {
+      "nip42-auth": "src/shared/event-builder.js#buildAuthEvent"
+    }
+  },
+  {
+    "kind": 24242,
+    "name": "BlossomAuth",
+    "status": "active",
+    "family": "Blossom HTTP authorization only",
+    "transport": "http-auth",
+    "emitters": {
+      "blossom-auth": "src/shared/blossom.js#buildBlossomAuthEvent"
+    }
+  },
+  {
+    "kind": 30023,
+    "name": "Article",
+    "status": "active",
+    "family": "Captured articles, case briefs and entity pages",
+    "transport": "relay",
+    "emitters": {
+      "capture-article": "src/shared/event-builder.js#buildArticleEvent",
+      "case-brief-article": "src/shared/corpus-publish.js#buildCaseBriefArticle",
+      "entity-page-article": "src/shared/entity-page-publish.js#buildEntityPageArticle"
+    }
+  },
+  {
+    "kind": 30040,
+    "name": "Claim",
+    "status": "active",
+    "family": "Source-anchored claim",
+    "transport": "relay",
+    "emitters": {
+      "claim": "src/shared/event-builder.js#buildClaimEvent"
+    }
+  },
+  {
+    "kind": 30041,
+    "name": "Comment",
+    "status": "active",
+    "family": "Captured platform comment",
+    "transport": "relay",
+    "emitters": {
+      "comment": "src/shared/event-builder.js#buildCommentEvent"
+    }
+  },
+  {
+    "kind": 30054,
+    "name": "Assessment",
+    "status": "gated",
+    "family": "Personal assessment",
+    "flag": "assessmentPublishing",
+    "transport": "relay",
+    "emitters": {
+      "assessment": "src/shared/metadata/builders.js#buildAssessmentEvent"
+    }
+  },
+  {
+    "kind": 30055,
+    "name": "ClaimRelationship",
+    "status": "gated",
+    "family": "Cross-claim relationships and dependencies",
+    "flag": "assessmentPublishing",
+    "transport": "relay",
+    "emitters": {
+      "relationship": "src/shared/metadata/builders.js#buildClaimRelationshipEvent",
+      "dependency": "src/shared/metadata/builders.js#buildClaimRelationshipEvent"
+    }
+  },
+  {
+    "kind": 30056,
+    "name": "AuditModuleResult",
+    "status": "gated",
+    "family": "Epistemic audit module",
+    "flag": "epistemicAuditing",
+    "transport": "relay",
+    "emitters": {
+      "module-result": "src/shared/audit/builders.js#buildModuleResultEvent"
+    }
+  },
+  {
+    "kind": 30057,
+    "name": "AggregateAudit",
+    "status": "gated",
+    "family": "Whole-article audit",
+    "flag": "epistemicAuditing",
+    "transport": "relay",
+    "emitters": {
+      "aggregate-audit": "src/shared/audit/builders.js#buildAggregateAuditEvent"
+    }
+  },
+  {
+    "kind": 30058,
+    "name": "PredictionEntry",
+    "status": "gated",
+    "family": "Prediction ledger entry",
+    "flag": "epistemicAuditing",
+    "transport": "relay",
+    "emitters": {
+      "prediction-entry": "src/shared/audit/builders.js#buildPredictionEntryEvent"
+    }
+  },
+  {
+    "kind": 30059,
+    "name": "PredictionResolution",
+    "status": "gated",
+    "family": "Prediction outcome",
+    "flag": "epistemicAuditing",
+    "transport": "relay",
+    "emitters": {
+      "prediction-resolution": "src/shared/audit/builders.js#buildPredictionResolutionEvent"
+    }
+  },
+  {
+    "kind": 30062,
+    "name": "BehavioralFinding",
+    "status": "gated",
+    "family": "Evidence-anchored forensic finding",
+    "flag": "forensicPublishing",
+    "transport": "relay",
+    "emitters": {
+      "forensic-finding": "src/shared/metadata/builders.js#buildBehavioralFindingEvent"
+    }
+  },
+  {
+    "kind": 30063,
+    "name": "AdjudicatedVerdict",
+    "status": "gated",
+    "family": "Verdict on a proposition",
+    "flag": "truthAdjudicationPublishing",
+    "transport": "relay",
+    "emitters": {
+      "verdict": "src/shared/truth-builders.js#buildAdjudicatedVerdictEvent"
+    }
+  },
+  {
+    "kind": 30064,
+    "name": "IntegrityFinding",
+    "status": "gated",
+    "family": "Documented words and actions",
+    "flag": "truthAdjudicationPublishing",
+    "transport": "relay",
+    "emitters": {
+      "integrity-finding": "src/shared/truth-builders.js#buildIntegrityFindingEvent"
+    }
+  },
+  {
+    "kind": 30068,
+    "name": "CaseBrief",
+    "status": "active",
+    "family": "Structured case brief",
+    "transport": "relay",
+    "emitters": {
+      "case-brief": "src/shared/corpus-publish.js#buildCaseBriefEvent"
+    }
+  },
+  {
+    "kind": 30069,
+    "name": "OwnedKeys",
+    "status": "active",
+    "family": "Creator-binding manifest",
+    "transport": "relay",
+    "emitters": {
+      "owned-keys": "src/shared/identity-builders.js#buildOwnedKeysManifest"
+    }
+  },
+  {
+    "kind": 30070,
+    "name": "ExtractionAnalysis",
+    "status": "gated",
+    "family": "User-signed whole-unit disclosure",
+    "flag": "extractionAnalysisPublishing",
+    "transport": "relay",
+    "emitters": {
+      "extraction-analysis": "src/shared/extraction-publish.js#buildExtractionAnalysisEvent"
+    }
+  },
+  {
+    "kind": 30071,
+    "name": "EntityRecord",
+    "status": "active",
+    "family": "Primary-signed addressable entity record, including on single-pubkey private relays",
+    "transport": "relay",
+    "emitters": {
+      "entity-record": "src/shared/identity-builders.js#buildEntityRecordEvent"
+    }
+  },
+  {
+    "kind": 30072,
+    "name": "CapturedQuestion",
+    "status": "active",
+    "family": "Verbatim question and canonical FAQ form with asker provenance",
+    "transport": "relay",
+    "emitters": {
+      "question": "src/shared/atom-builders.js#buildQuestionEvent"
+    }
+  },
+  {
+    "kind": 30073,
+    "name": "AttributedQuote",
+    "status": "active",
+    "family": "Verbatim quote with speaker and cited-by provenance",
+    "transport": "relay",
+    "emitters": {
+      "quote": "src/shared/atom-builders.js#buildQuoteEvent"
+    }
+  },
+  {
+    "kind": 30078,
+    "name": "ApplicationData",
+    "status": "active",
+    "family": "Encrypted entity sync and personal vault",
+    "transport": "relay",
+    "emitters": {
+      "entity-sync": "src/shared/event-builder.js#buildEntitySyncEvent",
+      "vault-record": "src/shared/event-builder.js#buildVaultEvent"
+    }
+  },
+  {
+    "kind": 32125,
+    "name": "EntityArticleRelationship",
+    "status": "active",
+    "family": "Entity and article link",
+    "transport": "relay",
+    "emitters": {
+      "entity-article": "src/shared/event-builder.js#buildEntityRelationshipEvent"
+    }
+  },
+  {
+    "kind": 32126,
+    "name": "PlatformAccount",
+    "status": "gated",
+    "family": "Captured account and optional entity link",
+    "flag": "platformAccountPublishing",
+    "transport": "relay",
+    "emitters": {
+      "platform-account": "src/shared/event-builder.js#buildPlatformAccountEvent"
+    }
+  },
+  {
+    "kind": 9803,
+    "name": "HelpfulnessVote",
+    "status": "reserved",
+    "family": "Phase 9a scaffold, never emitted"
+  },
+  {
+    "kind": 30050,
+    "name": "Annotation",
+    "status": "reserved",
+    "family": "Phase 9a scaffold, never emitted"
+  },
+  {
+    "kind": 30051,
+    "name": "FactCheck",
+    "status": "reserved",
+    "family": "Phase 9a scaffold, never emitted"
+  },
+  {
+    "kind": 30052,
+    "name": "Rating",
+    "status": "reserved",
+    "family": "Phase 9a scaffold, never emitted"
+  },
+  {
+    "kind": 30053,
+    "name": "TopicTrust",
+    "status": "reserved",
+    "family": "Phase 9a scaffold, never emitted"
+  },
+  {
+    "kind": 30060,
+    "name": "DossierSnapshot",
+    "status": "reserved",
+    "family": "Derived audit rollup, no publishing path",
+    "drafts": {
+      "dossier-snapshot": "src/shared/audit/builders.js#buildDossierSnapshotEvent"
+    }
+  },
+  {
+    "kind": 30061,
+    "name": "AuditDispute",
+    "status": "reserved",
+    "family": "Dispute filing deferred",
+    "drafts": {
+      "audit-dispute": "src/shared/audit/builders.js#buildAuditDisputeEvent"
+    }
+  },
+  {
+    "kind": 30065,
+    "name": "PrecedentCitation",
+    "status": "reserved",
+    "family": "Precedent, unimplemented"
+  },
+  {
+    "kind": 30066,
+    "name": "Lens",
+    "status": "reserved",
+    "family": "Lens, if ever ratified"
+  },
+  {
+    "kind": 30043,
+    "name": "Evidence",
+    "status": "retired",
+    "family": "Historical evidence, never reuse"
+  },
+  {
+    "kind": 30067,
+    "name": "EntityFactSheet",
+    "status": "retired",
+    "family": "Historical fact sheets, never reuse"
+  }
+]

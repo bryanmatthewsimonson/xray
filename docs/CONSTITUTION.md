@@ -1,6 +1,6 @@
 # The X-Ray Constitution
 
-**Document version:** 1.1.0
+**Document version:** 1.2.0
 **Status:** Normative — supreme
 **Date:** 2026-07-22 (reconciled 2026-08-02, pre-ratification)
 
@@ -419,32 +419,61 @@ The project's obligations to strangers consuming its events:
 - Tolerant read, strict write. Wire-format changes are called out
   explicitly in every PR that makes them.
 - Kind numbers are never reused after retirement, and reservations are
-  honored. The schedule:
+  honored. The [kind registry](../wire/kinds.json) supplies this
+  schedule and the [protocol index](NIP_DRAFT.md). Changes to the
+  schedule follow Art. 13, including changes made through the registry.
 
-| Kind | Status | Family |
-|---|---|---|
-| 0, 10002, 3 (opt-in), 1985 | active | profiles, relay lists, follow mirror, label mirrors |
-| 30023 | active | articles, case briefs, entity pages |
-| 30040, 30041 | active | claims, comments |
-| 30050–30053, 9803 | reserved | crowdsourced URL metadata — **scaffolded in Phase 9a, never emitted, never reuse** (see below) |
-| 30054, 30055 | active | assessments, cross-claim relationships |
-| 30056–30061 | active | epistemic-audit family |
-| 30062 | active | forensic findings |
-| 30063, 30064 | active | verdicts, integrity findings |
-| 30065 | reserved | precedent (unimplemented) |
-| 30066 | reserved | lens, if ever ratified |
-| 30067 | retired | fact sheets — never reuse |
-| 30043 | retired | evidence — never reuse |
-| 30068, 30069 | active | CaseBrief, OwnedKeys |
-| 30070 | active | ExtractionAnalysis (MA.6 — user-signed, whole-unit disclosure) |
-| 30071 | active | EntityRecord (primary-signed addressable entity record; single-pubkey private-relay compatible) |
-| 30072 | active | CapturedQuestion (verbatim question + generalized canonical FAQ form with asker provenance) |
-| 30073 | active | AttributedQuote (standalone verbatim quote with chain-of-custody speaker / cited-by provenance) |
-| 30078, 32125, 32126 | active | entity-sync, entity↔article, platform accounts |
+<!-- BEGIN wire-schedule (npm run docs:wire) -->
+| Kind | Record | Status | Scope |
+|---|---|---|---|
+| [0](NIP_DRAFT.md#kind-0) | Profile | active | Entity metadata and creator binding |
+| [1](NIP_DRAFT.md#kind-1) | MentionNote | gated by `entityCorpusPublishing` | Entity-signed article mention |
+| [3](NIP_DRAFT.md#kind-3) | ContactList | gated by `followListPublishing` | Opt-in mirror of global follows |
+| [5](NIP_DRAFT.md#kind-5) | DeletionRequest | active | Best-effort removal of the signer’s own entity-sync records |
+| [1985](NIP_DRAFT.md#kind-1985) | Label | active | Assessment, forensic and verdict mirrors plus review requests |
+| [10002](NIP_DRAFT.md#kind-10002) | RelayList | active | Preferred relays |
+| [10063](NIP_DRAFT.md#kind-10063) | BlossomServerList | active | Public media servers |
+| [22242](NIP_DRAFT.md#kind-22242) | RelayAuth | active | NIP-42 relay handshake only |
+| [24242](NIP_DRAFT.md#kind-24242) | BlossomAuth | active | Blossom HTTP authorization only |
+| [30023](NIP_DRAFT.md#kind-30023) | Article | active | Captured articles, case briefs and entity pages |
+| [30040](NIP_DRAFT.md#kind-30040) | Claim | active | Source-anchored claim |
+| [30041](NIP_DRAFT.md#kind-30041) | Comment | active | Captured platform comment |
+| [30054](NIP_DRAFT.md#kind-30054) | Assessment | gated by `assessmentPublishing` | Personal assessment |
+| [30055](NIP_DRAFT.md#kind-30055) | ClaimRelationship | gated by `assessmentPublishing` | Cross-claim relationships and dependencies |
+| [30056](NIP_DRAFT.md#kind-30056) | AuditModuleResult | gated by `epistemicAuditing` | Epistemic audit module |
+| [30057](NIP_DRAFT.md#kind-30057) | AggregateAudit | gated by `epistemicAuditing` | Whole-article audit |
+| [30058](NIP_DRAFT.md#kind-30058) | PredictionEntry | gated by `epistemicAuditing` | Prediction ledger entry |
+| [30059](NIP_DRAFT.md#kind-30059) | PredictionResolution | gated by `epistemicAuditing` | Prediction outcome |
+| [30062](NIP_DRAFT.md#kind-30062) | BehavioralFinding | gated by `forensicPublishing` | Evidence-anchored forensic finding |
+| [30063](NIP_DRAFT.md#kind-30063) | AdjudicatedVerdict | gated by `truthAdjudicationPublishing` | Verdict on a proposition |
+| [30064](NIP_DRAFT.md#kind-30064) | IntegrityFinding | gated by `truthAdjudicationPublishing` | Documented words and actions |
+| [30068](NIP_DRAFT.md#kind-30068) | CaseBrief | active | Structured case brief |
+| [30069](NIP_DRAFT.md#kind-30069) | OwnedKeys | active | Creator-binding manifest |
+| [30070](NIP_DRAFT.md#kind-30070) | ExtractionAnalysis | gated by `extractionAnalysisPublishing` | User-signed whole-unit disclosure |
+| [30071](NIP_DRAFT.md#kind-30071) | EntityRecord | active | Primary-signed addressable entity record, including on single-pubkey private relays |
+| [30072](NIP_DRAFT.md#kind-30072) | CapturedQuestion | active | Verbatim question and canonical FAQ form with asker provenance |
+| [30073](NIP_DRAFT.md#kind-30073) | AttributedQuote | active | Verbatim quote with speaker and cited-by provenance |
+| [30078](NIP_DRAFT.md#kind-30078) | ApplicationData | active | Encrypted entity sync and personal vault |
+| [32125](NIP_DRAFT.md#kind-32125) | EntityArticleRelationship | active | Entity and article link |
+| [32126](NIP_DRAFT.md#kind-32126) | PlatformAccount | gated by `platformAccountPublishing` | Captured account and optional entity link |
+| [9803](NIP_DRAFT.md#kind-9803) | HelpfulnessVote | reserved | Phase 9a scaffold, never emitted |
+| [30050](NIP_DRAFT.md#kind-30050) | Annotation | reserved | Phase 9a scaffold, never emitted |
+| [30051](NIP_DRAFT.md#kind-30051) | FactCheck | reserved | Phase 9a scaffold, never emitted |
+| [30052](NIP_DRAFT.md#kind-30052) | Rating | reserved | Phase 9a scaffold, never emitted |
+| [30053](NIP_DRAFT.md#kind-30053) | TopicTrust | reserved | Phase 9a scaffold, never emitted |
+| [30060](NIP_DRAFT.md#kind-30060) | DossierSnapshot | reserved | Derived audit rollup, no publishing path |
+| [30061](NIP_DRAFT.md#kind-30061) | AuditDispute | reserved | Dispute filing deferred |
+| [30065](NIP_DRAFT.md#kind-30065) | PrecedentCitation | reserved | Precedent, unimplemented |
+| [30066](NIP_DRAFT.md#kind-30066) | Lens | reserved | Lens, if ever ratified |
+| [30043](NIP_DRAFT.md#kind-30043) | Evidence | retired | Historical evidence, never reuse |
+| [30067](NIP_DRAFT.md#kind-30067) | EntityFactSheet | retired | Historical fact sheets, never reuse |
+<!-- END wire-schedule -->
 
-The table covers the kinds this project defines, reserves, or has
-retired; standard NOSTR kinds it merely consumes or mirrors are used
-per their own specifications.
+Active and gated kinds have a production path. Gated rows identify
+the relevant publishing option. The schedule includes authentication
+messages because clients sign them, even though they are never posted
+as relay records. Kinds read only from other clients follow their own
+specifications.
 
 **Reserved vs retired.** The distinction is load-bearing for anyone
 implementing against this wire. *Retired* (30043, 30067) means events
@@ -459,6 +488,10 @@ previously over-claimed them: `docs/NIP_DRAFT.md` described a shipping
 family that nothing had ever published. Never-reuse applies to both
 states — a number that strangers may have scaffolded against does not
 come back with a new meaning.
+
+The draft formats for 30060 and 30061 have builders, parsers and
+signed test vectors. Neither has a production publishing path.
+Test fixtures do not make a reservation active.
 
 - Supersession semantics hold on every addressable kind (Art. 4.5).
 - Durability is multi-relay redundancy plus the bundled signed-event
@@ -745,6 +778,21 @@ longer fails a test.
 
 Ratified by maintainer merge, under Art. 11 and Art. 14 as v1.0.0 wrote
 them: the amended Art. 11 does not ratify its own adoption.
+
+**v1.2.0 — 2026-12-28.** Art. 10 now distinguishes production
+publishing, authentication, reserved drafts and retired formats.
+The former table omitted mention notes (1), deletion requests (5),
+Blossom server lists (10063) and authentication (22242 and 24242).
+It also counted two draft-only audit kinds (30060 and 30061) as live.
+That led implementers to expect events X-Ray cannot publish. A single
+registry now drives the schedule, the protocol index and checks against
+production builders and test vectors.
+
+Failure mode accepted for the correction to 30060 and 30061 —
+a client following this schedule may omit their read paths and miss
+experimental records produced elsewhere. X-Ray retains its readers and
+test vectors. Neither number can be repurposed. No publishing authority
+or exception to the never-reuse rule is granted.
 
 ---
 

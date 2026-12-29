@@ -376,8 +376,11 @@ without the other is the design's named long-term risk.
 ## Project docs (read these for non-trivial work)
 
 - **`docs/CONSTITUTION.md`** — the **supreme normative document**
-  (v1.1.0, drafted 2026-07-22; ratified by maintainer merge, Art. 14;
-  amended 2026-09-26).
+  (v1.2.0, drafted 2026-07-22, ratified by maintainer merge under
+  Art. 14, amended 2026-12-28).
+  The kind schedule and protocol index come from `wire/kinds.json`.
+  Run `npm run docs:wire` after editing the registry. Schedule changes
+  follow Art. 13 even when the table is generated.
   Consult it before any structural,
   normative, scoring, schema, or wire-format change anywhere in the
   project. Citation convention (binding): bare `P<n>` refers only to

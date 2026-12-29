@@ -19,6 +19,7 @@
     "smoke": "node tools/smoke/run.mjs",
     "version:set": "node scripts/set-version.mjs",
     "icons": "node scripts/build-icons.mjs",
+    "docs:wire": "node tools/gen-wire-docs.mjs",
     "docs:disciplines": "node tools/gen-discipline-docs.mjs",
     "docs:journal": "node tools/gen-journal-index.mjs"
   },
@@ -32,6 +33,7 @@
     "@resvg/resvg-js": "^2.6.2",
     "esbuild": "^0.28.2",
     "eslint": "^10.17.0",
+    "espree": "11.2.0",
     "fake-indexeddb": "^6.2.9",
     "globals": "^17.15.0",
     "playwright": "1.66.0",
@@ -48,6 +50,11 @@
     "ignoreFiles": [
       "companion",
       "companion/**",
+      "wire",
+      "wire/**",
+      "tools/gen-wire-docs.mjs",
+      "tests/tools/wire-sites.mjs",
+      "tests/wire-registry.test.mjs",
       "dist/_smoke-*",
       "web-ext-artifacts",
       "web-ext-artifacts/**",
