@@ -12,6 +12,7 @@
       ]
     },
     "condition": {
+      "requestDomains": ["youtube.com"],
       "resourceTypes": ["main_frame", "sub_frame"]
     }
   },

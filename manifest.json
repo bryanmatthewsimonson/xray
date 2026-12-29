@@ -127,7 +127,7 @@
     "rule_resources": [
       {
         "id": "csp_strip",
-        "enabled": true,
+        "enabled": false,
         "path": "rules/csp-strip.json"
       }
     ]

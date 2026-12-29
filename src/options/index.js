@@ -4,6 +4,7 @@
 // Values written by the Storage wrapper are JSON-stringified, so we
 // match that here: parse on read, stringify on write.
 
+import { bindSetup, canSaveAdvanced, customSharing, loadSharingControls, saveSharingControls } from './setup.js';
 import { readDiagnostics, clearDiagnostics, formatDiagnostics, recordDiagnostic, flushDiagnostics } from '../shared/diagnostics.js';
 import { markReady } from '../shared/smoke-anchors.js';
 import { Storage } from '../shared/storage.js';
@@ -1211,23 +1212,10 @@ async function loadAdvanced() {
     // Experimental flags (metadata/feature-flags.js — stored under the
     // `xray:flags` key, not preferences).
     await loadFlags();
-    document.getElementById('pref-assessment-publishing').checked =
-        isEnabled('assessmentPublishing');
-    document.getElementById('pref-epistemic-auditing').checked =
-        isEnabled('epistemicAuditing');
-    document.getElementById('pref-forensic-publishing').checked =
-        isEnabled('forensicPublishing');
-    document.getElementById('pref-truth-publishing').checked =
-        isEnabled('truthAdjudicationPublishing');
-    document.getElementById('pref-entity-corpus-publishing').checked =
-        isEnabled('entityCorpusPublishing');
-    document.getElementById('pref-account-publishing').checked =
-        isEnabled('platformAccountPublishing');
-
+    loadSharingControls();
     // gate, not a publish path.
     document.getElementById('pref-network-page').checked = isEnabled('networkPage');
     document.getElementById('qa-open-network').hidden = !isEnabled('networkPage');
-    document.getElementById('pref-follow-publish').checked = isEnabled('followListPublishing');
 
     // Moral lens (Phase 16): its control is PARKED (T3, 2026-08-09) —
     // the flag and every module survive, but there is no checkbox on
@@ -1324,6 +1312,7 @@ async function loadAdvanced() {
 }
 
 async function saveAdvanced() {
+    if (!await canSaveAdvanced()) return;
     const prefs = (await storageGet('preferences')) || {};
     prefs.archive_banner_sensitivity =
         document.getElementById('pref-archive-sensitivity').value;
@@ -1341,20 +1330,9 @@ async function saveAdvanced() {
 
     await storageSet('preferences', prefs);
 
-    // Experimental flags: checked → explicit override on; unchecked →
-    // clear the override back to the default (off).
-    const publishJudgments = document.getElementById('pref-assessment-publishing').checked;
-    await setOverride('assessmentPublishing', publishJudgments ? true : null);
-    const publishAudits = document.getElementById('pref-epistemic-auditing').checked;
-    await setOverride('epistemicAuditing', publishAudits ? true : null);
-    const publishFindings = document.getElementById('pref-forensic-publishing').checked;
-    await setOverride('forensicPublishing', publishFindings ? true : null);
-    const publishVerdicts = document.getElementById('pref-truth-publishing').checked;
-    await setOverride('truthAdjudicationPublishing', publishVerdicts ? true : null);
-    const publishAccounts = document.getElementById('pref-account-publishing').checked;
-    await setOverride('platformAccountPublishing', publishAccounts ? true : null);
-    const publishCorpus = document.getElementById('pref-entity-corpus-publishing').checked;
-    await setOverride('entityCorpusPublishing', publishCorpus ? true : null);
+    // Hidden flags retain their explicit overrides when saving unrelated preferences.
+    const editable = customSharing();
+    if (editable) await saveSharingControls();
 
     const networkOn = document.getElementById('pref-network-page').checked;
     await setOverride('networkPage', networkOn ? true : null);
@@ -1363,7 +1341,7 @@ async function saveAdvanced() {
     // Kind-3 mirror (25.6): consent dialog on the off→on transition —
     // publishing who you follow is public and irrevocable in practice.
     const followPubBox = document.getElementById('pref-follow-publish');
-    let followPubOn = followPubBox.checked;
+    let followPubOn = editable && followPubBox.checked;
     if (followPubOn && !isEnabled('followListPublishing')) {
         const consent = confirm(
             'Publish your follow list?\n\n'
@@ -1382,7 +1360,7 @@ async function saveAdvanced() {
             followPubBox.checked = false;
         }
     }
-    await setOverride('followListPublishing', followPubOn ? true : null);
+    if (editable) await setOverride('followListPublishing', followPubOn ? true : null);
 
     // Moral lens (Phase 16): control PARKED (T3, 2026-08-09). Nothing
     // is written here — any existing `moralLens` override in storage is
@@ -1502,6 +1480,7 @@ async function saveAdvanced() {
 
     flash(document.getElementById('advanced-status'), 'Saved.');
 }
+
 
 // Companion service status — the live panel above the transcription
 // settings. Replaces the old one-shot "Check service" line, which
@@ -1766,7 +1745,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     // as the banner and the active line — otherwise every visit to
     // Settings yanks a working user to Signing forever.
     const prefs = (await storageGet('preferences')) || {};
-    if (!(await signingIsConfigured(prefs))) activateTab('signing');
+    const profile = await bindSetup();
+    if (location.hash === '#setup' || profile === 'reader') activateTab('setup');
+    else if (!(await signingIsConfigured(prefs))) activateTab('signing');
 
     // Quick-action header buttons (replace the old popup's role).
     document.getElementById('qa-toggle-capture').addEventListener('click', () => {

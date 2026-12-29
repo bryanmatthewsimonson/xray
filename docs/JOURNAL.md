@@ -36,6 +36,7 @@ the entry's heading anchor in its monthly file.
 
 ## 2026-12
 
+- **2026-12-28** — [Start with reading and choose a disclosure scope](journal/2026-12.md#2026-12-28--start-with-reading-and-choose-a-disclosure-scope) · sharing, onboarding, privacy, packaging, testing
 - **2026-12-28** — [Trace shared judgments across two profiles](journal/2026-12.md#2026-12-28--trace-shared-judgments-across-two-profiles) · sharing, identity, privacy, testing
 - **2026-12-28** — [Open signed research without installing X-Ray](journal/2026-12.md#2026-12-28--open-signed-research-without-installing-x-ray) · sharing, discovery, privacy, publishing, testing
 - **2026-12-28** — [Find a shared subject with Wikidata](journal/2026-12.md#2026-12-28--find-a-shared-subject-with-wikidata) · identity, discovery, privacy, wire

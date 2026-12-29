@@ -190,10 +190,8 @@ independent APIs we depend on land in exactly that version:
 - `browser.scripting.executeScript({ world: "MAIN" })` — used by
   the background service worker for a few page-context calls.
 - `declarativeNetRequest` `modifyHeaders` with `responseHeaders` —
-  `rules/csp-strip.json` strips `Content-Security-Policy` so the
-  YouTube transcript fetch can reach `/api/timedtext` without the
-  page CSP blocking it. Before FF 128, only `requestHeaders` were
-  writable.
+  the legacy YouTube ruleset is disabled and its CSP rule is confined
+  to youtube.com. Before FF 128, only `requestHeaders` were writable.
 
 128 is also the current Firefox ESR baseline (ESR 128.x), so every
 ESR install can run X-Ray without sacrificing reach. Bumping past

@@ -60,6 +60,25 @@ function signedEvent(over = {}) {
 
 const RELAYS = ['wss://a.example', 'wss://b.example'];
 
+test('private and Reader profiles refuse even core articles before the outbox or relay', async () => {
+    await clear();
+    setFlag(true);
+    const { fn, calls } = spyTransport(null);
+    try {
+        for (const profile of ['reader', 'private']) {
+            _store.set('xray:sharing-profile', JSON.stringify(profile));
+            await assert.rejects(gatePublish({
+                signedEvent: signedEvent({ kind: 30023 }), relays: RELAYS, publish: fn
+            }), /Public sharing is off/);
+        }
+        assert.equal(calls.length, 0);
+        assert.equal(await countAll(), 0);
+    } finally {
+        _store.delete('xray:sharing-profile');
+        setFlag(false);
+    }
+});
+
 const ZERO_SUCCESS = {
     successful: 0, confirmed: 0, failed: 2, total: 2,
     results: [

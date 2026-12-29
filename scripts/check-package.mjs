@@ -23,8 +23,7 @@
 //              (stale: delete the entry), so the list cannot rot.
 //
 // Anything else is red ("unclassified"), and NEVER entries are red
-// even if someone lists them as a leak. This slice changes no packaging:
-// it makes today's leaks visible and any NEW one a CI failure.
+// even if someone lists them as a leak. There are no remaining known leaks.
 //
 // Usage: node scripts/check-package.mjs [path/to.zip]   (npm run check:package)
 //        default: the one .zip in web-ext-artifacts/
@@ -70,32 +69,9 @@ export const ALLOWED = Object.freeze([
     { glob: 'README.md', why: 'the user-facing readme' }
 ]);
 
-// Today's packaging debt, measured 2026-09-25 against the zip of
-// a65d4ef. ROAD_TO_1_0 B7 ("The artifact itself is unpruned … 201
-// tests/ entries, 83 docs/ entries …, the full src/ tree, CLAUDE.md,
-// package-lock.json and 18.4 MB of source maps") and T4 ("Prune
-// webExt.ignoreFiles … and assert packaged contents in CI") name the
-// fix; this slice only pins the debt. SHRINK-ONLY: delete an entry in
-// the PR that stops shipping it — never add one; a new leak is fixed by
-// webExt.ignoreFiles in package.json, not by listing it here.
-export const KNOWN_LEAKS = Object.freeze([
-    { glob: 'tests/**', why: 'B7 prune list' },
-    { glob: 'docs/**', why: 'B7 prune list' },
-    { glob: 'tools/**', why: 'B7 prune list' },
-    { glob: 'scripts/**', why: 'B7 prune list' },
-    { glob: 'esbuild.config.mjs', why: 'B7 prune list' },
-    { glob: 'package-lock.json', why: 'B7 prune list' },
-    { glob: 'CLAUDE.md', why: 'B7 prune list' },
-    { glob: 'dist/*.map', why: 'B7 "release source maps"' },
-    { glob: 'src/**/*.js', why: 'B7 "the full src/ tree" — bundled source; the one unbundled script is REQUIRED via the manifest' },
-    { glob: 'src/shared/audit/beats-v1.json', why: 'B7 "the full src/ tree" — the third-party form of beats.js; nothing loads it' },
-    { glob: 'package.json', why: 'dev manifest, not in B7\'s list — found by this assertion' },
-    { glob: 'CHANGELOG.md', why: 'repo doc, not in B7\'s list — found by this assertion' },
-    { glob: 'CONTRIBUTING.md', why: 'repo doc, not in B7\'s list — found by this assertion' },
-    { glob: 'SECURITY.md', why: 'repo doc, not in B7\'s list — found by this assertion' },
-    { glob: 'EXAMPLE-case-briefs/**', why: 'sample output, not in B7\'s list — found by this assertion' },
-    { glob: 'icons/source.svg', why: 'the icon source scripts/build-icons.mjs renders; not in B7\'s list — found by this assertion' }
-]);
+// B7 release package. Keep the shrink-only list empty. Any unexpected
+// file must be removed from the build or made a genuine runtime dependency.
+export const KNOWN_LEAKS = Object.freeze([]);
 
 // ------------------------------------------------------------------ globs
 

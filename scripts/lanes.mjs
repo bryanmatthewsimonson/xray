@@ -126,6 +126,7 @@ export const LANES = Object.freeze([
             'src/shared/vault-sync.js',
             'src/shared/workspace-consolidation.js',
             'src/shared/metadata/feature-flags.js',
+            'src/shared/sharing-profile.js',
             'src/shared/config.js',
             'src/shared/map-artifacts.js',
             'src/shared/case-bundle.js',

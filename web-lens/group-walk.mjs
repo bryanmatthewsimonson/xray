@@ -60,7 +60,7 @@ async function participant(pw, identity) {
         const { preferences } = await chrome.storage.local.get('preferences');
         await chrome.storage.local.set({
             preferences: { ...preferences, signing_method: 'local', default_relays: [address], relays: [{ url: address, enabled: true, read: true, write: true }] },
-            'xray:flags': { inlineOverlay: true, networkOverlay: true, liveUrlDiscovery: false },
+            'xray:flags': {},
             local_primary_identity: identity, webLensBase: base
         });
     }, { address, base, identity });
@@ -112,10 +112,12 @@ try {
     const raw = await lens.evaluate(() => window.copied);
     assert.equal(raw, TV1.npub);
     filters.length = 0;
-    // The Options tab can be folded. Exercise its actual click handler.
-    await b.locator('#overlay-follow-pack-input').evaluate((input, value) => { input.value = value; }, raw);
-    await b.locator('#overlay-follow-pack-import').evaluate(button => button.click());
-    await b.locator('#overlay-sync-status').filter({ hasText: /Followed 1 researcher.*indexed [1-9]/ }).waitFor({ state: 'attached' });
+    await b.locator('[data-tab="setup"]').click();
+    await b.locator('#setup-apply').click();
+    await b.locator('#setup-pack-input').fill(raw);
+    assert.equal(filters.length, 0);
+    await b.locator('#setup-pack-import').click();
+    await b.locator('#setup-pack-status').filter({ hasText: /Followed 1 researcher.*indexed [1-9]/ }).waitFor();
     assert.ok(filters.length >= 3);
     assert.equal(await a.evaluate(async () => (await chrome.storage.local.get('follow_sets')).follow_sets?.global?.length || 0), 0);
     for (const f of filters) {
@@ -151,6 +153,10 @@ try {
     assert.ok(imported.claimHtml.includes(shortNpub(TV1.pubkey)));
     console.log('PASS · B matched the subject via Wikidata and 32126 and accepted a judgment with provenance.');
 
+    await b.locator('#setup-research').check();
+    await b.locator('#setup-sharing').selectOption('public');
+    await b.locator('#setup-apply').click();
+    await b.locator('#setup-next').waitFor();
     await publish(b, [await profile(TV2, 'Researcher B'), contrary]);
     const link = await b.evaluate(coord => window.groupWalk.prepareLink({ coord }), eventCoord(contrary));
     await lens.goto(link);
