@@ -36,6 +36,7 @@ the entry's heading anchor in its monthly file.
 
 ## 2026-12
 
+- **2026-12-28** — [Find a shared subject with Wikidata](journal/2026-12.md#2026-12-28--find-a-shared-subject-with-wikidata) · identity, discovery, privacy, wire
 - **2026-12-28** — [Reconcile the protocol kind schedule with the publisher](journal/2026-12.md#2026-12-28--reconcile-the-protocol-kind-schedule-with-the-publisher) · wire, governance, testing, documentation
 - **2026-12-28** — [Find related podcast episodes and arXiv revisions](journal/2026-12.md#2026-12-28--find-related-podcast-episodes-and-arxiv-revisions) · discovery, overlay, privacy, wire
 - **2026-12-28** — [Find related editions by DOI](journal/2026-12.md#2026-12-28--find-related-editions-by-doi) · discovery, overlay, privacy

@@ -38,6 +38,14 @@ export const FEED_HOP2_KINDS = [30054, 30055, 30063, 1985];
 // adopt-on-sight candidate discovery.
 const NON_ENTITY_P_ROLES = new Set(['author', 'commenter', 'account', 'auditor']);
 
+// Recheck signed relay results against the requested feed hop.
+export function scopedEvents(filter, events = [], selectedKey) {
+    const tag = filter['#p'] ? 'p' : 'a';
+    return events.filter(ev => filter.kinds.includes(ev.kind) && Array.isArray(ev.tags)
+        && ev.tags.some(t => t?.[0] === tag && filter['#' + tag].includes(t[1])
+            && (t[1] !== selectedKey || ((t[3] || ev.kind === 30023) && !NON_ENTITY_P_ROLES.has(t[3])))));
+}
+
 /**
  * Hop-1 relay filters for an equivalence pubkey set. Claims get their
  * own filter so high-volume kinds (articles, labels, accounts) never

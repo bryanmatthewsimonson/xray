@@ -1,0 +1,13 @@
+.xr-wd { margin: 8px 0; color: var(--xr-text); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.xr-wd small { display: block; margin-top: 4px; color: var(--xr-text-dim); font: inherit; }
+.xr-wd a { color: inherit; margin-right: 10px; }
+.xr-wd button {
+  cursor: pointer; color: inherit; font: inherit; background: var(--xr-surface-2);
+  border: 1px solid var(--xr-border); border-radius: 6px; padding: 5px 9px;
+  text-align: left; white-space: pre-line; overflow-wrap: anywhere;
+}
+.xr-wd button:hover, .xr-wd button:focus-visible { border-color: var(--xr-accent); }
+.xr-wd [aria-live] { margin-top: 6px; max-height: 155px; overflow-y: auto; }
+.xr-wd [aria-live] button { display: block; width: 100%; margin-bottom: 4px; }
+.xr-wd [aria-live] button::first-line { font-weight: 600; }
+.xr-tagger-popover .xr-wd { margin: 6px 10px; }

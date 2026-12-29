@@ -317,6 +317,7 @@ export const PARSERS = {
             ['nip05', p.nip05, i.entity.nip05],
             ['entityPubkey', p.entityPubkey, i.entity.keypair.pubkey],
             ['externalIds', p.externalIds, i.externalIds],
+            ['external identifier type', tag(ev, 'k'), 'wikidata'],
             ['creatorPubkey (primary-signed)', p.creatorPubkey, i.userPubkey]
         ] };
     },

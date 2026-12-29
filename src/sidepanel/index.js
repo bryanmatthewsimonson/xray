@@ -12,13 +12,9 @@
 //     relay address. This is the sanctioned migration for entities
 //     created under the wrong type (CASE_WORKSPACE_KICKOFF §4.6 /
 //     CW.2 — e.g. an LLM-era "case" that is really a paper → thing).
-//
-// The panel lives at `chrome.sidePanel.default_path` and is opened
-// either via Chrome's sidepanel button or programmatically. It reads
-// directly from Storage / LocalKeyManager; no relay access from this
-// surface yet (kind-0 publishing lives in the reader's publish flow —
-// see reader/index.js `resolveEntitiesToPublish`).
 
+import { mountResearcherSearch, queryEntity, showMatch } from './wikidata.js';
+import { mountWikidata } from '../shared/identity/wikidata-picker.js';
 import { EntityModel, ENTITY_TYPES, ENTITY_ICONS, installEntityStorageBridge } from '../shared/entity-model.js';
 import { markReady } from '../shared/smoke-anchors.js';
 import { CASE_STATUS_VALUES } from '../shared/entity-field-schemas.js';
@@ -34,8 +30,8 @@ import { Crypto } from '../shared/crypto.js';
 import { dedupeReplaceable } from '../shared/nostr-events.js';
 import { loadFlags, isEnabled } from '../shared/metadata/feature-flags.js';
 import { adoptForeignEntity } from '../shared/adopt-entity.js';
-import { equivalencePubkeys } from '../shared/entity-equivalence.js';
-import { buildFeedFilters, claimCoords, buildJudgmentFilter, assembleFeed } from '../shared/entity-feed.js';
+import { equivalencePubkeys, wikidataMatches } from '../shared/entity-equivalence.js';
+import { scopedEvents, buildFeedFilters, claimCoords, buildJudgmentFilter, assembleFeed } from '../shared/entity-feed.js';
 import { pushEntities, pullEntities, clearRemote, pushRelayList, pullRelayList, normalizeRelayUrl } from '../shared/entity-sync.js';
 import { dedupeReport, recentMerges, DedupeDismissals } from '../shared/entity-health.js';
 import { mountJevHygieneScanner } from './jev-hygiene.js';
@@ -134,6 +130,7 @@ function setView(view) {
     $('.xr-side__health-view').hidden = view !== 'health';
     if (view === 'list') {
         state.selectedId = null;
+        if (state.networkClaims?.match) state.networkClaims = null;
         state.draft = null;
     }
 }
@@ -378,19 +375,20 @@ function renderDetail(entity) {
     const descEl = $('#xr-field-desc');
     const nip05El = $('#xr-field-nip05');
     const saveBtn = $('#xr-save');
+    const wikidata = !isForeign && mountWikidata(nameEl, { entity, type: () => typeEl.value, onChange: () => sync() });
     const sync = () => {
         state.draft.name        = nameEl.value;
         state.draft.type        = typeEl.value;
         state.draft.description = descEl.value;
         state.draft.nip05       = nip05El.value;
-        saveBtn.disabled = !hasChanges(entity, state.draft);
+        saveBtn.disabled = !hasChanges(entity, state.draft) && !wikidata?.changed;
     };
     nameEl.addEventListener('input', sync);
-    typeEl.addEventListener('change', sync);
+    typeEl.addEventListener('change', () => { if (wikidata) wikidata.render(); sync(); });
     descEl.addEventListener('input', sync);
     nip05El.addEventListener('input', sync);
 
-    saveBtn.addEventListener('click', () => saveDetail(entity));
+    saveBtn.addEventListener('click', () => saveDetail(entity, wikidata));
 
     // Link / unlink canonical.
     const linkBtn   = $('#xr-link');
@@ -402,7 +400,7 @@ function renderDetail(entity) {
     renderLinkedAccounts(entity.id);
     $('#xr-link-account').addEventListener('click', () => openAccountPicker(entity));
 
-    // Network claims about this entity (Phase 10.4) — on-demand relay query.
+    mountResearcherSearch(entity, Storage.relays.getReadUrls, loadNetworkClaims);
     const loadClaimsBtn = $('#xr-load-network-claims');
     if (loadClaimsBtn) loadClaimsBtn.addEventListener('click', () => loadNetworkClaims(entity));
 
@@ -425,6 +423,7 @@ function renderDetail(entity) {
     // than resetting to the Load button.
     renderLocalClaims(entity);
     renderInconsistencies(entity);
+    if (state.networkClaims?.match && !wikidataMatches(entity, [state.networkClaims.match.event]).length) state.networkClaims = null;
     if (state.networkClaims && state.networkClaims.entityId === entity.id) {
         paintNetworkClaims(entity, state.networkClaims.events, state.networkClaims.byRelay)
             .catch(() => {});
@@ -503,52 +502,43 @@ function renderDetail(entity) {
 // `xray:relay:query` path the reader's per-URL "others' claims" uses).
 // ------------------------------------------------------------------
 
-/** Configured read relays, mirroring the reader's `getConfiguredRelays`. */
-function getQueryRelays() {
-    const FALLBACK = ['wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.nostr.band'];
-    return new Promise((resolve) => {
-        try {
-            chrome.storage.local.get(['preferences'], (res) => {
-                const raw = res && res.preferences;
-                let prefs = {};
-                try { prefs = typeof raw === 'string' ? JSON.parse(raw) : (raw || {}); }
-                catch (_) { prefs = {}; }
-                const relays = Array.isArray(prefs.default_relays) && prefs.default_relays.length > 0
-                    ? prefs.default_relays
-                    : FALLBACK;
-                resolve(relays);
-            });
-        } catch (_) { resolve(FALLBACK); }
-    });
-}
-
-async function loadNetworkClaims(entity) {
+let feedRequest = 0;
+async function loadNetworkClaims(entity, selected) {
+    const request = ++feedRequest;
     const host = $('#xr-network-claims');
     if (!host) return;
+    const stale = () => request !== feedRequest || !host.isConnected || state.selectedId !== entity.id;
     // KS.4: query across the entity's full equivalence set — its own
     // key plus alias/foreign member keys and linked account pubkeys.
-    const eq = await equivalencePubkeys(entity.id);
+    const eq = await equivalencePubkeys(entity.id, selected);
+    if (stale() || (selected && !eq.breakdown.wikidata)) return;
     if (eq.pubkeys.length === 0) {
         host.innerHTML = `<div class="xr-side__canonical-none">This entity has no keypair, so the network can't reference it yet.</div>`;
         return;
     }
-    const relays = await getQueryRelays();
+    const relays = await Storage.relays.getReadUrls();
+    if (stale()) return;
+    state.networkClaims = null;
+    $('#xr-network-extra').replaceChildren();
     if (!relays.length) {
         host.innerHTML = `<div class="xr-side__canonical-none">No relays configured — add some in Settings → Relays.</div>`;
         return;
     }
     host.innerHTML = `<div class="xr-side__net-loading">Querying ${relays.length} relay${relays.length === 1 ? '' : 's'} across ${eq.pubkeys.length} key${eq.pubkeys.length === 1 ? '' : 's'}…</div>`;
-    const query = (filter, timeoutMs) => new Promise((resolve) => {
-        chrome.runtime.sendMessage({ type: 'xray:relay:query', relays, filter, timeoutMs }, resolve);
-    });
+    const query = async (filter) => {
+        const response = await queryEntity(relays, filter);
+        if (response?.ok) response.events = scopedEvents(filter, response.events, eq.breakdown.wikidata?.key);
+        return response;
+    };
 
     // Hop 1: a dedicated 30040 filter (claims keep their pre-KS.4
     // relay window) + the other kinds, in parallel.
     const [claimsFilter, otherFilter] = buildFeedFilters(eq.pubkeys);
     const [claimsResp, otherResp] = await Promise.all([
-        query(claimsFilter, 6000),
-        query(otherFilter, 6000)
+        query(claimsFilter),
+        query(otherFilter)
     ]);
+    if (stale()) return;
     if (!claimsResp || !claimsResp.ok) {
         host.innerHTML = `<div class="xr-side__canonical-none">Query failed: ${escapeHtml((claimsResp && claimsResp.error) || 'no response from service worker')}</div>`;
         return;
@@ -570,7 +560,8 @@ async function loadNetworkClaims(entity) {
     // Paint everything hop 1 gives us now; judgments patch in below.
     const events = dedupeReplaceable(claimsResp.events || []);
     let feed = assembleFeed(hop1Events, [], { knownPubkeys: [...knownPubkeys] });
-    state.networkClaims = { entityId: entity.id, events, byRelay: claimsResp.byRelay, feed };
+    if (stale()) return;
+    state.networkClaims = { entityId: entity.id, events, byRelay: claimsResp.byRelay, feed, match: eq.breakdown.wikidata };
     paintNetworkClaims(entity, events, claimsResp.byRelay).catch((err) => {
         host.innerHTML = `<div class="xr-side__canonical-none">Render failed: ${escapeHtml(err.message || String(err))}</div>`;
     });
@@ -582,15 +573,14 @@ async function loadNetworkClaims(entity) {
     // "no judgments exist".
     const judgmentFilter = buildJudgmentFilter(claimCoords(claimsResp.events || []));
     if (!judgmentFilter) return;
-    const hop2 = await query(judgmentFilter, 6000);
-    const stale = !state.networkClaims || state.networkClaims.entityId !== entity.id;
+    const hop2 = await query(judgmentFilter);
     if (hop2 && hop2.ok && Array.isArray(hop2.events)) {
         feed = assembleFeed(hop1Events, hop2.events, { knownPubkeys: [...knownPubkeys] });
-        if (!stale) {
+        if (!stale()) {
             state.networkClaims.feed = feed;
             paintNetworkExtra(entity, feed);
         }
-    } else if (!stale) {
+    } else if (!stale()) {
         state.networkClaims.hop2Failed = true;
         paintNetworkExtra(entity, feed, { hop2Failed: true });
     }
@@ -614,8 +604,10 @@ async function paintNetworkClaims(entity, events, byRelay) {
         assessmentsByCanonicalRef(),
         makeClaimRefCanonicalizer()
     ]);
+    if (!host.isConnected || state.networkClaims?.events !== events) return;
     netClaimRefs = [];
     host.innerHTML = renderNetworkClaims(events, byRelay, assessMap, canon);
+    if (state.networkClaims.match) showMatch(state.networkClaims.match, () => loadNetworkClaims(entity));
     host.querySelectorAll('[data-action="assess-net"]').forEach((btn) => {
         btn.addEventListener('click', async () => {
             const ref = netClaimRefs[Number(btn.dataset.nidx)];
@@ -795,7 +787,7 @@ function paintNetworkExtra(entity, feed, { hop2Failed = false } = {}) {
  * adopt-separate, or cancel. Misattribution is a deliberate act.
  */
 async function adoptForeignPubkey(pubkey, contextEntity) {
-    const relays = await getQueryRelays();
+    const relays = await Storage.relays.getReadUrls();
     const result = await adoptForeignEntity(pubkey, {
         query: (filter, timeoutMs) => new Promise((resolve) => {
             chrome.runtime.sendMessage({ type: 'xray:relay:query', relays, filter, timeoutMs }, resolve);
@@ -1188,13 +1180,14 @@ function hasChanges(entity, draft) {
         || draft.nip05 !== (entity.nip05 || '');
 }
 
-async function saveDetail(entity) {
+async function saveDetail(entity, picker) {
     try {
         const updates = {
             name:        state.draft.name,
             description: state.draft.description,
             nip05:       state.draft.nip05
         };
+        if (picker?.changed) updates.wikidata = picker.value;
         if (state.draft.type !== entity.type) {
             // Retype-in-place: id + keypair are immutable (see header
             // comment), so published kind-0s keep their address. But
@@ -1330,10 +1323,12 @@ function openCreateModal() {
                 c.classList.remove('xr-side__type-chip--active'));
             chip.classList.add('xr-side__type-chip--active');
             selectedType = chip.dataset.type;
+            picker.render();
         });
     });
 
     const nameInput = $('#xr-new-name');
+    const picker = mountWikidata(nameInput, { type: () => selectedType });
     nameInput.focus();
     $('#xr-modal-close').addEventListener('click', () => document.body.removeChild(modal));
     modal.addEventListener('click', (ev) => { if (ev.target === modal) document.body.removeChild(modal); });
@@ -1342,7 +1337,7 @@ function openCreateModal() {
         const name = nameInput.value.trim();
         if (!name) { toast('Name is required', 'warning'); return; }
         try {
-            const created = await EntityModel.create({ name, type: selectedType });
+            const created = await EntityModel.create({ name, type: selectedType, wikidata: picker.value });
             await refreshEntities();
             document.body.removeChild(modal);
             toast('Entity created', 'success');
