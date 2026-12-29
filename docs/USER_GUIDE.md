@@ -833,16 +833,33 @@ jurisdiction feels. That distinction is load-bearing.
 
 ## 6. Publishing
 
+### Share a public record
+
+Choose **Copy share link** in the Reader, Research Library, case brief or overlay. The first time, enter the HTTPS address of a [deployed Web Lens](../web-lens/README.md) you trust. Hold **Shift** while choosing the action to change that address. X-Ray remembers it in the local extension profile. No viewer is selected by default.
+
+- The Reader shares public records for the source URL. A previously published source can have newer private edits. Copying its link leaves those edits on your device. Use **Publish** to release an update.
+- Supported published Library records, overlay cards and relationships open by their signed address. A local capture can be opened in the Reader for review. A private note has no public link.
+- A new case brief produces a readable article and a structured brief. The link targets the structured record. Reopening a saved brief may require confirming publication again.
+- In a public Follow Pack, choose **Copy for import**, review the keys, then paste them into Settings under **Import investigator Follow Pack** and choose **Import Follow Pack & sync**.
+
+### Review before publishing
+
+The Reader and case brief show the signing key, write relays and public material before sending. The Reader counts the initial records and names enabled batches whose size depends on earlier results. Check the source URL, full text, tags and publishing options. Additional events can disclose related identities and casework. Public copies may persist indefinitely.
+
+For an unpublished source or brief, **Publish & copy link** waits for relay confirmation of the linked record. A relay may accept the article while rejecting an associated claim or brief. Read the results. If automatic copying is blocked, copy the displayed address manually. Recipients can see only records available to their viewer. The viewer host and its relays learn what the recipient opens.
+
+### What reaches the relays
+
 Publishing turns your local artifacts into signed NOSTR events. From the
 reader's **Publish** flow, signing happens via your Active method (local
 toast, NIP-07 signer prompt, or bunker), and you get per-relay accept/
 reject results. `[SCREENSHOT-12]`
 
 **What publishes, and what each flag gates** (recap of §2.5): the article
-(30023), your claims (30040), entity profiles (kind 0), and entity↔article
+(30023), your claims (30040), entity records (30071, with legacy kind 0 support), and entity↔article
 relationships (32125) publish by default with the reader's **Publish**.
 Everything else is opt-in — assessments / claim-relationships (30054/30055)
-need `assessmentPublishing`; audits (30056–30061) need `epistemicAuditing`;
+need `assessmentPublishing`; audits (30056–30059) need `epistemicAuditing`;
 forensic findings (30062) need `forensicPublishing`; verdicts and integrity
 findings (30063/30064) need `truthAdjudicationPublishing`; platform-account
 links (32126) need `platformAccountPublishing`; entity profiles, mention

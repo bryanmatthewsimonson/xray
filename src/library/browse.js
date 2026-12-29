@@ -6,7 +6,10 @@ import { articleText, colorSeed, createCoverRenderer, readingBody, showPictures,
 import { comparisons } from './comparison.js';
 import { publishedCandidate } from './claim-picker.js';
 import { mountReview } from './review.js';
-import { listArticleSummaries } from '../shared/archive-cache.js';
+import { lensPath } from '../shared/context/lens-source.js';
+import { share, openForShare, shareError } from '../share/controls.js';
+import { eventCoord } from '../shared/context/lens-links.js';
+import { getArticle, listArticleSummaries } from '../shared/archive-cache.js';
 import { CASE_TAG_CHANNEL } from '../shared/case-membership.js';
 import { openLibrary, cachedPublications } from './database.js';
 import { currentSigner, refreshPublications } from './publications.js';
@@ -320,6 +323,20 @@ export function mountBrowse() {
         read(entry, rows, citation);
     }
 
+    function shareButton(entry) {
+        const coord = eventCoord(entry.event);
+        if (!coord && !entry.local) return null;
+        return button('Copy share link', async ev => {
+            if (coord) return share({ coord }, ev.shiftKey);
+            const rec = await getArticle(entry.url).catch(() => null);
+            if (rec?.publishedToRelay) {
+                try { return share({ path: lensPath({ url: entry.url }) }, ev.shiftKey); }
+                catch (err) { return shareError(err); }
+            }
+            return openForShare(() => openLocalCopy(entry.url));
+        });
+    }
+
     function card(entry, rows) {
         const node = el('article', 'shelf-card');
         node.dataset.row = entry.id;
@@ -338,6 +355,8 @@ export function mountBrowse() {
         if (entry.excerpt && !compact) copy.append(el('p', 'shelf-excerpt', entry.excerpt));
         const meta = el('div', 'shelf-meta');
         if (entry.local) meta.append('Local copy');
+        const shareAction = shareButton(entry);
+        if (shareAction) meta.append(shareAction);
         if (!entry.article) meta.append(entry.type);
         if (entry.size) meta.append(el('span', '', Math.max(1, Math.round(entry.size / 1300)) + ' min read'));
         if (entry.event && entry.readable) meta.append(button('Details', () => details(entry), 'info'));
@@ -369,6 +388,8 @@ export function mountBrowse() {
         }, 'back');
         top.append(back);
         if (entry.event) top.append(button('Details', () => details(entry), 'info'));
+        const shareAction = shareButton(entry);
+        if (shareAction) top.append(shareAction);
         const article = el('article', 'shelf-article');
         article.append(byline(entry), el('h1', '', entry.title));
         const tools = el('div', 'shelf-meta', entry.local ? 'Local copy' : 'Published by you');

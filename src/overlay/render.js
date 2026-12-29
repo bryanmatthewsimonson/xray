@@ -285,6 +285,10 @@ function renderItemBody(item) {
     }
 }
 
+function shareAction(coord, label = 'Copy share link') {
+    return '<button type="button" class="xr-ov-btn" data-xr-ov-action="share" data-ref="' + esc(coord || '') + '">' + label + '</button>';
+}
+
 function renderCardActions(item, opts) {
     if (!opts || opts.actions === false) return '';
     const btns = [];
@@ -308,6 +312,9 @@ function renderCardActions(item, opts) {
             : formatSeconds(item.seconds);
         btns.push(`<button type="button" class="xr-ov-btn" data-xr-ov-action="seek" data-sec="${esc(item.seconds)}">Jump to ${esc(ts)}</button>`);
     }
+    if (['claim', 'quote', 'question', 'brief-quote'].includes(item.kind)) btns.push(shareAction(item.coord));
+    for (const v of list(item.detail?.verdicts)) if (v.coord) btns.push(shareAction(v.coord, 'Copy verdict link'));
+    for (const l of list(item.detail?.links)) if (l.coord) btns.push(shareAction(l.coord, 'Copy relationship link'));
     if (!btns.length) return '';
     return `<div class="xr-ov-card-actions">${btns.join('')}</div>`;
 }
@@ -477,7 +484,7 @@ export function renderStealthEditBanner(stealthEdit, liveTextSample) {
  * Render Page & Corpus Context (glaring omissions, cross-document contradictions,
  * Case Briefs, Rebuttals, Open Questions, and Art. 7 Entity Context).
  */
-export function renderCorpusSection(pageContext) {
+export function renderCorpusSection(pageContext, sharing = false) {
     const pc = pageContext || {};
     const parts = [];
 
@@ -501,6 +508,7 @@ export function renderCorpusSection(pageContext) {
                     + (cp.text && cp.text !== cp.quote ? `<p class="xr-ov-text">${esc(str(cp.text))}</p>` : '')
                     + '</div>' : '')
                 + (c.note ? row('Explanation', c.note) : '')
+                + (sharing && c.coord ? shareAction(c.coord) : '')
                 + '</article>');
         }
     }
@@ -670,7 +678,7 @@ export function renderList(items, opts = {}) {
         return true;
     });
 
-    const corpusHtml = renderCorpusSection(opts.pageContext);
+    const corpusHtml = renderCorpusSection(opts.pageContext, true);
     const cardsHtml = renderCardsView(visible, opts);
 
     const tabsHtml = corpusHtml
@@ -725,7 +733,7 @@ export function renderYouTubeDock(items, opts = {}) {
             + '</button>';
     }).join('');
 
-    const corpusSummary = renderCorpusSection(opts.pageContext);
+    const corpusSummary = renderCorpusSection(opts.pageContext, true);
 
     return '<div class="xr-ov-head">'
         + '<span class="xr-ov-title">🩻 X-Ray Video Context</span>'

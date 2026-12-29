@@ -37,7 +37,7 @@ const unusedVars = ['error', {
 export default [
     {
         ignores: [
-            'node_modules/**', 'dist/**', 'web-ext-artifacts/**', 'companion/**',
+            'node_modules/**', 'dist/**', 'web-lens/dist/**', 'web-ext-artifacts/**', 'companion/**',
             'docs/**', 'tools/smoke/out/**', '.claude/**', '_metadata/**'
         ]
     },
@@ -84,11 +84,15 @@ export default [
         }
     },
     {
-        files: ['scripts/**', 'tools/**', 'tests/**', '*.mjs'],
+        files: ['web-lens/*.js'],
+        languageOptions: { globals: { ...globals.browser, LENS_RELAYS: 'readonly' } }
+    },
+    {
+        files: ['scripts/**', 'tools/**', 'tests/**', '*.mjs', 'web-lens/*.mjs'],
         languageOptions: { globals: { ...globals.node } }
     },
     {
-        files: ['tools/smoke/**'],
+        files: ['tools/smoke/**', 'web-lens/walk.mjs'],
         languageOptions: {
             globals: { ...globals.node, ...globals.browser, ...globals.webextensions }
         }

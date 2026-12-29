@@ -652,6 +652,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             return false;
         }
         handleCapturePublish(id, event, {
+            reviewed: message.reviewed,
             ledger: message.ledger || null,
             articleUrl: message.articleUrl || null
         }).then(
@@ -1742,7 +1743,7 @@ function tablessSignError(err) {
     return msg;
 }
 
-async function handleCapturePublish(id, unsignedEvent, { ledger = null, articleUrl = null } = {}) {
+async function handleCapturePublish(id, unsignedEvent, { ledger = null, articleUrl = null, reviewed } = {}) {
     // 1. Pull the source-tab id from the session-storage record the
     //    capture saved. That's where the content script + NIP-07 bridge
     //    live — and it is the ONLY thing this path reads from the
@@ -1805,9 +1806,15 @@ async function handleCapturePublish(id, unsignedEvent, { ledger = null, articleU
             catch (_) { resolve({}); }
         });
     });
-    const relays = Array.isArray(prefs.default_relays) && prefs.default_relays.length > 0
-        ? prefs.default_relays
-        : ['wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.nostr.band'];
+    const relays = reviewed ? await Storage.relays.getWriteUrls()
+        : Array.isArray(prefs.default_relays) && prefs.default_relays.length > 0
+            ? prefs.default_relays
+            : ['wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.nostr.band'];
+
+    if (reviewed && (signed.event.pubkey !== reviewed.pubkey ||
+        JSON.stringify(relays) !== JSON.stringify(reviewed.relays))) {
+        return { ok: false, error: 'Signing key or write relays changed. Review publication again.' };
+    }
 
     // 4. Publish through the gate (29.1): with storeFirstPublish ON
     //    the signed event journals as a 'pending' row BEFORE the relay

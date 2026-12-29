@@ -139,7 +139,17 @@ function _convertBits(data, fromBits, toBits, pad) {
 // self-references (`Crypto.foo`) are unchanged — keeps diffs against
 // upstream small and future re-ports trivial.
 
+// NIP-19 TLVs use the same Bech32 alphabet and checksum as npub.
+export const encodeBech32 = (prefix, bytes) => _bech32Encode(prefix, _convertBits(bytes, 8, 5, true));
+
 const Crypto = {
+  decodeBech32: (prefix, value) => {
+    const decoded = _bech32Decode(value);
+    if (decoded?.hrp !== prefix) return null;
+    const bytes = Uint8Array.from(_convertBits(decoded.data, 5, 8, false));
+    return encodeBech32(prefix, bytes) === value ? bytes : null;
+  },
+
   // Convert hex string to Uint8Array
   hexToBytes: (hex) => {
     const bytes = new Uint8Array(hex.length / 2);

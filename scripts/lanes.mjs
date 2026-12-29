@@ -260,6 +260,7 @@ export const UNASSIGNED = Object.freeze([
     'src/library/speakers.js',
     'src/library/thumbnails.js',
     'src/shared/adopt-entity.js',
+    'src/share/controls.js',
     'src/shared/api-hook-buffer.js',
     'src/shared/api-pattern.js',
     'src/shared/archive-draft.js',

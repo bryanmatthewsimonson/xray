@@ -22,6 +22,8 @@ import { selectAccountsToPublish } from '../shared/identity/account-publish.js';
 import { ClaimModel, exactFromAnchor } from '../shared/claim-model.js';
 import { EvidenceLinker } from '../shared/evidence-linker.js';
 import { HypothesisEdgeModel } from '../shared/hypothesis-model.js';
+import { shareCapture, reviewCapture } from './share.js';
+import { copyLink } from '../share/controls.js';
 import * as ArchiveCache from '../shared/archive-cache.js';
 import { recordAlias, resolveAlias, loadAliasMap, resolveWithMap, readerDiscoveryUrl } from '../shared/url-aliases.js';
 import { installEntityTagger, rehydrateEntityMarks, renderEntitiesBar, extractParagraphContext } from './entity-tagger.js';
@@ -5973,12 +5975,9 @@ function publishArticleUrl() {
 let _blossomCtrl = null;
 let _jevTriageCtrl = null, _atomsCtrl = null;
 
-async function publish() {
-    if (_blossomCtrl) {
-        const proceed = await _blossomCtrl.maybeArchiveBeforePublish();
-        if (!proceed) return;
-    }
+async function publish(link) {
     const btn = $('#xr-publish');
+    if (btn.disabled) return;
     const originalLabel = btn.textContent;
     btn.disabled = true;
     _publishUnconfirmed.count = 0;
@@ -6090,13 +6089,7 @@ async function publish() {
             state.markdownDraft = ContentExtractor.htmlToMarkdown(state.htmlDraft);
         }
 
-        btn.textContent = 'Signing…';
-        toast(totalEvents > 1
-            ? buildPublishStartMessage(commentList.length, entitiesToPublish.length, claimsToPublish.length, relationshipsToPublish.length)
-            : 'Approving signature in your NOSTR extension…', 'warning', 5000);
-
-        setProgress(0, totalEvents);
-
+        btn.textContent = 'Review…';
         // Resolve the signing pubkey once.
         const pubResp = await browserApi.runtime.sendMessage({
             type: 'xray:capture:getPubkey',
@@ -6106,6 +6099,22 @@ async function publish() {
             throw new Error((pubResp && pubResp.error) || 'Could not fetch signing public key');
         }
         const userPubkey = pubResp.pubkey;
+        const entityPrimary = await Storage.primaryIdentity.get().catch(() => null);
+        const relays = await Storage.relays.getWriteUrls();
+        const reviewed = { pubkey: userPubkey, relays };
+        if (!await reviewCapture({
+            ...reviewed, link, primary: entityPrimary, article: state.article,
+            comments: commentList.length, claims: claimsToPublish.length,
+            entities: entitiesToPublish, relations: relationshipsToPublish.length
+        })) return;
+        if (_blossomCtrl && !await _blossomCtrl.maybeArchiveBeforePublish()) return;
+
+        btn.textContent = 'Signing…';
+        toast(totalEvents > 1
+            ? buildPublishStartMessage(commentList.length, entitiesToPublish.length, claimsToPublish.length, relationshipsToPublish.length)
+            : 'Signing the article…', 'warning', 5000);
+
+        setProgress(0, totalEvents);
 
         // Article event. The draft IS markdown — mark it so
         // assembleArticleBody never re-converts it (a second
@@ -6168,7 +6177,7 @@ async function publish() {
 
         btn.textContent = totalEvents > 1 ? `Publishing (1/${totalEvents})…` : 'Publishing…';
         const articleResp = await browserApi.runtime.sendMessage({
-            type: 'xray:capture:publish',
+            type: 'xray:capture:publish', reviewed,
             id: state.id,
             event: unsignedArticle,
             articleUrl: publishArticleUrl(),
@@ -6189,6 +6198,8 @@ async function publish() {
         const articleResults = articleResp.results;
         // Journal + confirm-gate the article like every other event.
         const articleConfirmed = await publishOk(articleResp);
+        if (link && articleConfirmed) await copyLink(link);
+        if (link && !articleConfirmed) toast('No relay confirmation. Link not copied.', 'warning', 7000);
         setProgress(1, totalEvents);
 
         // Cache the article to IndexedDB for Phase 7's archive reader.
@@ -6286,7 +6297,7 @@ async function publish() {
 
                 try {
                     const resp = await browserApi.runtime.sendMessage({
-                        type: 'xray:capture:publish',
+                        type: 'xray:capture:publish', reviewed,
                         id: state.id,
                         event: unsignedComment,
                         articleUrl: publishArticleUrl()
@@ -6322,10 +6333,8 @@ async function publish() {
         // Shared 1C helper: publishes canonical primary-signed kind-30071 EntityRecord
         // and optionally legacy per-entity kind-0 when `publish_entity_kind0` is enabled.
         const entityBatchBase = 1 + commentList.length;  // article + comments already done
-        const relays = await getConfiguredRelays();
         const entityPrefs = await Storage.preferences.get().catch(() => ({}));
         const emitLegacyKind0 = !!(entityPrefs && entityPrefs.publish_entity_kind0);
-        const entityPrimary = await Storage.primaryIdentity.get().catch(() => null);
         const sendEntityRecord = async ({ entity, canonicalNpub, about, ledger, targetRelays }) => {
             let signed = null;
             let resp = null;
@@ -6430,7 +6439,7 @@ async function publish() {
                     predictionRefByClaim[claim.id] || null
                 );
                 const resp = await browserApi.runtime.sendMessage({
-                    type:  'xray:capture:publish',
+                    type: 'xray:capture:publish', reviewed,
                     id:    state.id,
                     event: unsigned,
                     articleUrl: publishArticleUrl(),
@@ -6484,7 +6493,7 @@ async function publish() {
                     entity, article.url, relType, userPubkey, claimId
                 );
                 const resp = await browserApi.runtime.sendMessage({
-                    type:  'xray:capture:publish',
+                    type: 'xray:capture:publish', reviewed,
                     id:    state.id,
                     event: unsigned,
                     articleUrl: publishArticleUrl()
@@ -6545,7 +6554,7 @@ async function publish() {
                         account, userPubkey, linkedEntityPubkey
                     );
                     const resp = await browserApi.runtime.sendMessage({
-                        type:  'xray:capture:publish',
+                        type: 'xray:capture:publish', reviewed,
                         id:    state.id,
                         event: unsigned,
                         articleUrl: publishArticleUrl()
@@ -6608,7 +6617,7 @@ async function publish() {
             const sendJudgment = async (unsigned, ledger = null) => {
                 unsigned.pubkey = userPubkey;
                 return await browserApi.runtime.sendMessage({
-                    type: 'xray:capture:publish', id: state.id, event: unsigned,
+                    type: 'xray:capture:publish', reviewed, id: state.id, event: unsigned,
                     articleUrl: publishArticleUrl(), ledger
                 });
             };
@@ -6863,7 +6872,7 @@ async function publish() {
                     try {
                         entry.event.pubkey = userPubkey;
                         const resp = await browserApi.runtime.sendMessage({
-                            type: 'xray:capture:publish', id: state.id, event: entry.event,
+                            type: 'xray:capture:publish', reviewed, id: state.id, event: entry.event,
                             articleUrl: publishArticleUrl(),
                             // entry.mark is the batch's own mark descriptor
                             // ({type:'run-event',runId,eventKey} |
@@ -6950,7 +6959,7 @@ async function publish() {
             const sendForensic = async (unsigned, ledger = null) => {
                 unsigned.pubkey = userPubkey;
                 return await browserApi.runtime.sendMessage({
-                    type: 'xray:capture:publish', id: state.id, event: unsigned,
+                    type: 'xray:capture:publish', reviewed, id: state.id, event: unsigned,
                     articleUrl: publishArticleUrl(), ledger
                 });
             };
@@ -7126,7 +7135,7 @@ async function publish() {
             const sendTruth = async (unsigned, ledger = null) => {
                 unsigned.pubkey = userPubkey;
                 return await browserApi.runtime.sendMessage({
-                    type: 'xray:capture:publish', id: state.id, event: unsigned,
+                    type: 'xray:capture:publish', reviewed, id: state.id, event: unsigned,
                     articleUrl: publishArticleUrl(), ledger
                 });
             };
@@ -7352,7 +7361,7 @@ async function publish() {
                     btn.textContent = `Publishing (${corpusBase + (++cStep)}/${totalEvents})…`;
                     const { signed, resp } = await sendEntityRecord({
                         entity, canonicalNpub: null, about: sel.about,
-                        targetRelays: await getConfiguredRelays(),
+                        targetRelays: relays,
                         ledger: { model: 'entity-profile', localId: entity.id, extra: { profileHash: sel.aboutHash } }
                     });
                     if (resp && resp.ok && resp.results) recordRelayResults(resp.results);
@@ -7381,7 +7390,7 @@ async function publish() {
             // listing every owned entity pubkey. Fingerprint-gated —
             // republishes only when the owned set changed. Best-effort:
             // a manifest failure never fails the batch.
-            try { await publishOwnedKeysManifest(); }
+            try { await publishOwnedKeysManifest(relays, entityPrimary); }
             catch (err) { console.warn('[X-Ray Reader] manifest publish failed:', err); }
         }
 
@@ -7443,7 +7452,7 @@ async function publish() {
                             try {
                                 const gated = await gatePublish({
                                     signedEvent: signedNote,
-                                    relays: await getConfiguredRelays(),
+                                    relays,
                                     publish: relayPublishTransport(),
                                     ledger: { model: 'mention', localId: t.key, extra: null },
                                     articleUrl: publishArticleUrl(),
@@ -7571,8 +7580,7 @@ async function attachCreatorBinding(unsigned, entityPubkey) {
 // when the owned set changed (fingerprint gate). Local signing mode
 // only in v1: the manifest needs the primary key, and the reader has
 // no NIP-07 bridge of its own.
-async function publishOwnedKeysManifest() {
-    const primary = await Storage.primaryIdentity.get();
+async function publishOwnedKeysManifest(relays, primary) {
     if (!primary || !primary.privateKey) return;
     const owned = LocalKeyManager.listKeys()
         .filter((k) => k.name && k.name.startsWith('entity:') && k.metadata && k.metadata.entityId)
@@ -7590,7 +7598,7 @@ async function publishOwnedKeysManifest() {
     try {
         const gated = await gatePublish({
             signedEvent: signed,
-            relays: await getConfiguredRelays(),
+            relays,
             publish: relayPublishTransport(),
             ledger: { model: 'owned-keys', localId: 'manifest', extra: { fingerprint } },
             articleUrl: publishArticleUrl(),
@@ -8025,6 +8033,7 @@ async function init() {
         btn.addEventListener('click', () => setViewMode(btn.dataset.mode));
     });
 
+    $('#xr-share').addEventListener('click', ev => shareCapture(state, publish, ev.shiftKey));
     $('#xr-publish').addEventListener('click', () => {
         publish().catch((err) => {
             console.error('[X-Ray Reader] publish failed:', err);

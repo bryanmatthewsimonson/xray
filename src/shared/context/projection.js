@@ -748,6 +748,7 @@ export function buildPageContext(url, {
             seenContradictionKeys.add(key);
             spotlightContradictions.push({
                 id: lk.id,
+                coord: lk.coord,
                 relationship: lk.relationship,
                 note: lk.note,
                 author: lk.author,

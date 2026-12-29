@@ -32,6 +32,8 @@ import { runLlmJob, ackLlmJob, findLlmJob, llmJobScopeKey, jobElapsedSeconds } f
 import {
     recordArticleExtraction, unionExtractWithRecord, reduceExtractFromRecord
 } from '../shared/map-artifacts.js';
+import { prepareLink, copyLink, reviewPublish } from '../share/controls.js';
+import { eventCoord } from '../shared/context/lens-links.js';
 import { Signer } from '../shared/signer.js';
 import { Storage } from '../shared/storage.js';
 import { Crypto } from '../shared/crypto.js';
@@ -557,11 +559,15 @@ export function renderSynthesisBlock(host, { data, dossier, callbacks = {} }) {
         // Publish the brief as a readable kind-30023 article + the
         // structured kind-30068 CaseBrief (23.2b). User-signed (the
         // primary identity — the user's synthesis), both cross-linked.
-        const publishBrief = async (record, btn, pubStatus) => {
+        const confirmed = new WeakMap();
+        const publishBrief = async (record, btn, pubStatus, shareClick) => {
             btn.disabled = true;
-            pubStatus.textContent = 'Publishing…';
+            pubStatus.textContent = '';
             try {
-                const relays = await resolveRelays();
+                if (shareClick && confirmed.has(record)) {
+                    return await copyLink(await prepareLink({ coord: confirmed.get(record) }, shareClick.shiftKey));
+                }
+                const relays = await Storage.relays.getWriteUrls();
                 if (!relays.length) { pubStatus.textContent = 'No relays configured.'; btn.disabled = false; return; }
                 const userPubkey = await Signer.getPublicKey();
                 if (!userPubkey) { pubStatus.textContent = 'No signing identity — set one in Options.'; btn.disabled = false; return; }
@@ -575,9 +581,17 @@ export function renderSynthesisBlock(host, { data, dossier, callbacks = {} }) {
                 };
                 const article = buildCaseBriefArticle(opts);
                 const structured = buildCaseBriefEvent(opts);
+                const coord = eventCoord({ ...structured, pubkey: userPubkey });
+                const link = shareClick && await prepareLink({ coord }, shareClick.shiftKey);
+                if (shareClick && !link) return;
+                if (!await reviewPublish({ pubkey: userPubkey, relays, link,
+                    lines: ['1 readable article and 1 structured case brief, including sources and member references.',
+                        data.case.name || '', opts.scopeQuestion] })) return;
+                pubStatus.textContent = 'Publishing…';
                 let ok = 0;
                 for (const unsigned of [article, structured]) {
                     const signed = await Signer.signEvent({ ...unsigned, pubkey: userPubkey });
+                    if (signed.pubkey !== userPubkey || !await Crypto.verifySignature(signed)) throw new Error('Signing identity changed. Review the brief again.');
                     // 29.1: through the publish gate — never journaled
                     // before, so flag-off is exactly the old send. The
                     // stored brief carries no per-publish stamp, so
@@ -597,7 +611,13 @@ export function renderSynthesisBlock(host, { data, dossier, callbacks = {} }) {
                     } catch (err) {
                         resp = { ok: false, error: (err && err.message) || null };
                     }
-                    if (resp && resp.ok) ok += 1;
+                    if (resp && resp.ok) {
+                        ok += 1;
+                        if (unsigned === structured && coord) {
+                            confirmed.set(record, coord);
+                            if (link) await copyLink(link);
+                        }
+                    }
                     else Utils.error('brief publish failed', resp && resp.error);
                 }
                 pubStatus.textContent = ok === 2
@@ -649,7 +669,10 @@ export function renderSynthesisBlock(host, { data, dossier, callbacks = {} }) {
             pubBtn.title = 'Publish this brief to your relays — a readable article any NOSTR client can open, plus the structured X-Ray form';
             const pubStatus = el('span', 'xr-synth__status');
             pubBtn.addEventListener('click', () => publishBrief(record, pubBtn, pubStatus));
-            pubRow.appendChild(pubBtn);
+            const shareBtn = el('button', 'xr-portal__btn xr-portal__btn--ghost', 'Copy share link');
+            shareBtn.type = 'button';
+            shareBtn.onclick = ev => publishBrief(record, shareBtn, pubStatus, ev);
+            pubRow.append(pubBtn, shareBtn);
 
             // Download the brief locally — the same readable markdown the
             // publish path emits, plus the raw JSON record. No network,
