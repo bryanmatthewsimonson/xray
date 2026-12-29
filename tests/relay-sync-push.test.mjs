@@ -1,3 +1,4 @@
+import { createLegacyEntity } from './seed-primary.mjs';
 // Local-to-relay push & consolidation tests (`src/shared/relay-sync-push.js`).
 // Covers:
 //   - Bucket 1: verbatim rebroadcast of signed/pulled events (preserving old keys)
@@ -47,7 +48,7 @@ const {
     recordPulledEvent, getByEventId, hasConfirmedRelay, clear: clearJournal
 } = await import('../src/shared/event-journal.js');
 const {
-    planRelayPush, executeRelayPush, classifyRelayError, buildMigratedEvent
+    planRelayPush, executeRelayPush, classifyRelayError
 } = await import('../src/shared/relay-sync-push.js');
 
 const TARGET = 'wss://my-relay.example';
@@ -137,7 +138,7 @@ test('planRelayPush + executeRelayPush handles all four buckets and updates jour
         rationale: 'Primary-source documented.'
     });
 
-    const plan = await planRelayPush({ targetRelays: [TARGET] });
+    const plan = await planRelayPush({ targetRelays: [TARGET], includeHistorical: true });
     assert.equal(plan.skippedConfirmed, 1, 'already-on-target journal row skipped');
     assert.equal(plan.counts.verbatim, 1, 'old-key pulled event queued for verbatim rebroadcast');
     assert.equal(plan.counts.preJournal, 1, 'pre-journal article queued');
@@ -191,7 +192,7 @@ test('planRelayPush + executeRelayPush handles all four buckets and updates jour
     assert.equal(sentEvents.some((s) => s.ev.kind === 0), false, 'legacy kind-0 suppressed by default');
 
     // Re-planning now shows 0 verbatim / 0 preJournal / 0 unpublished left!
-    const planAfter = await planRelayPush({ targetRelays: [TARGET] });
+    const planAfter = await planRelayPush({ targetRelays: [TARGET], includeHistorical: true });
     assert.equal(planAfter.counts.verbatim, 0);
     assert.equal(planAfter.counts.preJournal, 0);
     assert.equal(planAfter.counts.unpublished, 0);
@@ -209,10 +210,6 @@ test('1A + 1B + 1C: single-pubkey consolidation passes a strict single-pubkey pr
 
     await Storage.primaryIdentity.set(activePriv);
     await LocalKeyManager.upsertKeys([{ name: 'xray:user', privateKey: legacySyncPriv, metadata: { role: 'sync' } }]);
-
-    // Unit-check buildMigratedEvent directly.
-    assert.equal(buildMigratedEvent({ kind: 0, pubkey: oldPub, id: '1'.repeat(64), tags: [], content: '{}' }, activePub), null);
-    assert.equal(buildMigratedEvent({ kind: 30078, pubkey: oldPub, id: '2'.repeat(64), tags: [], content: 'ct' }, activePub), null);
 
     // Seed old-key claim + old-key assessment referencing BOTH the old-key claim and a foreign claim.
     const oldClaim = await Crypto.signEvent({
@@ -235,7 +232,7 @@ test('1A + 1B + 1C: single-pubkey consolidation passes a strict single-pubkey pr
         content: 'Assessment from old key'
     }, oldPriv);
     // Legacy entity kind-0 profile signed by an entity key + legacy 30078 signed by old xray:user.
-    const entPubd = await EntityModel.create({ name: 'Grace Hopper', type: 'person', description: 'Computer scientist' });
+    const entPubd = await createLegacyEntity({ name: 'Grace Hopper', type: 'person', description: 'Computer scientist' });
     const legacyKind0 = await Crypto.signEvent({
         kind: 0,
         pubkey: entPubd.keypair.pubkey,
@@ -264,8 +261,8 @@ test('1A + 1B + 1C: single-pubkey consolidation passes a strict single-pubkey pr
         publishEntityKind0: false
     });
     assert.equal(plan.skippedEntityKind0, 1, 'legacy kind-0 entity profile skipped');
-    assert.equal(plan.counts.verbatim, 2, 'only oldClaim + oldAssess queued (kind 0 & old 30078 skipped)');
-    assert.equal(plan.counts.verbatimMigrated, 2);
+    assert.equal(plan.counts.verbatim, 0, 'obsolete options cannot re-sign old or foreign claims');
+    assert.equal(plan.counts.verbatimMigrated, 0);
     assert.equal(plan.counts.preJournal, 1, 'legacy-kind-0-published entity queued for primary-signed 30071');
     assert.equal(plan.counts.entitySync, 2, '1 fresh primary-signed 30078 + 1 NIP-65 10002');
 
@@ -296,18 +293,16 @@ test('1A + 1B + 1C: single-pubkey consolidation passes a strict single-pubkey pr
     });
 
     assert.equal(res.failed, 0, `strict single-pubkey relay rejected: ${JSON.stringify(res.failedItems)}`);
-    assert.equal(res.confirmed, 5, '2 migrated + 1 kind-30071 entity + 1 kind-30078 + 1 kind-10002');
-    assert.ok(accepted.every((ev) => ev.pubkey === activePub), '100% of sent events signed by activePub');
-    assert.equal(accepted.some((ev) => ev.kind === 0), false, 'zero kind-0 events sent');
-
-    // Verify migrated assessment rewrote own oldPub coordinate, kept foreignPub untouched,
-    // preserved created_at, and attached migrated-from provenance!
-    const migAssess = accepted.find((ev) => ev.kind === 30054);
-    assert.ok(migAssess);
-    assert.equal(migAssess.created_at, 1700001050);
-    assert.ok(migAssess.tags.some((t) => t[0] === 'a' && t[1] === `30040:${activePub}:claim_mig_1`), 'rewrote own oldPub coord');
-    assert.ok(migAssess.tags.some((t) => t[0] === 'a' && t[1] === `30040:${foreignPub}:claim_foreign`), 'kept foreign coord untouched');
-    assert.ok(migAssess.tags.some((t) => t[0] === 'migrated-from' && t[1] === oldPub && t[2] === oldAssess.id), 'migrated-from tag set');
+    assert.equal(res.confirmed, 3);
+    for (const event of accepted) {
+        assert.equal(event.pubkey, activePub);
+        assert.ok([30071, 30078, 10002].includes(event.kind));
+        assert.ok(await Crypto.verifySignature(event));
+    }
+    for (const original of [oldClaim, oldAssess, legacyKind0, legacy30078]) {
+        assert.deepEqual((await getByEventId(original.id)).event, original);
+    }
+    assert.equal((await EntityModel.get(entPubd.id)).keypair.pubkey, legacyKind0.pubkey);
 
     // Verify Grace Hopper landed as primary-signed kind 30071!
     const entRec = accepted.find((ev) => ev.kind === 30071);
@@ -476,6 +471,7 @@ test('executeRelayPush retries rate-limited events and surfaces permanent reject
     await resetAll();
     const priv = Crypto.generatePrivateKey();
     const pub = Crypto.getPublicKey(priv);
+    await Storage.primaryIdentity.set(priv);
     const evRetry = await Crypto.signEvent({
         kind: 30040, pubkey: pub, created_at: 1700000001,
         tags: [['d', 'claim_retry1']], content: 'rate limited once'
@@ -525,7 +521,7 @@ test('executeRelayPush retries rate-limited events and surfaces permanent reject
     assert.equal(res.failedItems[0].retryable, false);
 });
 
-test('1B multi-key dedup: migrating same URL from two legacy keys pushes only the newest copy', async () => {
+test('distinct authors of the same URL survive intact and require explicit historical replay', async () => {
     await resetAll();
     const activePriv = Crypto.generatePrivateKey();
     const activePub = Crypto.getPublicKey(activePriv);
@@ -563,7 +559,104 @@ test('1B multi-key dedup: migrating same URL from two legacy keys pushes only th
         latestOnly: true
     });
 
-    assert.equal(plan.itemsByBucket.verbatim.length, 1, 'only newest legacy version queued for single-pubkey migration');
-    assert.equal(plan.itemsByBucket.verbatim[0].id, newerV2.id);
-    assert.equal(plan.itemsByBucket.verbatim[0].migrate, true);
+    assert.deepEqual(plan.itemsByBucket.verbatim, []);
+    const replay = await planRelayPush({ targetRelays: [TARGET], includeHistorical: true });
+    const events = replay.itemsByBucket.verbatim.map(v => v.event);
+    assert.equal(events.length, 2);
+    for (const original of [olderV1, newerV2]) {
+        assert.deepEqual(events.find(e => e.id === original.id), original);
+    }
+});
+
+test('mixed archive under an external signer preserves references and limits writes to that signer', async () => {
+    await resetAll();
+    const { Signer } = await import('../src/shared/signer.js');
+    const secret = Crypto.generatePrivateKey();
+    const author = Crypto.getPublicKey(secret);
+    await Storage.primaryIdentity.generate();
+    const legacy = await createLegacyEntity({ name: 'Legacy', type: 'person' });
+    const alias = await EntityModel.create({ name: 'Alias', type: 'person', canonical_id: legacy.id });
+    const foreign = await EntityModel.importForeign({ name: 'Foreign', type: 'person', pubkey: Crypto.getPublicKey(Crypto.generatePrivateKey()) });
+    const before = memStore.local_keys;
+    await Storage.set('preferences', { signing_method: 'nsecbunker', publish_entity_kind0: true });
+    Signer.configure({ nsecBunkerClient: { connected: true, ...makeFakeSigner(secret) } });
+    const plan = await planRelayPush({ targetRelays: [TARGET], publishEntityKind0: true });
+    assert.equal(plan.activePubkey, author);
+    assert.equal(plan.counts.entitySync, 0);
+    assert.equal(plan.counts.unpublished, 2);
+    const sent = [];
+    const transport = async (relays, event) => {
+        sent.push(event);
+        return { successful: 1, confirmed: 1, total: 1, results: [{ url: TARGET, success: true }] };
+    };
+    const res = await executeRelayPush(plan, { targetRelays: [TARGET], includeBuckets: { unpublished: true }, transport, delayMs: 0 });
+    assert.equal(res.confirmed, 2);
+    assert.equal(sent.length, 2);
+    for (const event of sent) {
+        assert.equal(event.kind, 30071);
+        assert.ok(await Crypto.verifySignature(event));
+        assert.equal(event.pubkey, author);
+        assert.notEqual(JSON.parse(event.content).entity_pubkey, foreign.keypair.pubkey);
+    }
+    const aliasEvent = sent.find(e => JSON.parse(e.content).entity_pubkey === alias.keypair.pubkey);
+    assert.ok(aliasEvent.tags.some(t => t[0] === 'refers_to' && t[1] === legacy.keypair.npub));
+    assert.equal(memStore.local_keys, before);
+    assert.equal((await EntityModel.get(alias.id)).canonical_id, legacy.id);
+    assert.equal((await planRelayPush({ targetRelays: [TARGET] })).counts.preJournal, 0);
+});
+
+test('entity confirmation is scoped to the payload, author and confirmed destinations', async () => {
+    await resetAll();
+    const { planEntityRecords, confirmEntityRecord } = await import('../src/shared/entity-publication.js');
+    const id = await Storage.primaryIdentity.generate();
+    const other = Crypto.getPublicKey(Crypto.generatePrivateKey());
+    const root = await EntityModel.create({ name: 'Root', type: 'person' });
+    const alias = await EntityModel.create({ name: 'Alias', type: 'person', canonical_id: root.id });
+    const foreign = await EntityModel.importForeign({ name: 'Other', type: 'person', pubkey: other });
+    const backup = 'wss://backup.example';
+    const plan = async (pubkey = id.pubkey) => planEntityRecords({
+        ids: [alias.id, alias.id, foreign.id, 'missing'], entities: await EntityModel.getAll(),
+        pubkey, relays: [TARGET, backup], enriched: true
+    });
+    const first = await plan();
+    assert.deepEqual(first.records.map(r => r.entity.id), [root.id, alias.id]);
+    assert.deepEqual(first.unresolved, ['missing']);
+    assert.ok(first.subjects.some(s => s.foreign));
+    for (const item of first.records) {
+        const event = await Crypto.signEvent(item.event, id.privateKey);
+        await confirmEntityRecord(item, event, { results: [
+            { url: TARGET, success: true }, { url: backup, success: true, assumed: true }
+        ] });
+    }
+    assert.deepEqual((await plan()).records.map(r => r.targets), [[backup], [backup]]);
+    assert.deepEqual((await plan(other)).records.map(r => r.targets), [[TARGET, backup], [TARGET, backup]]);
+    await EntityModel.update(root.id, { wikidata: 'Q42' });
+    assert.deepEqual((await plan()).records.map(r => r.targets), [[TARGET, backup], [backup]]);
+    await EntityModel.unlinkAlias(alias.id);
+    const detached = (await plan()).records;
+    assert.deepEqual(detached.map(r => r.entity.id), [alias.id]);
+    assert.deepEqual(detached[0].targets, [TARGET, backup]);
+});
+
+test('public references and aliases recover from encrypted sync without creating private keys', async () => {
+    await resetAll();
+    const { syncAddress, serializeEntityForSync, deserializeEntityFromSync, mergeSyncRecords } = await import('../src/shared/entity-sync-record.js');
+    const root = await EntityModel.create({ name: 'Subject', type: 'person' });
+    const alias = await EntityModel.create({ name: 'Also known as', type: 'person', canonical_id: root.id });
+    const identity = await Storage.primaryIdentity.generate();
+    const conversation = await Crypto.nip44GetConversationKey(identity.privateKey, identity.pubkey);
+    const records = [];
+    for (const row of [root, alias]) {
+        const text = serializeEntityForSync(row);
+        assert.equal(syncAddress(row), 'xray-subject-v2:' + row.id);
+        assert.ok(!text.includes('privateKey'));
+        const encrypted = await Crypto.nip44Encrypt(text, conversation);
+        records.push(deserializeEntityFromSync(await Crypto.nip44Decrypt(encrypted, conversation)));
+    }
+    await resetAll();
+    const out = await mergeSyncRecords(records, { added: 0, updated: 0, failed: 0, unchanged: 0 });
+    assert.equal(out.added, 2);
+    assert.equal((await EntityModel.get(alias.id)).canonical_id, root.id);
+    assert.equal((await EntityModel.get(root.id)).keypair.pubkey, root.keypair.pubkey);
+    assert.equal(LocalKeyManager.listKeys().length, 0);
 });

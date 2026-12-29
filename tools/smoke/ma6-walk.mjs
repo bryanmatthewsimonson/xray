@@ -313,17 +313,21 @@ const seed = await page.evaluate(async () => {
         results.push(res);
         log.push(`fold ${i}: ${JSON.stringify(res)}`);
     }
-    // The case dashboard is reached from a library row, and the library
-    // renders from the RELAY cache. Mint the case's real kind-0 with the
-    // real builder + signer and seed it as a cached relay record, which
-    // is exactly the state a user is in after publishing the case entity.
-    const full = await X.EntityModel.get(kase.id);
-    const unsigned = X.EventBuilder.buildProfileEvent(full, null, 'Smoke case', []);
-    const signed = await X.Crypto.signEvent(unsigned, full.keypair.privateKey || full.keypair.privkey);
-    await X.saveRecords([{ event: signed, relays: ['ws://127.0.0.1:1'] }]);
-    log.push(`case kind-0 cached, pubkey ${String(signed.pubkey).slice(0, 12)}…`);
+    // Open the same relay-cached record that a Reader release produces.
+    // Navigation must use the case reference, distinct from its signer.
+    const { records } = await X.planEntityRecords({
+        ids: [kase.id], entities: await X.EntityModel.getAll(), pubkey: ident.pubkey, relays: pinned
+    });
+    const signed = await X.signLocalEvent(records[0].event);
+    const subject = signed.tags.find(t => t[0] === 'p' && t[3] === 'entity')?.[1];
+    if (signed.kind !== 30071 || signed.pubkey !== ident.pubkey || !await X.Crypto.verifySignature(signed) ||
+        !subject || subject !== kase.subject_pubkey || subject === signed.pubkey || kase.keypair.privateKey) {
+        throw new Error('Expected a researcher-signed case record with a distinct public subject');
+    }
+    await X.saveRecords([{ event: signed, relays: pinned }]);
+    log.push(`case kind-30071 cached, subject ${subject.slice(0, 12)}…`);
 
-    return { caseId: kase.id, casePubkey: signed.pubkey, log, results,
+    return { caseId: kase.id, casePubkey: subject, log, results,
              hashes: members.map((m) => m.rec.articleHash) };
 });
 for (const l of seed.log || []) note('  ' + l);
@@ -361,7 +365,7 @@ await page.evaluate((h) => { window.__xrHashes = h; }, seed.hashes);
 await waitFor('cases tab', `the library never painted its Cases tab ${SEL.casesTab}`,
     () => page.locator(SEL.casesTab).waitFor({ state: 'visible', timeout: BOUND.ui }));
 await click('cases click', `the Cases tab ${SEL.casesTab}`, page.locator(SEL.casesTab));
-await waitFor('dashboard button', `the case row never showed its dashboard button ${SEL.dashboard} — the case kind-0 is not in the relay cache, or the row lost its anchor`,
+await waitFor('dashboard button', `the case row never showed its dashboard button ${SEL.dashboard} — the case kind-30071 is not in the relay cache, or the row lost its anchor`,
     () => page.locator(SEL.dashboard).first().waitFor({ state: 'visible', timeout: BOUND.ui }));
 await click('dashboard click', `the case dashboard button ${SEL.dashboard}`, page.locator(SEL.dashboard).first());
 

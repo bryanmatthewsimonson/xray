@@ -1,29 +1,13 @@
-// Mention notes — Phase 17 E4 (docs/ENTITY_CORPUS_DESIGN.md §4.2):
-// the entity speaks for itself. On article publish (with
-// `entityCorpusPublishing` on), each tagged entity gets ONE kind-1
-// text note signed by the entity's own key — so following the
-// entity's npub in ANY NOSTR client surfaces its corpus, no custom
-// kind, no prior knowledge of the publisher.
-//
-// Idempotence is local (the design's answer to kind-1 having no
-// addressability): `published_mentions` keys on
-// (entity, url, article hash) — a CHANGED article hash is
-// deliberately a NEW note (edition provenance). Etiquette: notes
-// publish only when the user publishes the article, capped per
-// article; the cap and the loop live in the reader's publish batch.
-//
-// The note's quote is the grounded verbatim mention (the tag ref's
-// `context` span) or, failing that, the strongest claim quote from
-// this article about the entity (is_key first). No stored quote → no
-// quote block; never a paraphrase.
+// One author-signed, explicitly approved article note. Existing entity
+// mention ledger entries and signed notes remain historical records.
 
 import { Storage } from './storage.js';
 import { Utils } from './utils.js';
 
 export const PUBLISHED_MENTIONS_KEY = 'published_mentions';
-export const MENTION_NOTE_CAP_PER_ARTICLE = 10;
+export const MENTION_NOTE_CAP_PER_ARTICLE = 1;
 
-/** The idempotence key: entity + normalized url + article hash. */
+/** New notes use article:<publisher> in the old entity slot. */
 export function mentionKey(entityId, articleUrl, articleHash) {
     return `${entityId}|${Utils.normalizeUrl(articleUrl || '') || articleUrl || ''}|${articleHash || ''}`;
 }
@@ -52,32 +36,12 @@ export function selectMentionQuote({ ref, entityId, articleUrl, claims = [] } = 
     return candidates.length ? String(candidates[0].quote).trim() : null;
 }
 
-/**
- * Build the unsigned kind-1 mention note (§4.2's exact shape). Pure —
- * the caller signs with the ENTITY's key and publishes to the relays.
- *
- * CUSTODY (TEAM_CASE_DESIGN §2.1, normative): a case entity's key
- * signs EXACTLY its kind-0 and its 32125s — never a kind-1 note. With
- * case-bound workspaces every capture is case-tagged, so without this
- * refusal every article publish would mint a case-signed note.
- *
- * @param {object} input
- * @param {string} input.entityPubkey
- * @param {string} input.entityType       refuses 'case'
- * @param {string} input.publisherPubkey  the archive owner (user)
- * @param {string} input.articleTitle
- * @param {string} input.articleUrl
- * @param {string|null} input.articleCoord  '30023:<pubkey>:<dTag>' when the article landed
- * @param {string|null} input.articleHash   canonical article hash
- * @param {string|null} input.quote         verbatim mention (selectMentionQuote)
- * @param {number} [input.createdAt]
- */
 export function buildMentionNoteEvent({
     entityPubkey, entityType, publisherPubkey, articleTitle, articleUrl,
     articleCoord = null, articleHash = null, quote = null, createdAt
 } = {}) {
     if (entityType === 'case') {
-        throw new Error('custody rule: a case key signs only its kind-0 and 32125s — never a mention note (TEAM_CASE_DESIGN §2.1)');
+        throw new Error('custody rule: case subjects are excluded from feed notes');
     }
     const lines = [`Mentioned in "${articleTitle || articleUrl}"`];
     if (quote) lines.push('', `"${quote}"`);
@@ -86,13 +50,14 @@ export function buildMentionNoteEvent({
     const tags = [['r', articleUrl || '']];
     if (articleCoord) tags.push(['a', articleCoord, '', 'mention']);
     if (articleHash) tags.push(['x', articleHash]);
-    if (publisherPubkey) tags.push(['p', publisherPubkey, '', 'publisher']);
+    if (!publisherPubkey || !entityPubkey || entityPubkey === publisherPubkey) throw new Error('Distinct author and subject required');
+    tags.push(['p', entityPubkey, '', 'about']);
     if (quote) tags.push(['quote', quote]);
     tags.push(['client', 'xray']);
 
     return {
         kind: 1,
-        pubkey: entityPubkey,
+        pubkey: publisherPubkey,
         created_at: Number.isFinite(createdAt) ? createdAt : Math.floor(Date.now() / 1000),
         tags,
         content: lines.join('\n')

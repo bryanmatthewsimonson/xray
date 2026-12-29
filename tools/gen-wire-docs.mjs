@@ -22,7 +22,8 @@ export function validate(rows) {
         check(live(row) ? ['relay', 'relay-auth', 'http-auth'].includes(transport) : transport === undefined, 'invalid transport');
         check(live(row) ? !!emitters : emitters === undefined, 'only live kinds have emitters');
         check(!drafts || status === 'reserved', 'only reservations can have draft builders');
-        const sites = emitters ?? drafts;
+        check(!row.historical || status === 'retired', 'only retirements can have historical builders');
+        const sites = emitters ?? drafts ?? row.historical;
         if (!sites) continue;
         check(typeof sites === 'object' && !Array.isArray(sites), 'expected a shape map');
         check(Object.keys(sites).length > 0, 'missing shapes');

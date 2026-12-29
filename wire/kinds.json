@@ -2,10 +2,9 @@
   {
     "kind": 0,
     "name": "Profile",
-    "status": "active",
-    "family": "Entity metadata and creator binding",
-    "transport": "relay",
-    "emitters": {
+    "status": "retired",
+    "family": "Historical entity metadata and creator binding",
+    "historical": {
       "entity-profile": "src/shared/event-builder.js#buildProfileEvent"
     }
   },
@@ -13,11 +12,11 @@
     "kind": 1,
     "name": "MentionNote",
     "status": "gated",
-    "family": "Entity-signed article mention",
+    "family": "Optional researcher-signed article note",
     "flag": "entityCorpusPublishing",
     "transport": "relay",
     "emitters": {
-      "mention-note": "src/shared/mention-notes.js#buildMentionNoteEvent"
+      "article-note": "src/shared/mention-notes.js#buildMentionNoteEvent"
     }
   },
   {
@@ -240,10 +239,9 @@
   {
     "kind": 30069,
     "name": "OwnedKeys",
-    "status": "active",
-    "family": "Creator-binding manifest",
-    "transport": "relay",
-    "emitters": {
+    "status": "retired",
+    "family": "Historical creator-binding manifest",
+    "historical": {
       "owned-keys": "src/shared/identity-builders.js#buildOwnedKeysManifest"
     }
   },

@@ -9,6 +9,7 @@
 
 import { shortNpub } from '../shared/researcher.js';
 import { el, clear, truncate } from './dom.js';
+import { Signer } from '../shared/signer.js';
 import { Storage } from '../shared/storage.js';
 import { Utils } from '../shared/utils.js';
 import {
@@ -167,7 +168,7 @@ export async function collectKnownPubkeys(identities = [], viewers = []) {
     for (const id of identities) add(id.pubkey, (id.sources || []).join(', ') || 'identity', true);
     try {
         const primary = await Storage.primaryIdentity.get();
-        if (primary && primary.pubkey) add(primary.pubkey, 'signer', true);
+        if (primary && primary.pubkey) add(primary.pubkey, 'Local identity', true);
     } catch (_) { /* best-effort */ }
     try {
         // `identity_profiles` is stored as `{ [pubkey]: { pubkey, npub, label, ... } }`.
@@ -221,10 +222,9 @@ export async function renderRelaySyncView(host, {
         + 'PDFs — privately to your own key. Public NOSTR Relay Sync (Sections 1 & 2) pulls or pushes public signed '
         + 'NOSTR events across relays. NIP-42 AUTH challenges are answered automatically when using Local or NSecBunker signing.'));
 
-    const [knownPubkeys, structuredRelays, prefs] = await Promise.all([
+    const [knownPubkeys, structuredRelays] = await Promise.all([
         collectKnownPubkeys(identities, viewers),
-        Storage.relays.get().catch(() => ({ relays: [] })),
-        Storage.preferences.get().catch(() => ({}))
+        Storage.relays.get().catch(() => ({ relays: [] }))
     ]);
     const configuredAll = (structuredRelays && Array.isArray(structuredRelays.relays)) ? structuredRelays.relays : [];
     const defaultReadRelays = configuredAll.filter((r) => r.enabled && r.read).map((r) => r.url);
@@ -787,34 +787,28 @@ export async function renderRelaySyncView(host, {
         true,
         'Avoids pushing superseded drafts of editable articles, claims, and profiles.'
     );
-    const optMigrateKeys = makeCheckboxRow(
-        'Re-sign events from older keys under my active key (single-pubkey consolidation)',
-        true,
-        'Re-signs events authored by older keys using your active primary key (preserving timestamps, rewriting self-references, and adding a migrated-from provenance tag) so single-pubkey private relays accept them.'
-    );
-    const optKind0 = makeCheckboxRow(
-        'Also push legacy per-entity kind-0 profiles',
-        !!(prefs && prefs.publish_entity_kind0),
-        'Entities always push as primary-signed kind-30071 records (works on single-pubkey private relays). Leave off unless your target relay accepts 1,000+ entity keypairs.'
+    const optHistory = makeCheckboxRow(
+        'Include historical events from other authors',
+        false,
+        'Replay original signatures without changing authorship. This can disclose links between accounts. Legacy profiles and key lists stay archived.'
     );
     pushOpts.appendChild(optSkipConfirmed.label);
     pushOpts.appendChild(optProbeTarget.label);
     pushOpts.appendChild(optLatestOnly.label);
-    pushOpts.appendChild(optMigrateKeys.label);
-    pushOpts.appendChild(optKind0.label);
+    pushOpts.appendChild(optHistory.label);
     pushCard.appendChild(pushOpts);
 
     pushCard.appendChild(el('div', 'xr-rsync__label', 'Buckets to push'));
     const bucketWrap = el('div', 'xr-rsync__opts');
     const bVerbatim = makeCheckboxRow(
-        'Journal & pulled events (verbatim or re-signed under active key)',
-        true,
-        'Events already signed by your active key are rebroadcast verbatim; events from older keys are re-signed when single-pubkey consolidation is checked above.'
+        'Replay signed journal events',
+        false,
+        'Preserve original authors, timestamps and signatures.'
     );
     const bPreJournal = makeCheckboxRow(
-        'Re-sign & publish pre-journal published items + primary-signed entities (kind 30071)',
-        true,
-        'Local records marked published before xray-events (or legacy kind-0 entities) — rebuilt and signed with your active signing key.'
+        'Publish local records missing signed copies and updated entity descriptions',
+        false,
+        'These events will be attributed to the selected signer. Subject references can link different accounts.'
     );
     const bUnpublished = makeCheckboxRow(
         'Sign & publish unpublished local items',
@@ -823,8 +817,8 @@ export async function renderRelaySyncView(host, {
     );
     const bEntitySync = makeCheckboxRow(
         'Push encrypted entity sync (kind 30078) + NIP-65 relay list (kind 10002)',
-        true,
-        'Signed with your primary identity; encrypts entity private keys to yourself so another device pulling from this relay recovers full entity custody.'
+        false,
+        'Uses Local signing to encrypt subject references and legacy entity keys for recovery.'
     );
     bucketWrap.appendChild(bVerbatim.label);
     bucketWrap.appendChild(bPreJournal.label);
@@ -905,6 +899,19 @@ export async function renderRelaySyncView(host, {
     let lastFailedItems = [];
     let pushController = null;
 
+    function invalidatePlan() {
+        currentPushPlan = null;
+        lastFailedItems = [];
+        pushRetryBtn.hidden = true;
+        clear(pushPreviewHost);
+        updatePushRunLabel();
+        pushStatus.textContent = 'Scan again to review the changed selection.';
+    }
+    for (const opt of [optHistory, optLatestOnly, optProbeTarget, optSkipConfirmed]) {
+        opt.input.addEventListener('change', invalidatePlan);
+    }
+    pushRelaysTa.addEventListener('input', invalidatePlan);
+
     function selectedPushBuckets() {
         return {
             verbatim: bVerbatim.input.checked,
@@ -936,6 +943,8 @@ export async function renderRelaySyncView(host, {
 
     function setPushBusy(busy) {
         pushScanBtn.disabled = busy;
+        pushRelaysTa.disabled = busy;
+        for (const opt of [optHistory, optLatestOnly, optProbeTarget, optSkipConfirmed]) opt.input.disabled = busy;
         pushPauseBtn.hidden = !busy;
         pushCancelBtn.hidden = !busy;
         pushRetryBtn.hidden = busy || lastFailedItems.length === 0;
@@ -970,6 +979,7 @@ export async function renderRelaySyncView(host, {
         pushProgress.update(10, 100, 'Scanning local storage & event journal…');
 
         try {
+            const activePubkey = await Signer.getPublicKey();
             let knownTargetEventIds = null;
             let knownTargetAddresses = null;
             let targetProbeComplete = false;
@@ -977,17 +987,13 @@ export async function renderRelaySyncView(host, {
 
             if (optProbeTarget.input.checked && optSkipConfirmed.input.checked) {
                 const { pubkeys } = getSelectedPullPubkeys();
-                const primary = await Storage.primaryIdentity.get().catch(() => null);
-                const probePubkeys = [...new Set([
-                    ...pubkeys,
-                    ...(primary && primary.pubkey ? [primary.pubkey.toLowerCase()] : [])
-                ])];
+                const probePubkeys = optHistory.input.checked ? [...new Set([...pubkeys, activePubkey])] : [activePubkey];
                 if (probePubkeys.length > 0) {
                     pushProgress.update(25, 100, `Checking ${urls.length} target relay(s) for existing events…`);
                     const probed = await fetchFromSourceRelays({
                         sourceRelays: urls,
                         pubkeys: probePubkeys,
-                        includeEntityProfiles: optKind0.input.checked,
+                        includeEntityProfiles: false,
                         query: sendRelayQuery,
                         controller: pushController,
                         onProgress: ({ fetched }) => pushProgress.update(50, 100, `Probing target relay… ${fetched} existing event(s) found`)
@@ -1018,17 +1024,17 @@ export async function renderRelaySyncView(host, {
                 knownTargetEventIds,
                 knownTargetAddresses,
                 targetProbeComplete,
-                migrateOtherKeys: optMigrateKeys.input.checked,
-                publishEntityKind0: optKind0.input.checked
+                activePubkey, includeHistorical: optHistory.input.checked
             });
             const c = currentPushPlan.counts;
-            const b1Detail = c.verbatimMigrated > 0
-                ? `${c.verbatimDirect} verbatim + ${c.verbatimMigrated} re-signed from ${currentPushPlan.migratedSourcePubkeys.length} older key(s)`
-                : 'preserves original key & sig';
-            bVerbatim.main.textContent = c.verbatimMigrated > 0
-                ? `Journal & pulled events (${c.verbatim}: ${c.verbatimDirect} verbatim, ${c.verbatimMigrated} migrated to active key)`
-                : `Verbatim rebroadcast of signed events (${c.verbatim})`;
-            bPreJournal.main.textContent = `Re-sign & publish pre-journal published items + entities (${c.preJournal})`;
+            const b1Detail = 'Original signatures preserved';
+            const subjects = currentPushPlan.subjectCounts;
+            pushPreviewHost.appendChild(el('p', 'xr-view__counts',
+                'Subject records · ' + subjects.due + ' to sign · ' + (subjects.local - subjects.due) +
+                ' unchanged or covered by journal · ' + subjects.foreign + ' external · ' + subjects.unresolved + ' unresolved'));
+            pushPreviewHost.appendChild(el('p', 'xr-view__counts', 'Signing identity (public key) · ' + activePubkey));
+            bVerbatim.main.textContent = 'Replay signed journal events (' + c.verbatim + ')';
+            bPreJournal.main.textContent = `Publish missing local records and updated entities (${c.preJournal})`;
             bUnpublished.main.textContent = `Sign & publish unpublished local items (${c.unpublished})`;
             bEntitySync.main.textContent = `Push encrypted entity sync (30078) + NIP-65 relay list (${c.entitySync})`;
 
@@ -1039,8 +1045,9 @@ export async function renderRelaySyncView(host, {
                 { label: 'Entity sync + NIP-65', value: c.entitySync, detail: 'primary-signed 30078 + 10002' },
                 {
                     label: 'Skipped',
-                    value: currentPushPlan.skippedConfirmed + (currentPushPlan.skippedEntityKind0 || 0),
+                    value: currentPushPlan.skippedConfirmed + currentPushPlan.skippedOtherAuthors + currentPushPlan.skippedEntityKind0,
                     detail: `${currentPushPlan.skippedConfirmed} already on target`
+                        + (currentPushPlan.skippedOtherAuthors ? ' · ' + currentPushPlan.skippedOtherAuthors + ' other authors or historical manifests' : '')
                         + (currentPushPlan.skippedEntityKind0 ? ` · ${currentPushPlan.skippedEntityKind0} legacy kind-0` : '')
                 }
             ]);
@@ -1061,6 +1068,7 @@ export async function renderRelaySyncView(host, {
     });
 
     async function runPush(retryItems = null) {
+        if (!currentPushPlan || pushController) return;
         const { urls, invalid } = parseRelayUrlsInput(pushRelaysTa.value);
         if (invalid.length) { pushStatus.textContent = `Invalid target relay URL(s): ${invalid.join(', ')}`; return; }
         if (!urls.length) { pushStatus.textContent = 'Enter at least one wss:// target relay.'; return; }

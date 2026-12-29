@@ -152,14 +152,9 @@ never generates a key behind your back — the first time you open
   (nos2x, Alby). Install it first, then pick this option; each publish
   prompts the signer in-context. When NIP-07 is active, X-Ray routes
   the signing request back through the *source tab* so your signer sees
-  the right origin. Two boundaries to know: NIP-07 signs only from a
-  captured web page (publishing from X-Ray's own pages — Archive,
-  Network — and tabless captures like PDFs need Local), and **entities
-  still need a local primary identity** as their root — entity keys
-  derive from it, which is what makes a lost keystore recoverable, so
-  creating an entity without one is refused with a pointer here. The
-  local primary sits alongside NIP-07: it roots your entities, your
-  provider signs your publishes.
+  the right origin. Keep the source page open. For tabless captures
+  and publishing directly from the Portal, use Local or NSecBunker.
+  Drafting and tagging work without a signing key.
 - **NSecBunker.** Remote signing over a bunker URL. Enter the URL and
   click **Test connection**.
 
@@ -167,10 +162,18 @@ An always-visible **Active method** line shows the current method and
 `npub` (your public identifier). You can keep multiple identity
 profiles and switch between them.
 
-> **Privacy rule that never changes:** your `nsec` and per-entity
-> private keys are never logged, never exported with your entity data,
-> and never leave the device. Your `npub`/public key is public by
-> definition and appears in every event you publish.
+Your selected identity signs all new events. Each event still has its own
+signature. Older signatures, keys, aliases and relationships stay in place.
+Selecting another identity can publicly connect the two accounts through
+shared subject references. Review the subject list before publishing.
+**Signing identity (public key)** shows the selected account's public key
+in hexadecimal. It identifies the same account as the `npub` in Settings.
+The review never displays your private `nsec`.
+
+**Keep recovery files private.** Full backups and legacy case bundles may
+contain private keys. Encrypted sync writes require the matching Local
+identity. You can still read compatible older backups. If a legacy key
+has no recorded origin, recover it from the original backup.
 
 ### 2.3 Relays
 
@@ -229,7 +232,7 @@ gate your **publish** paths and some panel tabs, not what you can read.
 | `forensicPublishing` | off | Publishing behavioral findings (30062) + their `revision/*` story-change edges |
 | `truthAdjudicationPublishing` | off | Publishing verdicts (30063) + integrity findings (30064) |
 | `platformAccountPublishing` | off | Publishing platform-account identity links (32126) — discloses your account↔entity graph |
-| `entityCorpusPublishing` | off | Publishing entity kind-0 profiles + per-article kind-1 mention notes (entity-signed; publication is irrevocable in practice), and the user-signed entity page (kind 30023) |
+| `entityCorpusPublishing` | off | Richer subject descriptions, public entity pages and the option to approve one feed note per article edition |
 | `llmAssist` | off | The reader "Suggest…" pass (the one article reading) + audit / synthesis / hypothesis / cross-article-link LLM *execution* (needs the API key) |
 | `moralLens` | off | The reader's lens-reading surface (needs the API key; independent of `llmAssist`) |
 | `caseSynthesis` | off | The corpus-level LLM passes: "Analyze corpus…", "Pre-analyze", "Suggest links", hypothesis-edge suggestions, and entity-page generation (needs `llmAssist` + the API key) |
@@ -897,18 +900,23 @@ reader's **Publish** flow, signing happens via your Active method (local
 toast, NIP-07 signer prompt, or bunker), and you get per-relay accept/
 reject results. `[SCREENSHOT-12]`
 
-**What publishes, and what each flag gates** (recap of §2.5): the article
-(30023), your claims (30040), entity records (30071, with legacy kind 0 support), and entity↔article
-relationships (32125) publish by default with the reader's **Publish**.
-Everything else is opt-in — assessments / claim-relationships (30054/30055)
-need `assessmentPublishing`; audits (30056–30059) need `epistemicAuditing`;
-forensic findings (30062) need `forensicPublishing`; verdicts and integrity
-findings (30063/30064) need `truthAdjudicationPublishing`; platform-account
-links (32126) need `platformAccountPublishing`; entity profiles, mention
-notes, and the entity page (kind 0 + kind-1 + a user-signed 30023) need
-`entityCorpusPublishing`; and the case brief (30023 + 30068) publishes
-from the case dashboard. The moral lens and the case dossier / hypothesis
-map / counterfactual are derived views and never publish.
+**What publishes.** The Reader reviews the article (30023), selected
+comments, your claims (30040), referenced local subject records (30071)
+and relationships (32125). Expand the subject list to inspect identifiers,
+aliases and descriptions. Foreign references stay references. Confirmed
+records can be skipped for the same signer, content and destination.
+Older profile stamps do not count as confirmations of a new description.
+
+The switches in §2.5 enable additional batches. With corpus publishing on,
+the Reader offers an unchecked option to post one note to your own feed
+after article confirmation. The note links the article and references a
+non-case subject. Historical entity feeds stay readable. Their followers
+continue to follow the original keys.
+
+**Relay Sync.** Scan before sending. Other authors are excluded by default.
+Opting into historical replay sends their original signed events unchanged.
+The new publishing path never re-signs someone else's journal entries.
+Legacy entity profiles and key manifests stay archived.
 
 **Privacy at publish.** Everything published is public and signed with
 your `npub`. Your `nsec` never leaves the device. Publishing a

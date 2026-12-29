@@ -1,13 +1,8 @@
 // Shared test fixture — NOT a test file (node --test only picks up
 // *.test.mjs).
 //
-// Option C (docs/NIP07_IDENTITY_KICKOFF.md, ratified 2026-08-11) makes
-// EntityModel.create REFUSE when no local primary identity exists —
-// the legacy branch minted a random, unrecoverable key. Every suite
-// that creates entities therefore seeds a primary in its reset. The
-// value is stored in storage.js's wrapper encoding (a JSON string),
-// so it can be planted directly into a raw chrome.storage stub map
-// from a synchronous reset function.
+// Existing archives may contain local keys derived before the transition
+// to public subject references. Keep a real legacy fixture for recovery.
 import { Crypto } from '../src/shared/crypto.js';
 
 export const TEST_PRIMARY_HEX = '11'.repeat(32);
@@ -21,4 +16,22 @@ export const TEST_PRIMARY_JSON = JSON.stringify({
 /** Plant the primary into a raw store map (chrome.storage.local stub). */
 export function seedPrimary(stateStore) {
     stateStore.set('local_primary_identity', TEST_PRIMARY_JSON);
+}
+
+export async function createLegacyEntity(fields) {
+    const { Storage } = await import('../src/shared/storage.js');
+    const { EntityModel, ENTITY_KEY_DOMAIN } = await import('../src/shared/entity-model.js');
+    const { LocalKeyManager } = await import('../src/shared/local-key-manager.js');
+    const { id } = await EntityModel.create(fields);
+    const primary = await Storage.primaryIdentity.get();
+    const records = await Storage.getStrict('entities', {});
+    const row = records[id];
+    delete row.subject_pubkey;
+    delete row.origin;
+    row.keyName = 'entity:' + id;
+    row.derived_from = primary.pubkey;
+    const child = await Crypto.deriveChildKey(primary.privateKey, ENTITY_KEY_DOMAIN, id);
+    await LocalKeyManager.installDerivedKey(row.keyName, child, { entityId: id, derived: true });
+    await Storage.set('entities', records);
+    return EntityModel.get(id);
 }

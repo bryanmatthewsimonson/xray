@@ -1,4 +1,43 @@
-# Entity Identity — durable, creator-bound entity keypairs (Phase 24)
+# Entity identity and publishing
+
+## Current behavior from 2026-12-29
+
+A release uses the method and author selected under **Settings → Signing**.
+The publisher signs [kind 30071](NIP_DRAFT.md#kind-30071) for each
+referenced local subject. Keep the existing `d` value across edits and
+scope it to the author. The role-marked `p` reference identifies the
+subject in claims, relationships and account links. A description is
+attributable to its author. It cannot prove the subject's endorsement.
+
+- **Existing archives** keep their original entity keys, aliases,
+  relationships, signature bytes, journal and legacy publication stamps.
+  There is no startup migration, bulk publication or deletion.
+- **New local rows** store `origin: local`, a stable `subject_pubkey`
+  and no secret. The compatibility view provides `keypair.pubkey`.
+  Imported foreign rows remain references. Unresolved legacy rows stay
+  unresolved until recovered. Never infer a key from a name.
+- **Review and retry** cover article tags, claim-only references and
+  canonical roots. Confirmations track author, subject, complete tags
+  and content revision, and relay. An assumed send is insufficient.
+  Old kind 0 stamps and other authors' signatures establish no coverage.
+- **Recovery** keeps legacy ciphertext readable. New encrypted subject
+  records use distinct versioned addresses. Restore a child only when
+  its derivation root or its verified original public reference matches.
+  Conflicting keys are preserved locally. Use the original backup for
+  old random keys or unknown origins.
+- **Interoperability** retains roles, Wikidata and account links, claim
+  coordinates and the 32125 relationship graph. Follow researchers by
+  author. Look up subjects by reference or external identifier. Keep
+  different researchers' descriptions separate even if they agree.
+
+For rollback, pause publishing and retain both generations of data.
+Use a build that understands public references before editing a restored
+archive. Public relay copies may persist indefinitely.
+
+## Historical design and derivation vectors
+
+The following documents earlier releases. The current behavior above
+supersedes their creation, signing and recovery rules.
 
 Status: 24.1 (derivation) shipping; 24.2 (binding wire) and 24.3
 (rotation UX) follow. This document is normative for the derivation

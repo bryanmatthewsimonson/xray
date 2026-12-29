@@ -97,7 +97,7 @@ export async function openForShare(open) {
 export function reviewPublish({ lines, pubkey, relays, link, option }) {
     if (!relays.length) throw new Error('Enable a write relay in Settings before publishing.');
     return sheet('Review public release', [
-        ...lines, 'Signing key\n' + pubkey, 'Write relays\n' + relays.join('\n'),
+        ...lines, 'Signing identity (public key)\n' + pubkey, 'Write relays\n' + relays.join('\n'),
         'Public records can be copied permanently. Deletion cannot recall other copies.',
         ...(link ? ['Copy after relay confirmation only. Availability depends on the viewer’s relays.\n' + link] : [])
     ], link ? 'Publish & copy link' : 'Publish', null, option);

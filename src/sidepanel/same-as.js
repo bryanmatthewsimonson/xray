@@ -1,7 +1,7 @@
 import { authorDirectory } from '../network/author-directory.js';
 import { reviewPublish, shareError } from '../share/controls.js';
 import { requirePublicSharing } from '../shared/sharing-profile.js';
-import { currentSigner } from '../library/publications.js';
+import { currentSigningIdentity } from '../library/publications.js';
 import { loadFlags } from '../shared/metadata/feature-flags.js';
 import { Storage } from '../shared/storage.js';
 import { Crypto } from '../shared/crypto.js';
@@ -32,7 +32,7 @@ async function publishMatch(left, right) {
     await requirePublicSharing();
     const reason = prompt('Public reason or evidence for linking these entity keys (up to 500 characters)');
     if (!reason) return;
-    const pubkey = await currentSigner();
+    const { pubkey, method } = await currentSigningIdentity();
     if (!pubkey) throw new Error('Set up a signing identity in Settings.');
     const event = { ...buildSameAsLabelEvent({ left, right, reason }), pubkey };
     const { storeFirstPublish: storeFirst } = await loadFlags();
@@ -43,7 +43,7 @@ async function publishMatch(left, right) {
     ] })) return;
     await requirePublicSharing();
     const id = await Crypto.getEventHash(event);
-    const result = await chrome.runtime.sendMessage({ type: 'xray:library:publish', event, id, relays, storeFirst });
+    const result = await chrome.runtime.sendMessage({ type: 'xray:library:publish', event, id, method, relays, storeFirst });
     if (!result?.ok) throw new Error(result?.error || 'Could not publish identity assertion.');
     return result.confirmedOk ? 'Published' : 'No relay confirmation';
 }

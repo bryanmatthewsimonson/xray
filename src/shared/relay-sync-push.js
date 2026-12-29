@@ -19,10 +19,12 @@
 
 import { Storage } from './storage.js';
 import { Crypto } from './crypto.js';
-import { Signer } from './signer.js';
+import { Signer, verifySignedPayload } from './signer.js';
 import { LocalKeyManager } from './local-key-manager.js';
 import { EventBuilder } from './event-builder.js';
-import { buildEntityRecordEvent } from './identity-builders.js';
+import { planEntityRecords, confirmEntityRecord } from './entity-publication.js';
+import { serializeEntityForSync, syncAddress } from './entity-sync-record.js';
+import { loadFlags } from './metadata/feature-flags.js';
 import { dedupeReplaceable, replaceableKey } from './nostr-events.js';
 import { EntityModel } from './entity-model.js';
 import { ClaimModel } from './claim-model.js';
@@ -34,7 +36,7 @@ import { EvidenceLinker } from './evidence-linker.js';
 import { ForensicModel } from './forensic-model.js';
 import { TruthAdjudicationModel, VerdictModel } from './truth-adjudication-model.js';
 import { IntegrityModel } from './integrity-model.js';
-import { listArticles, saveArticle, getArticle } from './archive-cache.js';
+import { listArticles, saveArticle } from './archive-cache.js';
 import { archivedDraftIsCanonical, archivedDraftSource } from './archive-draft.js';
 import { makeClaimRefCanonicalizer } from './claim-ref.js';
 import { claimWireInfo } from './assessment-publish.js';
@@ -51,8 +53,6 @@ import { listAll as journalListAll, recordFlushAttempt, hasConfirmedRelay } from
 import { gatePublish, relayPublishTransport, rebroadcastEvent, confirmedCount } from './publish-gate.js';
 import { normalizeSyncRelayUrl, waitIfPaused } from './relay-sync-pull.js';
 
-const SYNC_KEY_NAME = 'xray:user';
-const ENTITY_SYNC_SCHEMA_VERSION = 1;
 const RETRY_BACKOFF_MS = [1000, 2500, 5000];
 // Large events (>= 256 KiB) are isolated into a final sequential phase so an
 // oversized frame that triggers a relay socket drop (code 1006) can never take
@@ -64,7 +64,6 @@ const DEFAULT_CALL_TIMEOUT_MS = 25000;
 // events are always built by the canonical builder modules, never here).
 const PLAN_MODEL_KIND = Object.freeze({
     entity: 30071,
-    entityKind0: 0,
     article: 30023,
     claim: 30040,
     quote: 30073,
@@ -80,67 +79,8 @@ const PLAN_MODEL_KIND = Object.freeze({
     entitySync: 30078,
     relayList: 10002
 });
-const COORD_RE = /^(\d+):([0-9a-f]{64}):(.*)$/i;
 const JUDGMENT_KINDS = new Set([30054, 30055, 30056, 30057, 30058, 30059, 30060, 30061, 30062, 30063, 30064, 1985, 30068, 30069, 30070]);
 
-/**
- * Rewrite an event authored by one of the user's older keys into an unsigned
- * event ready to be signed by `activePubkey` (1B single-pubkey consolidation).
- *
- * - Refuses `kind 0` (re-signing an entity's profile would overwrite the
- *   user's own NOSTR profile!) and `kind 30078` (NIP-44 ciphertext tied to
- *   the old key — Bucket 4 re-encrypts entities freshly to `activePubkey`).
- * - Preserves `kind`, `content`, and original `created_at`.
- * - Rewrites `a`-tag coordinates referencing `<kind>:<oldPk>:<d>` when
- *   `<oldPk>` is in `migratedPubkeys` so migrated judgments stay linked to
- *   their migrated claims/predictions without touching foreign pubkeys.
- * - Appends a deduped provenance tag `['migrated-from', oldPubkey, oldId]`.
- */
-export function buildMigratedEvent(oldEvent, activePubkey, { migratedPubkeys = null } = {}) {
-    if (!oldEvent || typeof oldEvent !== 'object') return null;
-    if (oldEvent.kind === 0 || oldEvent.kind === 30078) return null;
-    const targetPk = String(activePubkey || '').toLowerCase();
-    if (!/^[0-9a-f]{64}$/.test(targetPk)) {
-        throw new Error('buildMigratedEvent: 64-char hex activePubkey required');
-    }
-    const oldPk = String(oldEvent.pubkey || '').toLowerCase();
-    const rewriteSet = new Set();
-    if (oldPk) rewriteSet.add(oldPk);
-    if (migratedPubkeys) {
-        for (const pk of migratedPubkeys) {
-            if (typeof pk === 'string' && /^[0-9a-f]{64}$/i.test(pk)) rewriteSet.add(pk.toLowerCase());
-        }
-    }
-    rewriteSet.delete(targetPk);
-
-    const nextTags = [];
-    let hasProvenance = false;
-    for (const rawTag of Array.isArray(oldEvent.tags) ? oldEvent.tags : []) {
-        if (!Array.isArray(rawTag)) continue;
-        const tag = rawTag.map((v) => String(v));
-        if (tag[0] === 'migrated-from' && tag[1] === oldPk && tag[2] === String(oldEvent.id || '')) {
-            hasProvenance = true;
-        }
-        if (tag[0] === 'a' && typeof tag[1] === 'string') {
-            const m = COORD_RE.exec(tag[1]);
-            if (m && rewriteSet.has(m[2].toLowerCase())) {
-                tag[1] = `${m[1]}:${targetPk}:${m[3]}`;
-            }
-        }
-        nextTags.push(tag);
-    }
-    if (!hasProvenance && oldPk && oldEvent.id) {
-        nextTags.push(['migrated-from', oldPk, String(oldEvent.id)]);
-    }
-
-    return {
-        kind: oldEvent.kind,
-        pubkey: targetPk,
-        created_at: Number.isFinite(oldEvent.created_at) ? oldEvent.created_at : Math.floor(Date.now() / 1000),
-        tags: nextTags,
-        content: typeof oldEvent.content === 'string' ? oldEvent.content : ''
-    };
-}
 const PERMANENT_REJECTION_RE = /(?:^|:\s*)(invalid|blocked|restricted|mute|pow):/i;
 const DUPLICATE_RE = /(?:^|:\s*)duplicate:/i;
 const RATE_LIMIT_RE = /rate[- ]?limit|slow down|too fast|too many|timeout|connection|socket|closed|auth-required/i;
@@ -167,43 +107,9 @@ function summarizeResultsError(results) {
     return 'no relay confirmed the event';
 }
 
-function serializeEntitySyncRecord(entity) {
-    return JSON.stringify({
-        schemaVersion: ENTITY_SYNC_SCHEMA_VERSION,
-        id: entity.id,
-        name: entity.name,
-        type: entity.type,
-        description: entity.description || '',
-        nip05: entity.nip05 || '',
-        canonical_id: entity.canonical_id || null,
-        created: entity.created || Math.floor(Date.now() / 1000),
-        updated: entity.updated || Math.floor(Date.now() / 1000),
-        publishedAt: entity.publishedAt || null,
-        publishedEventId: entity.publishedEventId || null,
-        keypair: {
-            privateKey: entity.keypair.privateKey,
-            pubkey: entity.keypair.pubkey,
-            npub: entity.keypair.npub,
-            nsec: entity.keypair.nsec
-        }
-    });
-}
-
 async function resolveSyncSigningKey() {
-    // 1A: Prefer the active primary identity for all new sync writes (30078,
-    // 10002) so every archive artifact shares ONE author pubkey on single-key
-    // private relays. Fall back to legacy `xray:user` only when no primary
-    // identity is configured.
-    const primary = await Storage.primaryIdentity.get().catch(() => null);
-    if (primary && primary.privateKey) {
-        return { privateKey: primary.privateKey, pubkey: primary.pubkey, source: 'primary' };
-    }
-    await LocalKeyManager.init().catch(() => {});
-    const syncKey = LocalKeyManager.getKey(SYNC_KEY_NAME);
-    if (syncKey && syncKey.privateKey) {
-        return { privateKey: syncKey.privateKey, pubkey: syncKey.pubkey, source: 'sync-key' };
-    }
-    return null;
+    if (await Signer.getMethod() !== 'local') return null;
+    return Storage.primaryIdentity.get();
 }
 
 function isForeignIncorporated(record) {
@@ -236,8 +142,7 @@ export async function planRelayPush({
     knownTargetAddresses = null,
     targetProbeComplete = false,
     activePubkey = null,
-    migrateOtherKeys = false,
-    publishEntityKind0 = null
+    includeHistorical = false
 } = {}) {
     const relays = [...new Set(targetRelays.map(normalizeSyncRelayUrl).filter(Boolean))];
     if (relays.length === 0) throw new Error('Select at least one target relay.');
@@ -250,7 +155,7 @@ export async function planRelayPush({
     const [
         journalRows, articles, claimsMap, quotesMap, questionsMap, entitiesMap, assessmentsMap,
         linksMap, findingsMap, verdicts, integrityFindings,
-        predictions, resolutions, runs, syncKey, prefs
+        predictions, resolutions, runs, syncKey, flags
     ] = await Promise.all([
         journalListAll().catch(() => []),
         listArticles().catch(() => []),
@@ -267,42 +172,19 @@ export async function planRelayPush({
         listResolutions().catch(() => []),
         listRuns().catch(() => []),
         resolveSyncSigningKey(),
-        Storage.preferences.get().catch(() => ({}))
+        loadFlags()
     ]);
 
-    const resolvedActivePubkey = (typeof activePubkey === 'string' && /^[0-9a-f]{64}$/i.test(activePubkey))
-        ? activePubkey.toLowerCase()
-        : (syncKey && syncKey.pubkey ? syncKey.pubkey.toLowerCase() : null);
-    const emitKind0 = publishEntityKind0 === null
-        ? !!(prefs && prefs.publish_entity_kind0)
-        : !!publishEntityKind0;
+    const method = await Signer.getMethod();
+    const resolvedActivePubkey = activePubkey || (method === 'local' ? syncKey?.pubkey : await Signer.getPublicKey());
+    if (!resolvedActivePubkey && !includeHistorical) throw new Error('Set a signing identity in Settings → Signing.');
 
     // When a live probe of the target relay completed cleanly (no errors, not
     // truncated), trust the live relay's actual event set over stale local
     // journal confirmation stamps (e.g. if the target relay was reset/pruned).
     const trustJournalConfirms = !targetProbeComplete;
     const journalById = new Map();
-    const confirmedJournalAddrs = new Set();
-    const confirmedMigratedFromIds = new Set();
-    const activeLatestCreatedByAddr = new Map();
-    for (const r of journalRows || []) {
-        if (!r || !r.eventId) continue;
-        journalById.set(r.eventId, r);
-        const allTargetsConfirmed = trustJournalConfirms && relays.every((url) => hasConfirmedRelay(r, url));
-        if (allTargetsConfirmed) {
-            if (r.address) confirmedJournalAddrs.add(r.address);
-            const migTag = (r.event && Array.isArray(r.event.tags))
-                ? r.event.tags.find((t) => Array.isArray(t) && t[0] === 'migrated-from' && t[2])
-                : null;
-            if (migTag && migTag[2]) confirmedMigratedFromIds.add(migTag[2]);
-        }
-        const rPk = String((r.event && r.event.pubkey) || r.pubkey || '').toLowerCase();
-        if (resolvedActivePubkey && rPk === resolvedActivePubkey && r.address) {
-            const prevTs = activeLatestCreatedByAddr.get(r.address) || 0;
-            const curTs = Number(r.createdAt || (r.event && r.event.created_at) || 0);
-            if (curTs >= prevTs) activeLatestCreatedByAddr.set(r.address, curTs);
-        }
-    }
+    for (const row of journalRows) if (row?.eventId) journalById.set(row.eventId, row);
 
     const confirmedOnAllTargets = (row) => {
         if (!skipConfirmedOnTarget) return false;
@@ -311,12 +193,8 @@ export async function planRelayPush({
         return trustJournalConfirms && relays.every((url) => hasConfirmedRelay(row, url));
     };
 
-    const migratedAddressOf = (ev, targetPk) => {
-        if (!ev || !targetPk) return null;
-        return replaceableKey({ ...ev, pubkey: targetPk });
-    };
-
-    // --- Bucket 1: Signed events from xray-events (verbatim or 1B migrated) ---
+    // Journal entries retain their original signature. Other authors require
+    // explicit historical replay, and never enter a signing path.
     const nonHeld = (journalRows || []).filter((r) => r && r.event && r.event.id && r.event.sig
         && (!r.flush || r.flush.state !== 'held'));
     let verbatimRows = nonHeld;
@@ -326,92 +204,18 @@ export async function planRelayPush({
     }
 
     const verbatim = [];
-    const migratedSourcePubkeys = new Set();
-    let verbatimDirect = 0;
-    let verbatimMigrated = 0;
-    let skippedConfirmed = 0;
-    let skippedEntityKind0 = 0;
-
-    // When consolidating multiple older keys (e.g. legacy NAC keys + older X-Ray
-    // keys) onto one active primary pubkey with `latestOnly`, keep only the
-    // newest candidate per migrated addressable coordinate so superseded drafts
-    // from older keys aren't pushed redundantly.
-    const bestMigEventByAddr = new Map();
-    if (latestOnly && migrateOtherKeys && resolvedActivePubkey) {
-        for (const row of verbatimRows) {
-            const rowPk = String((row.event && row.event.pubkey) || row.pubkey || '').toLowerCase();
-            if (!rowPk || rowPk === resolvedActivePubkey) continue;
-            if (row.kind === 30078 || row.kind === 10002 || row.kind === 0) continue;
-            const migAddr = migratedAddressOf(row.event, resolvedActivePubkey);
-            if (!migAddr) continue;
-            const curTs = Number(row.createdAt || (row.event && row.event.created_at) || 0);
-            const prev = bestMigEventByAddr.get(migAddr);
-            if (!prev || curTs > prev.ts) bestMigEventByAddr.set(migAddr, { id: row.eventId, ts: curTs });
-        }
-    }
-
+    let skippedConfirmed = 0, skippedEntityKind0 = 0, skippedOtherAuthors = 0;
     for (const row of verbatimRows) {
-        const rowPk = String((row.event && row.event.pubkey) || row.pubkey || '').toLowerCase();
-        // 1C: Legacy per-entity kind-0 profiles are replaced by primary-signed
-        // kind-30071 records unless legacy kind-0 publishing is explicitly enabled.
-        if (row.kind === 0 && !emitKind0) {
-            skippedEntityKind0++;
+        if (row.kind === 0) { skippedEntityKind0++; continue; }
+        if (row.kind === 30069 || (row.event.pubkey !== resolvedActivePubkey && !includeHistorical)) {
+            skippedOtherAuthors++;
             continue;
         }
-        const isOtherKey = !!(migrateOtherKeys && resolvedActivePubkey && rowPk && rowPk !== resolvedActivePubkey);
-        if (isOtherKey) {
-            // Encrypted 30078 blobs and 10002 relay lists from older keys are
-            // superseded by Bucket 4 (freshly signed/encrypted with activePubkey);
-            // kind 0 entity profiles are superseded by kind 30071.
-            if (row.kind === 30078 || row.kind === 10002 || row.kind === 0) continue;
-            if (skipConfirmedOnTarget && confirmedMigratedFromIds.has(row.eventId)) {
-                skippedConfirmed++;
-                continue;
-            }
-            const migAddr = migratedAddressOf(row.event, resolvedActivePubkey);
-            if (migAddr) {
-                const winner = bestMigEventByAddr.get(migAddr);
-                if (winner && winner.id !== row.eventId) {
-                    skippedConfirmed++;
-                    continue;
-                }
-                if (skipConfirmedOnTarget && (targetAddrs.has(migAddr) || confirmedJournalAddrs.has(migAddr))) {
-                    skippedConfirmed++;
-                    continue;
-                }
-                const activeTs = activeLatestCreatedByAddr.get(migAddr);
-                const oldTs = Number(row.createdAt || (row.event && row.event.created_at) || 0);
-                if (activeTs !== undefined && activeTs >= oldTs) {
-                    skippedConfirmed++;
-                    continue;
-                }
-            }
-            migratedSourcePubkeys.add(rowPk);
-            verbatimMigrated++;
-            verbatim.push({
-                bucket: 'verbatim',
-                id: row.eventId,
-                kind: row.kind,
-                label: journalRowLabel(row),
-                event: row.event,
-                articleUrl: row.articleUrl || null,
-                migrate: true,
-                sourcePubkey: rowPk
-            });
-            continue;
-        }
-
         if (confirmedOnAllTargets(row)) { skippedConfirmed++; continue; }
-        verbatimDirect++;
         verbatim.push({
-            bucket: 'verbatim',
-            id: row.eventId,
-            kind: row.kind,
-            label: journalRowLabel(row),
-            event: row.event,
-            articleUrl: row.articleUrl || null,
-            migrate: false,
-            sourcePubkey: rowPk || null
+            bucket: 'verbatim', id: row.eventId, kind: row.kind,
+            label: journalRowLabel(row), event: row.event, articleUrl: row.articleUrl || null,
+            sourcePubkey: row.event.pubkey
         });
     }
 
@@ -420,6 +224,8 @@ export async function planRelayPush({
     const unpublished = [];
 
     const classifyLocalRecord = (item, publishedEventId, isPublished) => {
+        const author = item.record?.publishedPubkey || item.record?.article?._nostrPubkey;
+        if (isForeignIncorporated(item.record) || (author && author !== resolvedActivePubkey)) return;
         if (isPublished) {
             if (publishedEventId && journalById.has(publishedEventId)) return; // covered by Bucket 1
             if (skipConfirmedOnTarget && publishedEventId && targetIds.has(publishedEventId)) {
@@ -435,43 +241,25 @@ export async function planRelayPush({
     // Order within each bucket: entities → articles → claims → assessments →
     // links → findings → verdicts → integrity → audits/predictions/resolutions
     // so referent coordinates exist before referencing judgments build.
-    for (const ent of Object.values(entitiesMap || {})) {
-        if (!ent || EntityModel.isForeign(ent) || !ent.keypair || !ent.keypair.privateKey) continue;
-        const recAddr = resolvedActivePubkey ? `30071:${resolvedActivePubkey}:${ent.id}` : null;
-        const has30071OnTarget = !!(skipConfirmedOnTarget && recAddr
-            && (targetAddrs.has(recAddr) || confirmedJournalAddrs.has(recAddr)));
-        const isPublished = !!(ent.publishedAt && ent.publishedEventId);
-        const journalRow = ent.publishedEventId ? journalById.get(ent.publishedEventId) : null;
-        // 1C: If this entity was previously published via legacy kind-0 (skipped
-        // in Bucket 1 when emitKind0=false), queue it in preJournal so it
-        // publishes as a primary-signed kind-30071 record!
-        const coveredByBucket1 = !!(journalRow && (journalRow.kind === 30071 || (emitKind0 && journalRow.kind === 0)));
-        if (isPublished) {
-            if (has30071OnTarget) { skippedConfirmed++; continue; }
-            if (coveredByBucket1) continue;
-            if (skipConfirmedOnTarget && ent.publishedEventId && targetIds.has(ent.publishedEventId) && emitKind0) {
-                skippedConfirmed++;
-                continue;
-            }
-            preJournal.push({
-                id: ent.id,
-                model: 'entity',
-                kind: PLAN_MODEL_KIND.entity,
-                label: ent.name || ent.id,
-                record: ent,
-                bucket: 'preJournal'
-            });
-        } else {
-            if (has30071OnTarget) { skippedConfirmed++; continue; }
-            unpublished.push({
-                id: ent.id,
-                model: 'entity',
-                kind: PLAN_MODEL_KIND.entity,
-                label: ent.name || ent.id,
-                record: ent,
-                bucket: 'unpublished'
-            });
-        }
+    const entityPlan = await planEntityRecords({
+        ids: Object.keys(entitiesMap), entities: entitiesMap, pubkey: resolvedActivePubkey,
+        relays, enriched: flags.entityCorpusPublishing, force: !skipConfirmedOnTarget || targetProbeComplete
+    });
+    const replayed = new Map(verbatim.filter(v => v.kind === 30071 && v.sourcePubkey === resolvedActivePubkey)
+        .map(v => [replaceableKey(v.event), v.event]));
+    for (const item of entityPlan.records) {
+        const ent = item.entity;
+        const addr = replaceableKey(item.event);
+        const prev = replayed.get(addr) || journalById.get(ent.publishedEventId)?.event;
+        // An address alone says nothing about changes to names, aliases or external IDs.
+        if (prev && replaceableKey(prev) === addr && prev.content === item.event.content &&
+            JSON.stringify(prev.tags) === JSON.stringify(item.event.tags) &&
+            (replayed.has(addr) || (skipConfirmedOnTarget && targetIds.has(prev.id)))) continue;
+        const bucket = ent.publishedAt ? 'preJournal' : 'unpublished';
+        (ent.publishedAt ? preJournal : unpublished).push({
+            bucket, id: ent.id, model: 'entity', kind: PLAN_MODEL_KIND.entity,
+            label: ent.name || ent.id, record: ent, prepared: item
+        });
     }
 
     for (const rec of articles || []) {
@@ -616,9 +404,10 @@ export async function planRelayPush({
     // --- Bucket 4: Encrypted entity sync (30078) + NIP-65 relay list ---
     const entitySync = [];
     const warnings = [];
-    if (syncKey) {
+    if (entityPlan.unresolved.length) warnings.push('Unresolved subjects skipped · ' + entityPlan.unresolved.join(', '));
+    if (syncKey?.privateKey && syncKey.pubkey === resolvedActivePubkey) {
         for (const ent of Object.values(entitiesMap || {})) {
-            if (!ent || EntityModel.isForeign(ent) || !ent.keypair || !ent.keypair.privateKey) continue;
+            if (!ent || EntityModel.isForeign(ent) || !ent.keypair?.pubkey) continue;
             entitySync.push({
                 bucket: 'entitySync',
                 model: 'entitySync',
@@ -637,7 +426,7 @@ export async function planRelayPush({
             relays
         });
     } else {
-        warnings.push('No local sync or primary private key available — encrypted entity backup (30078) cannot be pushed.');
+        warnings.push('Encrypted entity backup needs Local signing. Your selected signer can still publish public records.');
     }
 
     const breakdownByModel = (items) => {
@@ -652,16 +441,20 @@ export async function planRelayPush({
     return {
         targetRelays: relays,
         activePubkey: resolvedActivePubkey,
-        migrateOtherKeys: !!migrateOtherKeys,
-        publishEntityKind0: emitKind0,
-        migratedSourcePubkeys: [...migratedSourcePubkeys],
+        method, includeHistorical, skippedOtherAuthors,
+        subjectCounts: {
+            foreign: entityPlan.subjects.filter(s => s.foreign).length,
+            unresolved: entityPlan.unresolved.length,
+            local: entityPlan.subjects.filter(s => !s.foreign).length,
+            due: [...preJournal, ...unpublished].filter(item => item.model === 'entity').length
+        },
         skippedConfirmed,
         skippedEntityKind0,
         warnings,
         counts: {
             verbatim: verbatim.length,
-            verbatimDirect,
-            verbatimMigrated,
+            verbatimDirect: verbatim.length,
+            verbatimMigrated: 0,
             preJournal: preJournal.length,
             unpublished: unpublished.length,
             entitySync: entitySync.length,
@@ -679,41 +472,18 @@ export async function planRelayPush({
 async function buildSignedEventForLocalItem(item, ctx) {
     const {
         userPubkey, signUserEvent, entities, claims, propositions,
-        verdictsById, integrityById, canon, publishEntityKind0
+        verdictsById, integrityById, canon
     } = ctx;
 
     if (item.model === 'entity') {
-        const ent = item.record;
-        let canonicalNpub = null;
-        if (ent.canonical_id && entities[ent.canonical_id] && entities[ent.canonical_id].keypair) {
-            canonicalNpub = entities[ent.canonical_id].keypair.npub || null;
+        const prepared = item.prepared;
+        if (!prepared || prepared.event.pubkey !== userPubkey || EntityModel.isForeign(item.record)) {
+            throw new Error('Entity plan changed. Scan again.');
         }
-        // Canonical 1C path: primary-signed addressable EntityRecord (kind 30071)
-        // so single-pubkey private relays accept every entity under one pubkey.
-        const unsignedRec = buildEntityRecordEvent({
-            entity: ent,
-            userPubkey,
-            canonicalNpub,
-            about: null,
-            externalIds: ent.external_ids || []
-        });
-        const signedRec = await signUserEvent({ ...unsignedRec, pubkey: userPubkey });
-        const builtEvents = [{ signed: signedRec, articleUrl: null, ledger: { model: 'entity', localId: ent.id } }];
-
-        // Optional legacy per-entity kind-0 profile (off by default).
-        if (publishEntityKind0 && ent.keyName && ent.keypair && ent.keypair.privateKey) {
-            const unsigned = EventBuilder.buildProfileEvent(ent, canonicalNpub, null, ent.external_ids || []);
-            // Custody rule (TEAM_CASE_DESIGN §2.1): entity keys sign ONLY kind-0 profiles here.
-            if (unsigned.kind !== 0) throw new Error('custody rule: relay-sync entity signing permits kind 0 only');
-            const signedKind0 = await LocalKeyManager.signEvent(unsigned, ent.keyName);
-            builtEvents.push({ signed: signedKind0, articleUrl: null, ledger: { model: 'entity', localId: ent.id } });
-        }
-
+        const signed = await signUserEvent(prepared.event);
         return {
-            events: builtEvents,
-            mark: async (ev) => {
-                if (ev && ev.kind === 30071) await EntityModel.markPublished(ent.id, ev.id);
-            }
+            events: [{ signed, articleUrl: null, ledger: prepared.ledger, targets: prepared.targets }],
+            mark: (ev, entry, results) => confirmEntityRecord(prepared, ev, results)
         };
     }
 
@@ -995,144 +765,19 @@ async function buildSignedEventForLocalItem(item, ctx) {
     return { skipReason: `unsupported model ${item.model}` };
 }
 
-async function buildSignedEntitySyncItem(item, syncKey, convKey) {
+async function buildSignedEntitySyncItem(item, syncKey, convKey, signUserEvent) {
     if (item.model === 'entitySync') {
         const ent = item.record;
-        const payload = serializeEntitySyncRecord(ent);
+        const payload = serializeEntityForSync(ent);
         const ct = await Crypto.nip44Encrypt(payload, convKey);
-        const unsigned = EventBuilder.buildEntitySyncEvent(ent.id, ct, ent.type, syncKey.pubkey);
-        return await Crypto.signEvent(unsigned, syncKey.privateKey);
+        const unsigned = EventBuilder.buildEntitySyncEvent(syncAddress(ent), ct, ent.type, syncKey.pubkey);
+        return signUserEvent(unsigned);
     }
     if (item.model === 'relayList') {
         const unsigned = EventBuilder.buildRelayListEvent(item.relays, syncKey.pubkey);
-        return await Crypto.signEvent(unsigned, syncKey.privateKey);
+        return signUserEvent(unsigned);
     }
     return null;
-}
-
-/**
- * Keep local publish ledgers in sync when Bucket 1 single-pubkey migration
- * re-signs an older event onto `userPubkey`. Covers every ledgered kind so
- * Portal reconciliation immediately confirms migrated items instead of
- * flagging stale old event IDs or old pubkeys.
- */
-async function syncMigratedLocalLedger(signedMig, oldEvent, articleUrl, userPubkey) {
-    if (!signedMig || !signedMig.id) return;
-    const tagVal = (ev, name) => {
-        if (!ev || !Array.isArray(ev.tags)) return null;
-        for (const t of ev.tags) {
-            if (Array.isArray(t) && t[0] === name && typeof t[1] === 'string' && t[1]) return t[1];
-        }
-        return null;
-    };
-    const k = signedMig.kind;
-    const dTag = tagVal(signedMig, 'd');
-    const oldId = oldEvent && oldEvent.id;
-
-    if (k === 30040) {
-        if (dTag) await ClaimModel.markPublished(dTag, signedMig.id, userPubkey);
-        return;
-    }
-    if (k === 30073) {
-        if (dTag) await QuoteModel.markPublished(dTag, signedMig.id, userPubkey);
-        return;
-    }
-    if (k === 30072) {
-        if (dTag) await QuestionModel.markPublished(dTag, signedMig.id, userPubkey);
-        return;
-    }
-    if (k === 30071) {
-        if (dTag) await EntityModel.markPublished(dTag, signedMig.id);
-        return;
-    }
-    if (k === 30023) {
-        const urlCandidate = articleUrl || tagVal(signedMig, 'r') || tagVal(signedMig, 'url') || tagVal(oldEvent, 'r');
-        let rec = urlCandidate ? await getArticle(urlCandidate).catch(() => null) : null;
-        if (!rec && oldId) {
-            const all = await listArticles().catch(() => []);
-            rec = all.find((r) => r && r.publishedEventId === oldId) || null;
-        }
-        if (rec && rec.article) {
-            await saveArticle({
-                article: rec.article,
-                source: rec.source || 'capture',
-                publishedToRelay: true,
-                publishedEventId: signedMig.id
-            });
-        }
-        return;
-    }
-    if (k === 30054 && oldId) {
-        const all = await AssessmentModel.getAll().catch(() => ({}));
-        for (const a of Object.values(all || {})) {
-            if (a && a.publishedEventId === oldId) await AssessmentModel.markPublished(a.id, signedMig.id);
-        }
-        return;
-    }
-    if (k === 30055 && oldId) {
-        const all = await EvidenceLinker.getAll().catch(() => ({}));
-        for (const l of Object.values(all || {})) {
-            if (l && l.publishedEventId === oldId) await EvidenceLinker.markPublished(l.id, signedMig.id);
-        }
-        return;
-    }
-    if (k === 30062) {
-        const all = await ForensicModel.getAll().catch(() => ({}));
-        for (const f of Object.values(all || {})) {
-            if (f && ((oldId && f.publishedEventId === oldId) || (dTag && f.publishedDTag === dTag))) {
-                await ForensicModel.markPublished(f.id, signedMig.id, userPubkey, dTag || f.publishedDTag);
-            }
-        }
-        return;
-    }
-    if (k === 30063) {
-        const all = await VerdictModel.list().catch(() => []);
-        for (const v of (all || [])) {
-            if (v && ((oldId && v.publishedEventId === oldId) || (dTag && v.publishedDTag === dTag))) {
-                await VerdictModel.markPublished(v.id, signedMig.id, userPubkey, dTag || v.publishedDTag);
-            }
-        }
-        return;
-    }
-    if (k === 30064) {
-        const all = await IntegrityModel.list().catch(() => []);
-        for (const f of (all || [])) {
-            if (f && ((oldId && f.publishedEventId === oldId) || (dTag && f.publishedDTag === dTag))) {
-                await IntegrityModel.markPublished(f.id, signedMig.id, userPubkey, dTag || f.publishedDTag);
-            }
-        }
-        return;
-    }
-    if (k === 30058) {
-        const all = await listPredictions().catch(() => []);
-        for (const p of (all || [])) {
-            const pd = 'pred:' + String(p && p.id || '').slice('pred_'.length);
-            if (p && ((oldId && p.publishedEventId === oldId) || (dTag && pd === dTag))) {
-                await PredictionModel.markPublished(p.id, signedMig.id, userPubkey);
-            }
-        }
-        return;
-    }
-    if (k === 30059) {
-        const all = await listResolutions().catch(() => []);
-        for (const r of (all || [])) {
-            const rd = 'res:' + String(r && r.id || '').slice('res_'.length);
-            if (r && ((oldId && r.publishedEventId === oldId) || (dTag && rd === dTag))) {
-                await ResolutionModel.markPublished(r.id, signedMig.id, userPubkey);
-            }
-        }
-        return;
-    }
-    if ((k === 30056 || k === 30057) && oldId) {
-        const runs = await listRuns().catch(() => []);
-        for (const run of (runs || [])) {
-            for (const [eventKey, mark] of Object.entries((run && run.events) || {})) {
-                if (mark && mark.publishedEventId === oldId) {
-                    await AuditRunModel.markEventPublished(run.id, eventKey, signedMig.id, userPubkey);
-                }
-            }
-        }
-    }
 }
 
 async function sleep(ms) {
@@ -1163,7 +808,7 @@ function withCallTimeout(promise, ms, label) {
 async function sendWithRetry({
     mode, signedEvent, targetRelays, ledger, articleUrl,
     transport, rebroadcast, maxRetries, callTimeoutMs = DEFAULT_CALL_TIMEOUT_MS,
-    controller, onRetry
+    controller, onRetry, beforeSend
 }) {
     const eventBytes = estimateEventBytes(signedEvent);
     const isOversizedDrop = (errStr) => eventBytes >= OVERSIZED_NO_RETRY_BYTES
@@ -1171,6 +816,7 @@ async function sendWithRetry({
     let lastError = 'no relay confirmed';
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
         if (!(await waitIfPaused(controller))) return { status: 'cancelled' };
+        if (beforeSend) await beforeSend();
         try {
             let results;
             let confirmedOk;
@@ -1328,34 +974,43 @@ export async function executeRelayPush(plan, {
     };
     emit('Preparing…');
 
-    const emitKind0 = !!(plan && plan.publishEntityKind0);
-    const migratedPubkeys = new Set((plan && Array.isArray(plan.migratedSourcePubkeys)) ? plan.migratedSourcePubkeys : []);
-    for (const it of selected) {
-        if (it && it.migrate && it.sourcePubkey) migratedPubkeys.add(it.sourcePubkey);
+    if (plan?.targetRelays && JSON.stringify(plan.targetRelays) !== JSON.stringify(relays)) {
+        throw new Error('Push targets changed. Scan again.');
     }
-
-    // Resolve signing context lazily — needed for local models, migrated old-key
-    // events, or entitySync items.
-    const needsMigrateSign = selected.some((it) => it.bucket === 'verbatim' && it.migrate);
-    const needsLocalModels = selected.some((it) => it.bucket === 'preJournal' || it.bucket === 'unpublished');
-    const needsUserSign = needsLocalModels || needsMigrateSign;
-    const needsEntitySign = emitKind0 && selected.some((it) => (it.bucket === 'preJournal' || it.bucket === 'unpublished') && it.model === 'entity');
-    const needsSyncKey = selected.some((it) => it.bucket === 'entitySync');
-
-    let userPubkey = null;
-    if (needsUserSign) {
-        userPubkey = await activeSigner.getPublicKey();
-    }
-    if (needsEntitySign || needsSyncKey) {
-        await LocalKeyManager.init().catch(() => {});
-    }
+    const needsLocalModels = selected.some(it => it.bucket === 'preJournal' || it.bucket === 'unpublished');
+    const needsSyncKey = selected.some(it => it.bucket === 'entitySync');
+    const userPubkey = plan?.activePubkey;
+    const checkSigner = async () => {
+        try {
+            if (summary.cancelled || !userPubkey || (plan.method && await Signer.getMethod() !== plan.method) ||
+                await activeSigner.getPublicKey() !== userPubkey) throw new Error('Signing identity changed. Scan again.');
+        } catch (err) {
+            summary.cancelled = true;
+            throw err;
+        }
+    };
+    const signUserEvent = async ev => {
+        await checkSigner();
+        if ((ev.pubkey && ev.pubkey !== userPubkey) || [0, 30069].includes(ev.kind)) {
+            throw new Error('Unexpected signer or retired entity event.');
+        }
+        const unsigned = { ...ev, pubkey: userPubkey };
+        try {
+            const signed = await activeSigner.signEvent(structuredClone(unsigned), plan.method);
+            await checkSigner();
+            return signer ? await verifySignedPayload(unsigned, signed) : signed;
+        } catch (err) {
+            summary.cancelled = true;
+            throw err;
+        }
+    };
+    if (needsLocalModels || needsSyncKey) await checkSigner();
     let syncKey = null;
     let convKey = null;
     if (needsSyncKey) {
         syncKey = await resolveSyncSigningKey();
-        if (syncKey) {
-            convKey = await Crypto.nip44GetConversationKey(syncKey.privateKey, syncKey.pubkey);
-        }
+        if (!syncKey || syncKey.pubkey !== userPubkey) throw new Error('Encrypted sync requires the reviewed Local signer.');
+        convKey = await Crypto.nip44GetConversationKey(syncKey.privateKey, syncKey.pubkey);
     }
 
     // Shared context for rebuilding local models in buckets 2 & 3.
@@ -1377,14 +1032,13 @@ export async function executeRelayPush(plan, {
         for (const f of intList || []) if (f && f.id) integrityById[f.id] = f;
         buildCtx = {
             userPubkey,
-            signUserEvent: (ev) => activeSigner.signEvent(ev),
+            signUserEvent,
             entities,
             claims,
             propositions,
             verdictsById,
             integrityById,
-            canon,
-            publishEntityKind0: emitKind0
+            canon
         };
     }
 
@@ -1422,39 +1076,11 @@ export async function executeRelayPush(plan, {
 
         try {
             if (item.bucket === 'verbatim') {
-                if (item.migrate) {
-                    const unsignedMig = buildMigratedEvent(item.event, userPubkey, { migratedPubkeys });
-                    if (!unsignedMig) {
-                        summary.processed++;
-                        summary.skipped++;
-                        emit(item.label);
-                        return;
-                    }
-                    const signedMig = await activeSigner.signEvent(unsignedMig);
-                    const res = await sendWithRetry({
-                        mode: 'gate',
-                        signedEvent: signedMig,
-                        targetRelays: relays,
-                        ledger: null,
-                        articleUrl: item.articleUrl || null,
-                        transport: publishTransport,
-                        maxRetries,
-                        callTimeoutMs,
-                        controller,
-                        onRetry: () => { summary.retries++; emit(`Rate-limited, retrying ${item.label}…`); }
-                    });
-                    if (res.status === 'cancelled') { summary.cancelled = true; return; }
-                    summary.processed++;
-                    if (res.status === 'confirmed') {
-                        summary.confirmed++;
-                        await syncMigratedLocalLedger(signedMig, item.event, item.articleUrl, userPubkey).catch(() => {});
-                    } else if (res.status === 'assumed') summary.assumed++;
-                    else recordFailure(item, res.error, res.retryable, signedMig);
-                    emit(item.label);
-                    return;
+                if (item.migrate || (!plan?.includeHistorical && item.event.pubkey !== userPubkey)) {
+                    throw new Error('Cross-author migration disabled. Scan again.');
                 }
                 const res = await sendWithRetry({
-                    mode: 'verbatim',
+                    mode: 'verbatim', beforeSend: plan.includeHistorical ? null : checkSigner,
                     signedEvent: item.event,
                     targetRelays: relays,
                     rebroadcast: rebroadcastFn,
@@ -1479,10 +1105,10 @@ export async function executeRelayPush(plan, {
                     emit(item.label);
                     return;
                 }
-                const signed = await buildSignedEntitySyncItem(item, syncKey, convKey);
+                const signed = await buildSignedEntitySyncItem(item, syncKey, convKey, signUserEvent);
                 if (!signed) { summary.processed++; summary.skipped++; emit(item.label); return; }
                 const res = await sendWithRetry({
-                    mode: 'gate',
+                    mode: 'gate', beforeSend: checkSigner,
                     signedEvent: signed,
                     targetRelays: relays,
                     ledger: null,
@@ -1518,9 +1144,9 @@ export async function executeRelayPush(plan, {
             for (const entry of built.events) {
                 lastSigned = entry.signed;
                 const res = await sendWithRetry({
-                    mode: 'gate',
+                    mode: 'gate', beforeSend: checkSigner,
                     signedEvent: entry.signed,
-                    targetRelays: relays,
+                    targetRelays: entry.targets || relays,
                     ledger: entry.ledger,
                     articleUrl: entry.articleUrl,
                     transport: publishTransport,
@@ -1532,7 +1158,7 @@ export async function executeRelayPush(plan, {
                 if (res.status === 'cancelled') { summary.cancelled = true; return; }
                 if (res.status === 'confirmed') {
                     anyConfirmed = true;
-                    if (typeof built.mark === 'function') await built.mark(entry.signed, entry);
+                    if (typeof built.mark === 'function') await built.mark(entry.signed, entry, res.results);
                 } else if (res.status === 'assumed') {
                     anyAssumed = true;
                 } else {

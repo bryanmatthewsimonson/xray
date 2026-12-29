@@ -45,7 +45,7 @@ import { pdfDocumentUrl } from '../shared/pdf-detect.js';
 import { crossrefRequestFor, mapCrossrefWork } from '../shared/crossref.js';
 import { lookupPodcastIdentity } from '../shared/podcast-identity.js';
 import { buildArchiveReconstructFilters, pickReconstructedArticle, mergeRelayQueryResponses } from '../shared/context/relay-pull.js';
-import { Signer } from '../shared/signer.js';
+import { Signer, verifySignedPayload } from '../shared/signer.js';
 import { loadFlags, isEnabled } from '../shared/metadata/feature-flags.js';
 import { publishConfirmed, IDENTITY_KINDS } from '../shared/confirmed-publish.js';
 import { gatePublish } from '../shared/publish-gate.js';
@@ -619,7 +619,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             const method = await Signer.getMethod();
             if (!Signer.methodRequiresPageContext(method) || sourceTabId == null) {
                 try {
-                    return sendResponse({ ok: true, pubkey: await Signer.getPublicKey() });
+                    return sendResponse({ ok: true, method, pubkey: await Signer.getPublicKey() });
                 } catch (err) {
                     return sendResponse({ ok: false, error: tablessSignError(err) });
                 }
@@ -629,11 +629,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 if (!resp || !resp.ok) {
                     return sendResponse({ ok: false, error: (resp && resp.error) || 'Source tab refused' });
                 }
-                sendResponse({ ok: true, pubkey: resp.pubkey });
+                sendResponse({ ok: true, method, pubkey: resp.pubkey });
             } catch (err) {
                 sendResponse({ ok: false, error: 'Source tab unreachable (likely closed)' });
             }
-        })();
+        })().catch(err => sendResponse({ ok: false, error: err.message }));
         return true;
     }
 
@@ -660,12 +660,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             return false;
         }
         handleCapturePublish(id, event, {
-            reviewed: message.reviewed,
+            reviewed: message.reviewed, targets: message.targets,
             ledger: message.ledger || null,
             articleUrl: message.articleUrl || null
         }).then(
             (result) => sendResponse(result),
-            (err) => sendResponse({ ok: false, error: err && err.message })
+            (err) => sendResponse({ ok: false, stopRelease: true, error: err && err.message })
         );
         return true; // async sendResponse
     }
@@ -1749,7 +1749,7 @@ function tablessSignError(err) {
     return msg;
 }
 
-async function handleCapturePublish(id, unsignedEvent, { ledger = null, articleUrl = null, reviewed } = {}) {
+async function handleCapturePublish(id, unsignedEvent, { ledger = null, articleUrl = null, reviewed, targets } = {}) {
     await requirePublicSharing();
     // 1. Pull the source-tab id from the session-storage record the
     //    capture saved. That's where the content script + NIP-07 bridge
@@ -1781,12 +1781,28 @@ async function handleCapturePublish(id, unsignedEvent, { ledger = null, articleU
     //    façade, which raises the clear "needs a web page — switch to Local"
     //    error rather than a misleading "tab unreachable".
     const method = await Signer.getMethod();
+    if (!reviewed?.pubkey || !reviewed.relays?.length || method !== reviewed.method ||
+        (unsignedEvent.pubkey && unsignedEvent.pubkey !== reviewed.pubkey) || [0, 30069].includes(unsignedEvent.kind)) {
+        throw new Error('Signing identity changed or missing. Review publication again.');
+    }
+    unsignedEvent = { ...unsignedEvent, pubkey: reviewed.pubkey };
+    const checkReview = async () => {
+        if (await Signer.getMethod() !== reviewed.method ||
+            JSON.stringify(await Storage.relays.getWriteUrls()) !== JSON.stringify(reviewed.relays)) {
+            throw new Error('Signing method or write relays changed. Review publication again.');
+        }
+    };
+    await checkReview();
+    const relays = targets ?? reviewed.relays;
+    if (!Array.isArray(relays) || !relays.length || relays.some(url => !reviewed.relays.includes(url))) {
+        throw new Error('Invalid release destinations.');
+    }
     let signed;
     if (!Signer.methodRequiresPageContext(method) || sourceTabId == null) {
         try {
-            signed = { ok: true, event: await Signer.signEvent(unsignedEvent) };
+            signed = { ok: true, event: await Signer.signEvent(unsignedEvent, method) };
         } catch (err) {
-            return { ok: false, error: tablessSignError(err) };
+            return { ok: false, stopRelease: true, error: tablessSignError(err) };
         }
     } else {
         try {
@@ -1796,32 +1812,19 @@ async function handleCapturePublish(id, unsignedEvent, { ledger = null, articleU
             });
         } catch (err) {
             return {
-                ok: false,
+                ok: false, stopRelease: true,
                 error: 'Source tab unreachable (likely closed). Keep the article tab open while publishing, or switch Settings → Signing to Local.'
             };
         }
     }
     if (!signed || !signed.ok || !signed.event) {
-        return { ok: false, error: (signed && signed.error) || 'Signing failed' };
+        return { ok: false, stopRelease: true, error: (signed && signed.error) || 'Signing failed' };
     }
 
-    // 3. Collect the configured relay list.
-    const prefs = await new Promise((resolve) => {
-        (chrome.storage.local).get(['preferences'], (res) => {
-            const raw = res && res.preferences;
-            try { resolve(typeof raw === 'string' ? JSON.parse(raw) : (raw || {})); }
-            catch (_) { resolve({}); }
-        });
-    });
-    const relays = reviewed ? await Storage.relays.getWriteUrls()
-        : Array.isArray(prefs.default_relays) && prefs.default_relays.length > 0
-            ? prefs.default_relays
-            : ['wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.nostr.band'];
-
-    if (reviewed && (signed.event.pubkey !== reviewed.pubkey ||
-        JSON.stringify(relays) !== JSON.stringify(reviewed.relays))) {
-        return { ok: false, error: 'Signing key or write relays changed. Review publication again.' };
+    if (Signer.methodRequiresPageContext(method)) {
+        signed.event = await verifySignedPayload(unsignedEvent, signed.event);
     }
+    await checkReview();
 
     // 4. Publish through the gate (29.1): with storeFirstPublish ON
     //    the signed event journals as a 'pending' row BEFORE the relay

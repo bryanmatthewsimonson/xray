@@ -13,7 +13,7 @@ import { normalize } from '../shared/metadata/url-normalizer.js';
 import { dedupeReplaceable, replaceableKey } from '../shared/nostr-events.js';
 import { listAll } from '../shared/event-journal.js';
 import { Storage } from '../shared/storage.js';
-import { currentSigner, ask } from './publications.js';
+import { currentSigningIdentity, ask } from './publications.js';
 import { workKey } from './claim-picker.js';
 
 const tag = (event, name) => event.tags.find(t => t[0] === name)?.[1] || '';
@@ -111,8 +111,8 @@ export async function linkLocally({ a, b, assertions, relationship }) {
 
 export async function prepareConnection({ a, b, assertions, relationship }, events, now = clock()) {
     validatePair(a, b, relationship);
-    const [pubkey, relays, reads, flags, journal] = await Promise.all([
-        currentSigner(), Storage.relays.getWriteUrls(), Storage.relays.getReadUrls(), loadFlags(), listAll()
+    const [{ pubkey, method }, relays, reads, flags, journal] = await Promise.all([
+        currentSigningIdentity(), Storage.relays.getWriteUrls(), Storage.relays.getReadUrls(), loadFlags(), listAll()
     ]);
     await Promise.all([capture(a), capture(b)]);
     const confirmed = journal.filter(row => row.relays?.some(r => r.success && !r.assumed)).map(row => row.event);
@@ -136,7 +136,7 @@ export async function prepareConnection({ a, b, assertions, relationship }, even
     }
     if (!pubkey) throw new Error('Choose a Local or NSecBunker identity in Settings → Signing. NIP-07 requires a captured browser tab.');
     if (!relays.length || !reads.length) throw new Error('Enable reading and writing in Settings → Relays so X-Ray can check these publications.');
-    const plan = { pubkey, relays, reads, now, storeFirst: flags.storeFirstPublish, steps: [] };
+    const plan = { pubkey, method, relays, reads, now, storeFirst: flags.storeFirstPublish, steps: [] };
     const context = { pubkey, latest, now };
     if (!flags.assessmentPublishing) plan.blocked = 'Enable “Publish assessments & claim links to relays” in Settings → Advanced. This also enables the Reader’s batch publication of judgments.';
     const [claims, entities] = await Promise.all([ClaimModel.getAll(), EntityModel.getAll()]);
@@ -189,7 +189,7 @@ export async function publishConnection(plan, publicText, {
 }) {
     if (plan.blocked) throw new Error(plan.blocked);
     if (plan.steps.map(s => s.event.kind).join() !== '30040,30040,30055') throw new Error('Expected a claim pair.');
-    const { steps, relays, reads, storeFirst } = plan;
+    const { steps, method, relays, reads, storeFirst } = plan;
     const before = await lookup(reads, {
         authors: [...new Set(steps.map(s => s.event.pubkey))],
         kinds: [...new Set(steps.map(s => s.event.kind))], '#d': steps.map(s => tag(s.event, 'd'))
@@ -222,7 +222,7 @@ export async function publishConnection(plan, publicText, {
         const id = await Crypto.getEventHash(event);
         if (step.id && step.id !== id) throw stale();
         progress(index, 'Signing and sending…');
-        const result = await send({ type: 'xray:library:publish', id, event, relays, storeFirst });
+        const result = await send({ type: 'xray:library:publish', id, event, method, relays, storeFirst });
         if (!result?.ok) throw new Error(result?.error || 'Signing or publication failed.');
         if (!result.confirmedOk) {
             progress(index, storeFirst && result.journaled ? 'Queued · awaiting confirmation' : 'No confirmation');

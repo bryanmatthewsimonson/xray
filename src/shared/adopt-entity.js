@@ -1,9 +1,11 @@
+import { recordForSubject } from './identity-builders.js';
+import { dedupeReplaceable } from './nostr-events.js';
 // adopt-entity.js — the KS.3 adopt-on-sight flow, extracted from the
 // sidepanel (Phase 25.2b) so the Network page runs the identical
 // prompts and import semantics.
 //
 // A foreign pubkey surfaces (a feed candidate, a claim's about tag);
-// this offers it as a foreign-entity import: fetch its kind-0 for a
+// this offers it as a foreign-entity import: consult subject records and legacy profiles for a
 // name/type proposal, warn on a local name clash, and prompt —
 // adopt-as-alias (only when a same-type context entity is given),
 // adopt-separate, or cancel. Misattribution stays a deliberate act,
@@ -19,13 +21,26 @@ import { EntityModel, ENTITY_TYPES } from './entity-model.js';
 const HEX64 = /^[0-9a-f]{64}$/i;
 
 /**
- * Fetch the pubkey's newest kind-0 and propose a display name + entity
+ * Look up descriptions of the subject and propose a display name + entity
  * type for the adopt prompt. Offline-safe: falls back to the pubkey
  * prefix and the supplied default type.
  */
 export async function proposeForeignIdentity(pubkey, { query, defaultType = 'person' } = {}) {
     let name = pubkey.slice(0, 12) + '…';
     let type = defaultType;
+    try {
+        const reply = await query({ kinds: [30071], '#p': [pubkey], limit: 20 }, 5000);
+        const records = dedupeReplaceable(reply?.events || []).map(ev => recordForSubject(ev, pubkey))
+            .filter(row => row && ENTITY_TYPES.includes(row.type));
+        if (records.length) {
+            const first = records[0];
+            if (records.every(row => row.name === first.name && row.type === first.type)) {
+                return { name: first.name.slice(0, 200), type: first.type };
+            }
+            // Don't resolve a disagreement by relay ordering.
+            return { name, type };
+        }
+    } catch (_) { /* older relays may only have the profile */ }
     try {
         const resp = await query({ kinds: [0], authors: [pubkey], limit: 1 }, 5000);
         if (resp && resp.ok && resp.events && resp.events.length) {

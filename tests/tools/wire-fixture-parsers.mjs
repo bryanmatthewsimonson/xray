@@ -335,6 +335,14 @@ export const PARSERS = {
             ['entity-signed', ev.pubkey, i.entityPubkey]
         ] };
     },
+    '1-article-note': (f, ev) => {
+        const i = f.inputs;
+        return { parsed: ev.content, checks: [
+            ['content template', ev.content, `Mentioned in "${i.articleTitle}"\n\n"${i.quote}"\n\n${i.articleUrl}`],
+            ['tags', ev.tags, [['r', i.articleUrl], ['a', i.articleCoord, '', 'mention'], ['x', i.articleHash], ['p', i.entityPubkey, '', 'about'], ['quote', i.quote], ['client', 'xray']]],
+            ['publisher-signed', ev.pubkey, i.publisherPubkey]
+        ] };
+    },
     '5-deletion': (f, ev, ctx) => ({ parsed: tags(ev, 'e').map((t) => t[1]), checks: [
         ['tags = e-ids then k', ev.tags, [...f.inputs.syncEventIds.map((id) => ['e', id]), ['k', '30078']]],
         ['content literal', ev.content, ctx.DELETION_CONTENT], ['user-signed', ev.pubkey, f.inputs.userPubkey]

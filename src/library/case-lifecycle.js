@@ -58,7 +58,7 @@ async function checkCaseReferences(project, expected, root, progress) {
     if (latest?.state !== 'trash' || latest.id !== expected.id ||
         root.id !== project.id || root.name !== project.name) throw stale();
     const pubkeys = new Set(project.keys);
-    const currentKey = root.keyName && (await strict('local_keys'))[root.keyName]?.pubkey;
+    const currentKey = root.subject_pubkey || (root.keyName && (await strict('local_keys'))[root.keyName]?.pubkey);
     if (currentKey) pubkeys.add(currentKey);
     const ids = [project.id,...pubkeys];
     const referenced = () => fail('This case still has references. Keep it in Trash to preserve its history.');

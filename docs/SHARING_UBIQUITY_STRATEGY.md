@@ -1,5 +1,12 @@
 # Strategy & Long-Term Plan: Making X-Ray Data Sharing Ubiquitous on Nostr
 
+> **Implementation update, 2026-12-29.** [Single-signer publishing](ENTITY_IDENTITY_DESIGN.md)
+> preserves author-scoped retrieval for Follow Packs, Circle Sync and signed
+> event exports. Lens and graph clients can keep joining 30071 descriptions,
+> 32125 relationships and 32126 accounts by subject reference or external ID.
+> Entity profiles and key manifests are historical. Each collaborator can
+> assert their own links without taking custody of another subject's keys.
+
 > **Status:** strategy & roadmap proposal (2026-12-25) — **non-normative**
 > ([CONSTITUTION.md](CONSTITUTION.md) Art. 2). This document inspires proposals
 > and tracks execution priorities; it does not license features or amend

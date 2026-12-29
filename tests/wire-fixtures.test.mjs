@@ -189,12 +189,14 @@ test('5-deletion (verify-only): the clearRemote literal rebuilds byte-identicall
 // ---------------------------------------------------------------- 4. registered shapes
 
 test('every registered shape has exactly one signed fixture, including draft-only audit formats', () => {
-    const expected = registry.flatMap(row => Object.keys(row.emitters || row.drafts || {})
+    const expected = registry.flatMap(row => Object.keys(row.emitters || row.drafts || row.historical || {})
         .map(shape => row.kind + '-' + shape + '.json'));
+    // The entity-signed predecessor has no production builder.
+    expected.push('1-mention-note.json');
     assert.deepEqual(FILES, expected.sort());
     for (const row of NEVER_EMITTED) {
         assert.equal(row.emitters, undefined, row.name + ' cannot have production emitters');
-        if (!row.drafts) assert.ok(![...FIXTURES.values()].some(f => f.kind === row.kind));
+        if (!row.drafts && !row.historical) assert.ok(![...FIXTURES.values()].some(f => f.kind === row.kind));
     }
     const shapes1985 = [...FIXTURES.values()].filter((f) => f.kind === 1985).map((f) => f.shape).sort();
     assert.deepEqual(shapes1985, ['assessment-mirror', 'forensic-mirror', 'review-label', 'same-as', 'verdict-mirror'], 'all five X-Ray label shapes');

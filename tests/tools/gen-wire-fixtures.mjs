@@ -662,6 +662,21 @@ export const SPECS = [
             entityPubkey: TV3.pubkey, entityType: 'person', publisherPubkey: TV1.pubkey, articleTitle: 'The Story', articleUrl: ARTICLE_URL,
             articleCoord: ARTICLE_COORD, articleHash: H['article:story'], quote: 'Jane Roe runs Acme Corp.'
         },
+        // Reconstruct the retired shape exclusively in this test fixture.
+        build(i, createdAt) {
+            const event = MN.buildMentionNoteEvent({ ...i, createdAt });
+            return { ...event, pubkey: i.entityPubkey, tags: event.tags.map(t =>
+                t[0] === 'p' ? ['p', i.publisherPubkey, '', 'publisher'] : t) };
+        }
+    },
+    {
+        kind: 1, shape: 'article-note', signer: 'TV1', rebuild: 'exact',
+        builder: { module: 'src/shared/mention-notes.js', fn: 'buildMentionNoteEvent' },
+        notes: 'Publisher TV1 signs a text note about the TV3 subject.',
+        inputs: {
+            entityPubkey: TV3.pubkey, entityType: 'person', publisherPubkey: TV1.pubkey, articleTitle: 'The Story', articleUrl: ARTICLE_URL,
+            articleCoord: ARTICLE_COORD, articleHash: H['article:story'], quote: 'Jane Roe runs Acme Corp.'
+        },
         build(i, createdAt) { return MN.buildMentionNoteEvent({ ...i, createdAt }); }
     },
     {

@@ -1,3 +1,5 @@
+import { deserializeEntityFromSync, mergeSyncRecords } from './entity-sync-record.js';
+import { Signer } from './signer.js';
 // Relay-to-local sync & hydration engine (Pull).
 //
 // Fetches verified NOSTR events authored by the user's selected pubkeys
@@ -36,7 +38,7 @@ import {
 import { AuditRunModel, PredictionModel, ResolutionModel, generatePredictionId, generateResolutionId, generateAuditRunId } from './audit/audit-model.js';
 import { listRuns, listPredictions, listResolutions, saveRun } from './audit/audit-cache.js';
 import { recordPulledEvents, listEventIds } from './event-journal.js';
-import { parseOwnedKeysManifest, parseEntityRecordEvent } from './identity-builders.js';
+import { parseOwnedKeysManifest, parseEntityRecordEvent, recordForSubject } from './identity-builders.js';
 import { CASE_BRIEF_MARKER } from './corpus-publish.js';
 import { ENTITY_PAGE_MARKER } from './entity-page-publish.js';
 
@@ -718,27 +720,6 @@ function isInstallablePrivateKey(value) {
     try { Crypto.getPublicKey(hex); return true; } catch (_) { return false; }
 }
 
-function parseEntitySyncPayload(payloadJson) {
-    let parsed;
-    try { parsed = JSON.parse(payloadJson); } catch (_) { return null; }
-    if (!parsed || typeof parsed !== 'object') return null;
-    if (!parsed.id || !/^entity_[0-9a-f]{8,64}$/.test(parsed.id)) return null;
-    if (!parsed.name || typeof parsed.name !== 'string') return null;
-    if (!parsed.type || typeof parsed.type !== 'string') return null;
-    if (!parsed.keypair || typeof parsed.keypair !== 'object') return null;
-    const kp = parsed.keypair;
-    const privateKey = kp.privateKey || kp.privkey;
-    const pubkey = kp.pubkey;
-    if (!privateKey || !pubkey || !isInstallablePrivateKey(privateKey)) return null;
-    parsed.keypair = {
-        privateKey: String(privateKey).toLowerCase(),
-        pubkey: String(pubkey).toLowerCase(),
-        npub: kp.npub || null,
-        nsec: kp.nsec || null
-    };
-    return parsed;
-}
-
 async function collectDecryptionKeys() {
     const byPubkey = new Map();
     const add = (privHex) => {
@@ -793,7 +774,7 @@ async function hydrateEntitySyncBlobs(events) {
             } else {
                 plaintext = await Crypto.nip44Decrypt(ev.content, ctx.convKey);
             }
-            const rec = parseEntitySyncPayload(plaintext);
+            const rec = deserializeEntityFromSync(plaintext);
             if (!rec) { out.failed++; continue; }
             out.decrypted++;
             records.push(rec);
@@ -804,46 +785,7 @@ async function hydrateEntitySyncBlobs(events) {
     }
     if (!records.length) return out;
 
-    const planned = { ...(await EntityModel.readRecordsStrict()) };
-    const winners = [];
-    for (const rec of records) {
-        const local = planned[rec.id];
-        if (local && (local.updated || 0) >= (rec.updated || 0)) { out.unchanged++; continue; }
-        const keyName = `entity:${rec.id}`;
-        if (local && local.keyName && local.keyName !== keyName) { out.failed++; continue; }
-        const createdTs = rec.created || rec.created_at || Math.floor(Date.now() / 1000);
-        const updatedTs = rec.updated || createdTs;
-        const row = {
-            id: rec.id,
-            name: rec.name,
-            type: rec.type,
-            description: rec.description || '',
-            nip05: rec.nip05 || '',
-            canonical_id: rec.canonical_id || null,
-            keyName,
-            created: createdTs,
-            updated: updatedTs,
-            publishedAt: rec.publishedAt || null,
-            publishedEventId: rec.publishedEventId || null
-        };
-        planned[rec.id] = row;
-        winners.push({ rec, row });
-    }
-    if (!winners.length) return out;
-
-    await LocalKeyManager.upsertKeys(winners.map(({ rec, row }) => ({
-        name: row.keyName,
-        privateKey: rec.keypair.privateKey,
-        metadata: { entityId: rec.id, entityType: rec.type, entityName: rec.name, source: 'sync' },
-        created: row.created || undefined
-    })));
-    const merged = await EntityModel.mergePulledRows(winners.map(({ row }) => ({
-        row, updated: row.updated || 0
-    })));
-    out.added += merged.added;
-    out.updated += merged.updated;
-    out.unchanged += merged.unchanged;
-    return out;
+    return mergeSyncRecords(records, out);
 }
 
 function parseKind0EntityProfile(ev) {
@@ -957,33 +899,35 @@ export async function applyRelayPull(records, {
         }
     }
 
-    // 2a½. Primary-signed addressable EntityRecords (kind 30071) — canonical
-    // 1C format. When signed by the active local primary identity and the
-    // derived key matches `entityPubkey`, full owned custody is recovered
-    // automatically without needing a 30078 blob; otherwise materializes as
-    // a reference entity so claim/article p-tags still resolve cleanly.
+    // Recover the reviewed signer's records before other descriptions
+    // of the same subject. Only restore a secret for an exact legacy match.
     let entityByPubkey = await buildEntityPubkeyIndex();
-    const kind30071s = byKind.get(30071) || [];
+    const kind30071s = dedupeReplaceable(byKind.get(30071) || []);
     if (kind30071s.length > 0) {
         const primary = await Storage.primaryIdentity.get().catch(() => null);
-        const existingRecs = await EntityModel.readRecordsStrict().catch(() => ({}));
+        const active = await Signer.getPublicKey().catch(() => null);
+        kind30071s.sort((a, b) => Number(b.pubkey === active) - Number(a.pubkey === active));
+        const existingRecs = await EntityModel.readRecordsStrict();
         const ownedToInstall = [];
         const ownedRows = [];
         for (let i = 0; i < kind30071s.length; i++) {
             if (!(await waitIfPaused(controller))) { summary.cancelled = true; return summary; }
             const ev = kind30071s[i];
             const parsed = parseEntityRecordEvent(ev);
-            if (!parsed || !parsed.name) { summary.models.entities.skipped++; continue; }
-            if (existingRecs[parsed.id] || (parsed.entityPubkey && entityByPubkey.has(parsed.entityPubkey))) {
+            if (!parsed?.entityPubkey || !recordForSubject(ev, parsed.entityPubkey)) {
+                summary.models.entities.skipped++;
+                continue;
+            }
+            if (parsed.entityPubkey && entityByPubkey.has(parsed.entityPubkey)) {
                 summary.models.entities.existing++;
                 continue;
             }
             try {
                 let recoveredOwned = false;
-                if (primary && primary.privateKey && parsed.creatorPubkey === primary.pubkey) {
+                if (!existingRecs[parsed.id] && primary?.privateKey && parsed.creatorPubkey === primary.pubkey) {
                     const derivedPriv = await Crypto.deriveChildKey(primary.privateKey, ENTITY_KEY_DOMAIN, parsed.id);
                     const derivedPub = Crypto.getPublicKey(derivedPriv).toLowerCase();
-                    if (!parsed.entityPubkey || parsed.entityPubkey === derivedPub) {
+                    if (parsed.entityPubkey === derivedPub) {
                         const keyName = `entity:${parsed.id}`;
                         ownedToInstall.push({
                             name: keyName,
@@ -1020,6 +964,23 @@ export async function applyRelayPull(records, {
                         recoveredOwned = true;
                     }
                 }
+                if (!recoveredOwned && !existingRecs[parsed.id] && parsed.creatorPubkey === active &&
+                    !LocalKeyManager.getKey('entity:' + parsed.id)) {
+                    ownedRows.push({
+                        row: {
+                            id: parsed.id, name: parsed.name, type: ENTITY_TYPES.includes(parsed.type) ? parsed.type : 'person',
+                            description: parsed.description, nip05: parsed.nip05,
+                            canonical_id: parsed.canonicalId, external_ids: parsed.externalIds,
+                            origin: 'local', keyName: null, subject_pubkey: parsed.entityPubkey,
+                            created: parsed.createdAt, updated: parsed.createdAt,
+                            publishedAt: parsed.createdAt, publishedEventId: parsed.eventId
+                        },
+                        updated: parsed.createdAt
+                    });
+                    existingRecs[parsed.id] = true;
+                    entityByPubkey.set(parsed.entityPubkey, parsed.id);
+                    recoveredOwned = true;
+                }
                 if (!recoveredOwned) {
                     if (parsed.entityPubkey) {
                         const imported = await EntityModel.importForeign({
@@ -1029,7 +990,6 @@ export async function applyRelayPull(records, {
                             description: parsed.description || parsed.about || ''
                         });
                         if (imported && imported.id) {
-                            existingRecs[parsed.id] = true;
                             entityByPubkey.set(parsed.entityPubkey, imported.id);
                             summary.models.entities.added++;
                         } else {
@@ -1047,8 +1007,8 @@ export async function applyRelayPull(records, {
                 report('hydrating-entities', i + 1, kind30071s.length);
             }
         }
-        if (ownedToInstall.length > 0) {
-            await LocalKeyManager.upsertKeys(ownedToInstall);
+        if (ownedRows.length > 0) {
+            await LocalKeyManager.upsertKeys(ownedToInstall, { preserveExisting: true });
             const merged = await EntityModel.mergePulledRows(ownedRows);
             summary.models.entities.added += merged.added;
             summary.models.entities.existing += merged.unchanged;

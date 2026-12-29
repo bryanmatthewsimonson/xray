@@ -59,7 +59,7 @@
           </select>
         </label>
         <p data-summary="private">Block public publishing and rebroadcasts. Your work stays local unless you separately enable encrypted Cloud Vault sync. This does not recall past publications.</p>
-        <p data-summary="public" hidden>Allow public releases of articles, claims, cases, assessments, evidence links, findings, verdicts, entity profiles, mentions and account links.
+        <p data-summary="public" hidden>Allow public releases of articles, claims, cases, assessments, evidence links, findings, verdicts, entity descriptions, optional feed notes and account links.
           Publishing can connect identities permanently. Review the signing identity and destinations before publishing.
           Audit, extraction and follow-list sharing stay off.</p>
         <p data-summary="custom" hidden>Allow public publishing of articles, claims and cases. Keep your existing switches for optional records. Review each in Advanced before publishing.</p>
@@ -295,7 +295,7 @@
           <button class="xr-opt__btn" id="local-export-toggle">Show nsec…</button>
           <!-- Phase 24.3 — keystore-loss recovery: re-derive missing
                entity keys from the active primary identity. -->
-          <button class="xr-opt__btn" id="restore-entity-keys" title="Re-derive missing entity keys from the active primary identity (derived-era entities recover their original pubkey)">Restore entity keys</button>
+          <button class="xr-opt__btn" id="restore-entity-keys" title="Re-derive missing entity keys from the active primary identity (derived-era entities recover their original pubkey)">Restore legacy entity keys</button>
         </div>
         <div class="xr-opt__field" id="identity-new-row" style="display:none; margin-top:8px">
           <span class="xr-opt__label">Label for the new identity (e.g. "Epistack")</span>
@@ -328,13 +328,9 @@
         <span class="xr-opt__status" id="local-status"></span>
         <div id="local-vault-detected" class="xr-opt__banner" style="display:none; margin-top:10px" aria-live="polite"></div>
         <p class="xr-opt__hint" style="margin-top:10px">
-          This is the single root identity for your archive: your captures,
-          primary-signed entity records (<code>kind 30071</code>), encrypted
-          entity sync (<code>kind 30078</code>), and NIP-65 relay lists
-          (<code>kind 10002</code>) all sign with this key. Any legacy
-          <code>xray:user</code> sync key is still read on pull for backward
-          compatibility. The portal's npub box is a read-only viewer for
-          <em>other</em> archives, not an identity.
+          Local signing uses this identity for your releases and encrypted
+          backups. X-Ray can still read old entity and sync keys for recovery.
+          Switching profiles keeps existing records and signatures intact.
         </p>
       </div>
 
@@ -349,17 +345,10 @@
           if you don't have a NIP-07 provider yet.
         </p>
         <p class="xr-opt__hint">
-          <strong>What NIP-07 covers:</strong> your own publishes
-          (articles, claims, judgments) from a captured page, signed by
-          your provider so the nsec never enters X-Ray. It cannot sign
-          from X-Ray's own pages (Archive, Network) or for tabless
-          captures (PDF, EPUB, transcript imports) — those need Local.
-          <strong>Entities still need a local primary identity</strong>
-          as their root: entity keys derive from it (that is what makes
-          a lost keystore recoverable), and creating an entity without
-          one is refused rather than minting an unrecoverable key. The
-          local primary can sit alongside NIP-07 — it roots your
-          entities; your provider signs your publishes.
+          Your provider signs the entire release from a captured web page,
+          including entity descriptions. Keep that tab open. For tabless
+          captures or publishing from the Archive, choose Local or NSecBunker.
+          Private drafting needs no signing key.
         </p>
       </div>
 
@@ -375,12 +364,10 @@
         </div>
       </div>
 
-      <label class="xr-opt__field xr-opt__field--inline" style="margin-top:12px">
-        <input type="checkbox" id="pref-publish-entity-kind0" />
-        <span>Also publish legacy per-entity <code>kind 0</code> profiles (for open public relays)</span>
-      </label>
-      <p class="xr-opt__hint" style="margin-top:-6px">
-        Entities always publish as primary-signed addressable records (<code>kind 30071</code>) so single-pubkey private relays accept them. Enable this only if you also want standalone synthetic <code>kind 0</code> profiles published under each entity's own keypair.
+      <p class="xr-opt__hint">
+        Your selected signer authors all new public records. Entities have
+        stable public references. X-Ray keeps old keys and signed records for
+        recovery. Encrypted sync and Cloud Vault writes require Local signing.
       </p>
 
       <div class="xr-opt__actions">
@@ -620,7 +607,7 @@
         <strong>publicly visible to anyone with relay access</strong>. A
         finding names a <em>structure</em>, not a verdict; it labels the
         subject's pubkey, so it only publishes for a subject you've tagged
-        as a keyed entity. Local capture always works regardless.
+        as an entity. Local capture always works regardless.
       </p>
 
       <hr />
@@ -639,7 +626,7 @@
         <strong>publicly visible to anyone with relay access</strong>. A
         verdict attaches to a <em>proposition, never a person</em>; an
         integrity finding labels the subject's pubkey, so it only publishes
-        for a subject tagged as a keyed entity, and only once every claim
+        for a subject tagged as an entity, and only once every claim
         it references is itself published. Local adjudication (the reader's
         🏛 flow) always works regardless.
       </p>
@@ -648,22 +635,14 @@
       <h3 class="xr-opt__subhead">Entity corpus</h3>
       <label class="xr-opt__field xr-opt__field--inline">
         <input type="checkbox" id="pref-entity-corpus-publishing" />
-        <span>Publish entity profiles &amp; mention notes (kind 0 + kind-1 notes)</span>
+        <span>Include entity descriptions and offer a feed note</span>
       </label>
       <p class="xr-opt__hint" style="margin-top:-8px">
-        Off by default. When on, the reader's Publish batch emits each
-        tagged entity's kind-0 profile (an honestly-labeled research
-        record: maintainer line, type, aliases) and one <strong>kind-1
-        mention note per tagged entity</strong> ("Mentioned in
-        &lt;article&gt;", with the verbatim mention quote) so following an
-        entity's npub in any NOSTR client surfaces its corpus — capped at
-        10 per article, never re-sent for the same article version.
-        <strong>These are signed by the entity's own keys and publicly
-        visible to anyone with relay access; once relayed they are
-        irrevocable in practice</strong> — NIP-09 deletion requests are
-        best-effort only and many relays ignore them. Re-publishes happen
-        automatically only when a profile's content actually changed.
-        Local dossiers always work regardless.
+        Public releases include referenced local entities as kind 30071 records.
+        Enable this to include aliases and a maintainer line, and to republish
+        individual records from their dossier. The Reader offers one optional
+        post on your feed for each article edition. You decide at review.
+        Subject references may connect publications across signing identities.
       </p>
 
       <hr />

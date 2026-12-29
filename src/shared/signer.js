@@ -12,7 +12,8 @@
 // `xray:sign` message — see [content/index.js].
 
 import { Storage } from './storage.js';
-import { Crypto } from './crypto.js';
+import { getSigningMethod, signLocalEvent, verifySignedPayload } from './local-signer.js';
+export { requireLocalSigner, verifySignedPayload } from './local-signer.js';
 import { NSecBunkerClient } from './nsecbunker-client.js';
 
 let _nip07Client = null;
@@ -31,11 +32,7 @@ export const Signer = {
     if (signRequestForwarder) _signRequestForwarder = signRequestForwarder;
   },
 
-  getMethod: async () => {
-    const prefs = await Storage.get('preferences', {});
-    const m = prefs && prefs.signing_method;
-    return m === 'nip07' || m === 'nsecbunker' ? m : 'local';
-  },
+  getMethod: getSigningMethod,
 
   /**
    * Does this signing method need an actual web page — a NIP-07
@@ -104,11 +101,7 @@ export const Signer = {
       return await _nip07Client.getPublicKey();
     }
     if (method === 'nsecbunker') {
-      const prefs = await Storage.get('preferences', {});
-      const url = prefs && prefs.nsecbunker_url;
-      if (!_bunkerClient.connected) {
-        await _bunkerClient.connect(url);
-      }
+      await ensureBunkerConnection();
       if (typeof _bunkerClient.getPublicKey === 'function') {
         return await _bunkerClient.getPublicKey();
       }
@@ -118,49 +111,18 @@ export const Signer = {
   },
 
   /** Sign an unsigned NOSTR event. Returns the signed event. */
-  signEvent: async (event) => {
+  signEvent: async (event, expectedMethod = null) => {
     const method = await Signer.getMethod();
-
-    if (method === 'local') {
-      const id = await Storage.primaryIdentity.get();
-      if (!id || !id.privateKey) {
-        throw new Error('No local identity. Generate or import a key in Settings → Signing.');
-      }
-      const evt = { ...event, pubkey: event.pubkey || id.pubkey };
-      return await Crypto.signEvent(evt, id.privateKey);
-    }
-
-    if (method === 'nip07') {
-      if (_nip07Client) {
-        return await _nip07Client.signEvent(event);
-      }
-      if (_signRequestForwarder) {
-        return await _signRequestForwarder({ type: 'xray:sign', event });
-      }
-      throw new Error(
-        'NIP-07 signing works only from a captured web page (the signer '
-        + 'extension lives in the tab). Publish this from the reader after a '
-        + 'capture, or switch Settings → Signing to Local.');
-    }
-
-    if (method === 'nsecbunker') {
-      const prefs = await Storage.get('preferences', {});
-      const url = prefs && prefs.nsecbunker_url;
-      if (!_bunkerClient.connected) {
-        await _bunkerClient.connect(url);
-      }
-      // Existing signature: signEvent(event, publicationId). Pass null
-      // since the user's primary identity has no publicationId.
-      return await _bunkerClient.signEvent(event, null);
-    }
-
-    throw new Error('Unknown signing method: ' + method);
+    if (expectedMethod && expectedMethod !== method) throw new Error('Signing method changed. Review publication again.');
+    if ([0, 30069].includes(event.kind)) throw new Error('Legacy entity signatures are disabled.');
+    const pubkey = event.pubkey || await Signer.getPublicKey();
+    const unsigned = { ...event, pubkey };
+    if (method === 'local') return signLocalEvent(unsigned);
+    const signed = await signUsing(method, structuredClone(unsigned));
+    if (await Signer.getMethod() !== method) throw new Error('Signing method changed. Review publication again.');
+    return verifySignedPayload(unsigned, signed);
   },
 
-  /**
-   * True when the user can sign right now without further setup. Cheap —
-   * does not connect to NSecBunker; for that, run a Test connection.
-   */
   isReady: async () => {
     const method = await Signer.getMethod();
     if (method === 'local') {
@@ -187,3 +149,37 @@ export const Signer = {
   // by the content script, still read by options/index.js, still in
   // WORKSPACE_KEEP_KEYS.
 };
+
+async function ensureBunkerConnection() {
+  const { nsecbunker_url: url } = await Storage.getStrict('preferences', {});
+  if (_bunkerClient.url && _bunkerClient.url !== url) {
+    _bunkerClient.disconnect();
+    _bunkerClient.url = null;
+    throw new Error('NSecBunker endpoint changed. Review signing settings and try again.');
+  }
+  if (!_bunkerClient.connected) await _bunkerClient.connect(url);
+}
+
+async function signUsing(method, event) {
+  if (method === 'nip07') {
+    if (_nip07Client) {
+      return await _nip07Client.signEvent(event);
+    }
+    if (_signRequestForwarder) {
+      return await _signRequestForwarder({ type: 'xray:sign', event });
+    }
+    throw new Error(
+      'NIP-07 signing works only from a captured web page (the signer '
+      + 'extension lives in the tab). Publish this from the reader after a '
+      + 'capture, or switch Settings → Signing to Local.');
+  }
+
+  if (method === 'nsecbunker') {
+    await ensureBunkerConnection();
+    // Existing signature: signEvent(event, publicationId). Pass null
+    // since the user's primary identity has no publicationId.
+    return await _bunkerClient.signEvent(event, null);
+  }
+
+  throw new Error('Unknown signing method: ' + method);
+}

@@ -18,7 +18,7 @@ test('E5: the two §4.4 relay filters are the wire contract, pinned', () => {
         authors: [P], kinds: [0, 1], limit: 200
     }, 'the entity\'s own voice: profile + mention notes');
     assert.deepEqual(ABOUT_FILTER(P), {
-        '#p': [P], kinds: [30023, 30040, 30054, 30062, 30063, 32125], limit: 300
+        '#p': [P], kinds: [1, 30023, 30040, 30054, 30062, 30063, 30071, 32125], limit: 300
     }, 'what the network says about it');
 });
 

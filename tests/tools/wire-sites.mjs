@@ -88,24 +88,25 @@ export function scanSites(files = sources()) {
     return { sites, calls, references, constants };
 }
 
-// The first two objects are local views. The other three copy a kind from
+// The first two objects are local views. The other two copy a kind from
 // an existing event. Pin the exact sites so a new builder still fails.
 export const localObjects = [
     [3, 'src/shared/network-trust.js#synthesizeContactList'],
     [30040, 'src/shared/claim-ref.js#parseClaimCoord'],
     ['kind', 'src/background/compare-handlers.js#publishReviewed'],
-    ['event.kind', 'src/content/nip07-client.js#signEvent'],
-    ['oldEvent.kind', 'src/shared/relay-sync-push.js#buildMigratedEvent']
+    ['event.kind', 'src/content/nip07-client.js#signEvent']
 ];
 
 export function checkSites(rows, { sites, calls, references }, local = localObjects) {
     const expected = [...local];
     for (const row of rows) {
         // Multiple fixture shapes can use the same builder (30055).
-        for (const site of new Set(Object.values(row.emitters || row.drafts || {}))) {
+        for (const site of new Set(Object.values(row.emitters || row.drafts || row.historical || {}))) {
             const symbol = site.split('#')[1];
             expected.push([row.kind, site]);
-            if (row.drafts) {
+            if (row.historical) {
+                assert.ok(!calls.has(site), 'retired builder used in src/ — ' + site);
+            } else if (row.drafts) {
                 assert.ok(!references.has(symbol) && !calls.has(site), 'reserved builder used in src/ — ' + site);
             } else {
                 assert.ok(calls.has(site), 'missing production call for ' + site);

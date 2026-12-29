@@ -10,7 +10,7 @@ import { gatePublish } from '../shared/publish-gate.js';
 
 // One explicitly reviewed event. Never run the Reader's batch publisher
 // or substitute default relays if the user has disabled writing.
-export async function publishReviewed({ event, id, relays, storeFirst }, publish) {
+export async function publishReviewed({ event, id, method, relays, storeFirst }, publish) {
     const { kind, pubkey, content, tags, created_at } = event;
     const unsigned = { kind, pubkey, content, tags, created_at };
     const tag = key => tags.find(t => t[0] === key)?.[1];
@@ -26,14 +26,14 @@ export async function publishReviewed({ event, id, relays, storeFirst }, publish
         const flags = await loadFlags();
         if (identity) await requirePublicSharing();
         else if (!flags.assessmentPublishing) throw new Error('Claim publishing is disabled.');
-        if (flags.storeFirstPublish !== storeFirst || !relays?.length ||
+        if (flags.storeFirstPublish !== storeFirst || !relays?.length || await Signer.getMethod() !== method ||
             JSON.stringify(await Storage.relays.getWriteUrls()) !== JSON.stringify(relays) ||
             await Signer.getPublicKey() !== pubkey) {
             throw new Error('Publishing settings changed. Review the connection again.');
         }
     }
     await checkSettings();
-    const signed = await Signer.signEvent(structuredClone(unsigned));
+    const signed = await Signer.signEvent(structuredClone(unsigned), method);
     const signedEvent = { ...unsigned, id, sig: signed?.sig };
     if (signed?.id !== id || !await Crypto.verifySignature(signedEvent)) {
         throw new Error('The signature does not match the reviewed event.');

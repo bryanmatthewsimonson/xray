@@ -8,7 +8,7 @@ globalThis.chrome = {
         id: 'test', getURL: path => 'chrome-extension://test/' + path,
         async sendMessage(message) {
             assert.equal(message.type, 'xray:capture:getPubkey');
-            return { ok: true, pubkey: (await Storage.primaryIdentity.get()).pubkey };
+            return { ok: true, method: 'local', pubkey: (await Storage.primaryIdentity.get()).pubkey };
         }
     },
     storage: { local: {
@@ -140,9 +140,11 @@ test('review and worker enforce settings, event digest, active author, write rel
     await flags(false);
     const plan = await prepareConnection(input, []);
     await assert.rejects(run(plan), /Enable/);
-    const msg = { ...plan.steps[0], relays: [relay], storeFirst: false };
+    const msg = { ...plan.steps[0], method: plan.method, relays: [relay], storeFirst: false };
     await assert.rejects(send(msg), /disabled/);
     await flags(true);
+    assert.equal(plan.method, 'local');
+    await assert.rejects(send({ ...msg, method: 'nsecbunker' }), /settings changed/);
     await assert.rejects(send({ ...msg, relays: ['wss://other.test'] }), /settings changed/);
     await assert.rejects(send({ ...msg, event: { ...msg.event, content: 'modified' } }), /Invalid comparison/);
     await Storage.primaryIdentity.generate();

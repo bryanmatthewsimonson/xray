@@ -141,13 +141,13 @@ test('Signer routes nip07 calls to injected client', async () => {
     const calls = [];
     const fakeNip07 = {
         probe: async () => true,
-        getPublicKey: async () => { calls.push('getPublicKey'); return 'a'.repeat(64); },
-        signEvent: async (e) => { calls.push('signEvent'); return { ...e, id: 'x', sig: 'y' }; }
+        getPublicKey: async () => { calls.push('getPublicKey'); return Crypto.getPublicKey('a'.repeat(64)); },
+        signEvent: async (e) => { calls.push('signEvent'); return Crypto.signEvent(e, 'a'.repeat(64)); }
     };
     Signer.configure({ nip07Client: fakeNip07 });
-    assert.equal(await Signer.getPublicKey(), 'a'.repeat(64));
-    const signed = await Signer.signEvent({ kind: 1 });
-    assert.equal(signed.id, 'x');
+    assert.equal(await Signer.getPublicKey(), Crypto.getPublicKey('a'.repeat(64)));
+    const signed = await Signer.signEvent({ kind: 1, created_at: 100, tags: [], content: 'test', pubkey: Crypto.getPublicKey('a'.repeat(64)) });
+    assert.ok(await Crypto.verifySignature(signed));
     assert.deepEqual(calls, ['getPublicKey', 'signEvent']);
 });
 
@@ -163,13 +163,13 @@ test('Signer routes nsecbunker calls to injected client', async () => {
     const fakeBunker = {
         connected: true,
         connect: async (url) => { calls.push(['connect', url]); fakeBunker.connected = true; },
-        getPublicKey: async () => { calls.push('getPublicKey'); return 'b'.repeat(64); },
-        signEvent: async (e, pubId) => { calls.push(['signEvent', pubId]); return { ...e, id: 'b', sig: 'c' }; }
+        getPublicKey: async () => { calls.push('getPublicKey'); return Crypto.getPublicKey('b'.repeat(64)); },
+        signEvent: async (e, pubId) => { calls.push(['signEvent', pubId]); return Crypto.signEvent(e, 'b'.repeat(64)); }
     };
     Signer.configure({ nsecBunkerClient: fakeBunker });
-    assert.equal(await Signer.getPublicKey(), 'b'.repeat(64));
-    const signed = await Signer.signEvent({ kind: 1 });
-    assert.equal(signed.id, 'b');
+    assert.equal(await Signer.getPublicKey(), Crypto.getPublicKey('b'.repeat(64)));
+    const signed = await Signer.signEvent({ kind: 1, created_at: 100, tags: [], content: 'test', pubkey: Crypto.getPublicKey('b'.repeat(64)) });
+    assert.ok(await Crypto.verifySignature(signed));
 });
 
 test('methodRequiresPageContext: only nip07 needs a web page', () => {
@@ -211,4 +211,32 @@ test('relays.set persists structured shape and syncs default_relays', async () =
     assert.deepEqual(prefs.default_relays, ['wss://a.example']);
     const got = await Storage.relays.get();
     assert.equal(got.relays.length, 3);
+});
+
+test('no fallback to local or legacy entity signing and no changed remote payload', async () => {
+    resetStorage();
+    const id = await Storage.primaryIdentity.generate();
+    const secret = Crypto.generatePrivateKey();
+    const event = { kind: 30071, pubkey: Crypto.getPublicKey(secret), tags: [], content: 'reviewed', created_at: 100 };
+    await Storage.set('preferences', { signing_method: 'nip07', publish_entity_kind0: true });
+    const { requireLocalSigner } = await import('../src/shared/signer.js');
+    await assert.rejects(requireLocalSigner(id.pubkey), /unavailable/);
+    for (const kind of [0, 30069]) await assert.rejects(Signer.signEvent({ ...event, kind }), /disabled/);
+    await assert.rejects(Signer.signEvent(event, 'local'), /method changed/);
+    for (const signEvent of [
+        async e => Crypto.signEvent({ ...e, pubkey: id.pubkey }, id.privateKey),
+        async e => Crypto.signEvent({ ...e, content: 'changed' }, secret),
+        async e => ({ ...await Crypto.signEvent(e, secret), sig: '0'.repeat(128) })
+    ]) {
+        Signer.configure({ nip07Client: { signEvent } });
+        await assert.rejects(Signer.signEvent(event, 'nip07'), /does not match/);
+    }
+    Signer.configure({ nip07Client: { signEvent: async e => {
+        await Storage.set('preferences', { signing_method: 'local' });
+        return Crypto.signEvent(e, secret);
+    } } });
+    await assert.rejects(Signer.signEvent(event, 'nip07'), /method changed/);
+    assert.equal((await Storage.primaryIdentity.get()).pubkey, id.pubkey);
+    await Storage.set('preferences', { signing_method: 'broken' });
+    await assert.rejects(Signer.signEvent(event), /Invalid signing/);
 });

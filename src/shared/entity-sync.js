@@ -41,7 +41,9 @@ import { Utils } from './utils.js';
 import { EventBuilder } from './event-builder.js';
 import { NostrClient } from './nostr-client.js';
 import { EntityModel } from './entity-model.js';
-import { LocalKeyManager } from './local-key-manager.js';
+import { requireLocalSigner, signLocalEvent } from './local-signer.js';
+import { serializeEntityForSync, deserializeEntityFromSync, mergeSyncRecords, syncAddress } from './entity-sync-record.js';
+export { serializeEntityForSync, deserializeEntityFromSync };
 import { publishConfirmed } from './confirmed-publish.js';
 import { gatePublish } from './publish-gate.js';
 
@@ -52,7 +54,6 @@ import { gatePublish } from './publish-gate.js';
 // land in the same origin-shared IndexedDB either way.
 const directTransport = (relays, event) => NostrClient.publishToRelays(relays, event);
 
-const SCHEMA_VERSION = 1;
 // NIP-32 L/l namespace for our sync events. Writes use the current label;
 // reads also accept the legacy `nac/entity-sync` so entities synced before
 // the rename still pull. (The write label lives in
@@ -82,88 +83,14 @@ async function selfConversationKey(userPrivkeyHex) {
 // Serialization
 // ------------------------------------------------------------------
 
-/**
- * Pack an entity (merged form, with keypair) into the JSON payload we
- * encrypt into the kind-30078 content. Includes schemaVersion so we
- * can evolve the format without breaking pulls from older senders.
- */
-export function serializeEntityForSync(entity) {
-    if (!entity || !entity.id) throw new Error('serializeEntityForSync: missing entity.id');
-    if (!entity.keypair || !entity.keypair.privateKey) {
-        throw new Error('serializeEntityForSync: entity is missing a local keypair — cannot sync an entity we don\'t own the keys for');
-    }
-    return JSON.stringify({
-        schemaVersion:     SCHEMA_VERSION,
-        id:                entity.id,
-        name:              entity.name,
-        type:              entity.type,
-        description:       entity.description || '',
-        nip05:             entity.nip05       || '',
-        canonical_id:      entity.canonical_id || null,
-        created:           entity.created || Math.floor(Date.now() / 1000),
-        updated:           entity.updated || Math.floor(Date.now() / 1000),
-        publishedAt:       entity.publishedAt || null,
-        publishedEventId:  entity.publishedEventId || null,
-        keypair: {
-            privateKey: entity.keypair.privateKey,
-            pubkey:     entity.keypair.pubkey,
-            npub:       entity.keypair.npub,
-            nsec:       entity.keypair.nsec
-        }
-    });
-}
-
-/**
- * Inverse of serializeEntityForSync. Does minimal validation — enough
- * to reject obvious garbage. Bad records don't throw; they return null
- * so the pull loop can count-and-continue.
- *
- * Compat notes: the userscript that originally pushed many of these
- * events uses different field names than X-Ray. We normalize on
- * input so the rest of the pull loop only sees X-Ray's canonical
- * shape. Differences observed in userscript-pushed payloads:
- *   - `keypair.privkey` instead of `keypair.privateKey`
- *   - `entity_<64-hex>` ids instead of `entity_<16-hex>`
- *   - missing `npub` / `nsec` (we recompute if absent)
- */
-export function deserializeEntityFromSync(payloadJson) {
-    let parsed;
-    try { parsed = JSON.parse(payloadJson); }
-    catch (_) { return null; }
-    if (!parsed || typeof parsed !== 'object') return null;
-    if (!parsed.id || !/^entity_[0-9a-f]{8,64}$/.test(parsed.id)) return null;
-    if (!parsed.name || typeof parsed.name !== 'string') return null;
-    if (!parsed.type || typeof parsed.type !== 'string') return null;
-    if (!parsed.keypair || typeof parsed.keypair !== 'object') return null;
-
-    // Normalize keypair field names: userscript uses `privkey`, X-Ray
-    // uses `privateKey`. Accept either; emit the canonical name.
-    const kp = parsed.keypair;
-    const privateKey = kp.privateKey || kp.privkey;
-    const pubkey     = kp.pubkey;
-    if (!privateKey || !pubkey) return null;
-    parsed.keypair = {
-        privateKey,
-        pubkey,
-        npub: kp.npub || null,
-        nsec: kp.nsec || null
-    };
-    return parsed;
-}
-
 // ------------------------------------------------------------------
 // Push / Pull
 // ------------------------------------------------------------------
 
 /**
  * Build + sign + publish one kind-30078 per entity in the local
- * registry. Caller supplies the user's private key (as hex) so we
- * can both derive the conversation key AND sign the events. Returns
- * per-entity publish results.
- *
- * Only entities with a local keypair get pushed — remote-pulled
- * entities that we don't own the keys for are skipped (nothing to
- * encrypt, nothing to sign, nothing new to say).
+ * registry. The supplied key must match the configured Local signer.
+ * Foreign and unresolved rows are excluded.
  *
  * @param {{ userPrivkey: string, relays: string[] }} opts
  * @returns {Promise<{ pushed, skipped, failed, perEntity }>}
@@ -173,6 +100,7 @@ export async function pushEntities({ userPrivkey, relays }) {
         throw new Error('push: no relays');
     }
     const userPubkey = Crypto.getPublicKey(userPrivkey);
+    await requireLocalSigner(userPubkey);
     const convKey = await selfConversationKey(userPrivkey);
 
     const all = await EntityModel.getAll();
@@ -180,15 +108,15 @@ export async function pushEntities({ userPrivkey, relays }) {
 
     for (const entity of Object.values(all)) {
         try {
-            if (!entity.keypair || !entity.keypair.privateKey) {
+            if (EntityModel.isForeign(entity) || !entity.keypair?.pubkey) {
                 out.skipped++;
                 out.perEntity.push({ id: entity.id, ok: false, reason: 'no local keypair' });
                 continue;
             }
             const payload = serializeEntityForSync(entity);
             const ct      = await Crypto.nip44Encrypt(payload, convKey);
-            const unsigned = EventBuilder.buildEntitySyncEvent(entity.id, ct, entity.type, userPubkey);
-            const signed   = await Crypto.signEvent(unsigned, userPrivkey);
+            const unsigned = EventBuilder.buildEntitySyncEvent(syncAddress(entity), ct, entity.type, userPubkey);
+            const signed   = await signLocalEvent(unsigned);
             // legacyJournalOnSuccess: this site journaled on success
             // before 29.1 — flag-off keeps that exact behavior; the
             // sync payload replaces in place on the relay, so there is
@@ -298,12 +226,7 @@ export async function pullEntities({ userPrivkey, relays, timeoutMs = 8000 }) {
                 plaintext = await Crypto.nip44Decrypt(event.content, convKey);
             }
             const record = deserializeEntityFromSync(plaintext);
-            // A key the keystore cannot install is as unusable as a
-            // missing one — count it with the other rejects. That
-            // includes 64 hex that is no secp256k1 scalar (0, or >= the
-            // curve order): upsertKeys would refuse the WHOLE batch.
-            if (!record || !isInstallablePrivateKey(record.keypair.privateKey)) { out.malformed++; continue; }
-            record.keypair.privateKey = String(record.keypair.privateKey).toLowerCase();
+            if (!record) { out.malformed++; continue; }
             records.push(record);
         } catch (err) {
             out.failed++;
@@ -311,80 +234,7 @@ export async function pullEntities({ userPrivkey, relays, timeoutMs = 8000 }) {
         }
     }
 
-    // Phase 2 — plan against a fresh registry read: which records win
-    // (last-write-wins by payload.updated; a later duplicate is judged
-    // against the earlier winner, as the old single loop did) and the
-    // key name each installs. That name is ALWAYS `entity:<the pulled
-    // record's own id>`: a stored record whose keyName says anything
-    // else (the reserved `xray:user` sync slot, another entity's slot)
-    // is refused — a pull never overwrites a key it does not own.
-    const planned = { ...(await EntityModel.readRecordsStrict()) };
-    const winners = [];
-    for (const record of records) {
-        const local = planned[record.id];
-        if (local && (local.updated || 0) >= (record.updated || 0)) {
-            out.unchanged++;
-            continue;
-        }
-        const keyName = `entity:${record.id}`;
-        if (local && local.keyName && local.keyName !== keyName) {
-            out.malformed++;
-            Utils.error('pull: entity', record.id, 'has a stored keyName other than its own entity:<id> slot — refused, no key installed');
-            continue;
-        }
-        // The entity row, without the keypair (LocalKeyManager owns that).
-        const row = {
-            id:                record.id,
-            name:              record.name,
-            type:              record.type,
-            description:       record.description || '',
-            nip05:             record.nip05 || '',
-            canonical_id:      record.canonical_id || null,
-            keyName,
-            created:           record.created          || Math.floor(Date.now() / 1000),
-            updated:           record.updated          || Math.floor(Date.now() / 1000),
-            publishedAt:       record.publishedAt      || null,
-            publishedEventId:  record.publishedEventId || null
-        };
-        planned[record.id] = row;
-        winners.push({ record, row });
-    }
-    if (winners.length === 0) return out;
-
-    // Phase 3 — KEYS FIRST, in one locked read-modify-write (every key
-    // other pages hold stays). The fresher record's key REPLACES any
-    // key under its name — upsertKeys is the keystore's explicit
-    // overwrite path; later entries win, as the loop order did. If it
-    // fails, no record is written: a record must never point at a key
-    // that is not there.
-    try {
-        await LocalKeyManager.upsertKeys(winners.map(({ record, row }) => ({
-            name:       row.keyName,
-            privateKey: record.keypair.privateKey,
-            metadata:   { entityId: record.id, entityType: record.type, entityName: record.name, source: 'sync' },
-            created:    record.created || undefined
-        })));
-    } catch (err) {
-        out.failed += winners.length;
-        Utils.error('pull: installing pulled keys failed — no entity records written', err);
-        return out;
-    }
-
-    // Phase 4 — the records, merged into a FRESH registry read (the key
-    // write above waited on the lock), strict, under the registry lock
-    // (mergePulledRows). A record another page made at least as fresh
-    // meanwhile stays; its key was already replaced above, which for a
-    // derived key is the same key.
-    const merged = await EntityModel.mergePulledRows(winners.map(({ record, row }) => ({ row, updated: record.updated || 0 })));
-    for (const k of ['added', 'updated', 'unchanged']) out[k] += merged[k];
-    return out;
-}
-
-// 64 hex that secp256k1 accepts as a private key (0 < k < n).
-function isInstallablePrivateKey(value) {
-    const hex = String(value || '').toLowerCase();
-    if (!/^[0-9a-f]{64}$/.test(hex)) return false;
-    try { Crypto.getPublicKey(hex); return true; } catch (_) { return false; }
+    return mergeSyncRecords(records, out);
 }
 
 /**
@@ -400,8 +250,9 @@ export async function pushRelayList({ userPrivkey, relays }) {
         throw new Error('pushRelayList: no relays');
     }
     const userPubkey = Crypto.getPublicKey(userPrivkey);
+    await requireLocalSigner(userPubkey);
     const unsigned = EventBuilder.buildRelayListEvent(relays, userPubkey);
-    const signed = await Crypto.signEvent(unsigned, userPrivkey);
+    const signed = await signLocalEvent(unsigned);
     // Identity kind (KS.7 / Phase 25.5): the relay list is how other
     // clients discover where to reach this pubkey — require a relay
     // CONFIRMATION and retry an assumed-only round once. The
@@ -496,6 +347,7 @@ export function normalizeRelayUrl(url) {
 export async function clearRemote({ userPrivkey, relays }) {
     if (!Array.isArray(relays) || relays.length === 0) throw new Error('clear: no relays');
     const userPubkey = Crypto.getPublicKey(userPrivkey);
+    await requireLocalSigner(userPubkey);
 
     // Query our own kind-30078 events to find the ids to delete.
     const { events } = await NostrClient.queryRelays(
@@ -523,7 +375,7 @@ export async function clearRemote({ userPrivkey, relays }) {
             content: 'X-Ray entity sync — clear remote'
         };
         try {
-            const signed = await Crypto.signEvent(unsigned, userPrivkey);
+            const signed = await signLocalEvent(unsigned);
             // Never journaled before 29.1 — legacyJournalOnSuccess
             // stays false so flag-off is exactly the old behavior;
             // with storeFirstPublish on, even these kind-5 deletes

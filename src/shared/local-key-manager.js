@@ -325,16 +325,10 @@ export const LocalKeyManager = {
     },
 
     /**
-     * The EXPLICIT overwrite path: install each `{ name, privateKey,
-     * metadata?, created? }`, REPLACING whatever key that name holds.
-     * Only for callers whose job is to overwrite — the entity-sync pull
-     * (a fresher pulled record's key wins for its name) and the side
-     * panel's `xray:user` reinstall. Every other name in storage is
-     * kept. pubkey/npub/nsec are derived from the private key, never
-     * taken from the caller. Every entry is validated before anything
-     * is written: one bad entry writes nothing.
+     * Install a validated batch. Both recovery paths set preserveExisting
+     * so a differing private key aborts the batch before any write.
      */
-    upsertKeys: async (entries) => {
+    upsertKeys: async (entries, { preserveExisting = false } = {}) => {
         const list = Array.isArray(entries) ? entries : [];
         const built = list.map((e) => {
             const hex = String((e && e.privateKey) || '').toLowerCase();
@@ -344,7 +338,15 @@ export const LocalKeyManager = {
         });
         if (built.length === 0) return [];
         return mutate((stored) => {
-            for (const keyData of built) stored[keyData.name] = keyData;
+            for (const keyData of built) {
+                if (preserveExisting && stored[keyData.name]) {
+                    if (stored[keyData.name].privateKey !== keyData.privateKey) {
+                        throw new Error('Key conflict. No stored keys were replaced.');
+                    }
+                    continue;
+                }
+                stored[keyData.name] = keyData;
+            }
             Utils.log('Upserted local keys:', built.map((k) => k.name).join(', '));
             return { write: true, result: built };
         });

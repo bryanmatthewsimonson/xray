@@ -1,32 +1,6 @@
-// Entity model — Phase 4 of the v4.2 parity push (issue #15).
-//
-// An "entity" is a real-world thing the user cares about: a person,
-// an organization, a place, or a thing (product, concept, artifact).
-// Each entity gets:
-//
-//   - a stable id          (sha256 of type + ':' + normalized name)
-//   - its own NOSTR keypair (secp256k1, stored locally)
-//   - an optional canonical_id link to another entity — the alias
-//     mechanism. E.g. "Donald J. Trump" is an alias of canonical
-//     "Donald Trump"; both get p-tagged on articles that mention
-//     either.
-//
-// Storage:
-//   Storage.entities (chrome.storage.local key 'entities')  — the
-//     entity record itself: id, name, type, canonical_id, nip05,
-//     description, keyName, created, updated.
-//   LocalKeyManager   (chrome.storage.local key 'local_keys') — the
-//     actual keypair, stored under keyName = 'entity:<id>'. This lets
-//     us reuse LocalKeyManager.signEvent for signing kind-0 profile
-//     events without the user being prompted (the user's primary
-//     identity comes from NIP-07 / NSecBunker; entity identities are
-//     local-managed).
-//
-// `EntityModel.get(id)` merges the two so callers see one object:
-//   { id, name, type, canonical_id, keypair: { pubkey, privkey, npub,
-//     nsec }, ... }
-// which is the shape `event-builder.buildArticleEvent` already
-// expects at src/shared/event-builder.js:113.
+// Entity IDs and public subject references are independent of Signing.
+// Legacy rows resolve through their original keyName. New subjects only
+// store a public reference. Foreign references stay read-only.
 
 import { setWikidata, wikidataId } from './identity/wikidata.js';
 import { Storage } from './storage.js';
@@ -201,19 +175,13 @@ function cleanSuggestedBy(value) {
     return isValidSuggestedBy(v) ? v : 'user';
 }
 
-/**
- * Foreign keyless entities (Knowledge Sharing KS.3): a record carrying
- * a `foreign_pubkey` and no local key gets a synthesized READ-ONLY
- * keypair shape — pubkey/npub only — so every existing p-tag read path
- * works unchanged and the user's claims/judgments about the entity tag
- * the foreign pubkey. `privateKey: null` is the read-only marker:
- * signing paths must check `keypair.privateKey`, never just `keypair`.
- */
-function synthesizeForeignKeypair(record) {
-    if (!record || record.keyName || !record.foreign_pubkey) return null;
-    let npub = null;
-    try { npub = Crypto.hexToNpub(record.foreign_pubkey); } catch (_) { /* npub is cosmetic */ }
-    return { pubkey: record.foreign_pubkey, privateKey: null, npub, nsec: null };
+// Compatibility for tag builders and graph readers. No secret is
+// recoverable from a reference-only row. Never mask a missing legacy key
+// with a newly minted reference.
+function publicReference(record) {
+    const pubkey = record.foreign_pubkey || record.subject_pubkey;
+    if (record.keyName || !/^[0-9a-f]{64}$/.test(pubkey)) return null;
+    return { pubkey, privateKey: null, npub: Crypto.hexToNpub(pubkey), nsec: null };
 }
 
 // ONE REGISTRY, MANY PAGES (JOURNAL 2026-09-25): every write a locked read-modify-write of a FRESH strict
@@ -250,7 +218,7 @@ export const EntityModel = {
                 privateKey: key.privateKey,
                 npub:       key.npub,
                 nsec:       key.nsec
-            } : synthesizeForeignKeypair(record)
+            } : publicReference(record)
         };
     },
 
@@ -266,7 +234,7 @@ export const EntityModel = {
                     privateKey: key.privateKey,
                     npub:       key.npub,
                     nsec:       key.nsec
-                } : synthesizeForeignKeypair(record)
+                } : publicReference(record)
             };
         }
         return out;
@@ -275,7 +243,7 @@ export const EntityModel = {
     readRecordsStrict: () => readRegistryStrict(),   // the stored records, read STRICTLY — to plan a write
 
     /**
-     * Create a new entity. Generates a secp256k1 keypair and a hash-based
+     * Create a new entity. Allocate a public subject reference and a hash-based
      * id. Returns the full merged record (same shape as `get`). Throws
      * if an entity already exists at the derived id — the caller should
      * either reuse it or create an alias.
@@ -317,41 +285,15 @@ export const EntityModel = {
             if (canonical.type !== type) throw new Error(`canonical_id points to a ${canonical.type} entity; this entity is a ${type}`);
         }
 
-        // Generate keypair via LocalKeyManager so we can reuse its
-        // signEvent path later. Key name is derived from the entity id
-        // so it's stable under `get`-merge.
-        //
-        // Phase 24.1: the key is DERIVED from the local primary
-        // identity (same primary + same entity id ⇒ the same pubkey,
-        // forever — a lost keystore is recoverable via
-        // restoreDerivedKeys; docs/ENTITY_IDENTITY_DESIGN.md).
-        //
-        // Option C (NIP07_IDENTITY_KICKOFF, ratified 2026-08-11): a
-        // local primary is REQUIRED. The legacy else-branch minted a
-        // random key here — silently unrecoverable, unbound, and
-        // unportable — which voided the Phase-24 promise for every
-        // entity a NIP-07 (or not-yet-configured) user created.
-        // Refusing with a pointer is the fix; existing random-keyed
-        // entities keep working untouched (get/sign never re-key).
-        const keyName = `entity:${id}`;
-        const keyMeta = { entityId: id, entityName: name, entityType: type };
-        const primary = await Storage.primaryIdentity.get();
-        if (!primary || !primary.privateKey) {
-            throw new Error(
-                'Entity identities need a local primary identity to derive from — '
-                + 'create or import one under Settings → Signing. (It can sit '
-                + 'alongside NIP-07 signing: the local primary is the entity ROOT; '
-                + 'your publishes keep using the signer you chose.)');
+        // A partial restore can leave a key without its registry row. Its
+        // deterministic id alone cannot identify the subject with certainty.
+        if ((await readRegistryStrict('local_keys'))['entity:' + id]) {
+            throw new Error('An archived key already exists for this ID. Restore the original entity before creating it again.');
         }
-        // CW.4: record WHICH primary the key derives from (its pubkey)
-        // on the entity record — the record survives keystore loss, so
-        // restoreDerivedKeys can refuse to re-derive under a different
-        // profile instead of silently minting a wrong pubkey. (Legacy
-        // pre-Option-C random keys carry null — not recoverable.)
-        const child = await Crypto.deriveChildKey(primary.privateKey, ENTITY_KEY_DOMAIN, id);
-        await LocalKeyManager.installDerivedKey(keyName, child, keyMeta);
-        const derivedFrom = primary.pubkey || Crypto.getPublicKey(primary.privateKey);
 
+        // Mint once, independently of any signing profile. The transient
+        // scalar is discarded immediately. Only the public point is stored.
+        const subject = Crypto.getPublicKey(Crypto.generatePrivateKey());
         const now = Math.floor(Date.now() / 1000);
         const record = {
             id,
@@ -360,17 +302,15 @@ export const EntityModel = {
             description:  fields.description || '',
             nip05:        fields.nip05 || '',
             canonical_id: fields.canonical_id || null,
-            keyName,
-            derived_from: derivedFrom,
+            keyName: null,
+            origin: 'local',
+            subject_pubkey: subject,
             suggested_by: cleanSuggestedBy(fields.suggested_by),
             created: now,
             updated: now
         };
 
-        // Re-read before writing: the key install above waits on the
-        // cross-page keystore lock, and writing the snapshot read at the
-        // top would erase any entity another page created meanwhile
-        // (JOURNAL 2026-09-24).
+        // A concurrent creator's public reference always wins.
         await mutateRegistry((fresh) => {
             const other = fresh[id];   // the same entity made meanwhile is kept as it is
             if (other && other.type === type && normalizeName(other.name) === normalizeName(name)) {
@@ -386,24 +326,9 @@ export const EntityModel = {
     },
 
     /**
-     * Re-derive missing entity keys from the primary identity (Phase
-     * 24.1 — the keystore-loss recovery path). For every owned entity
-     * whose keyName has no key in the store, re-derive the child from
-     * the primary + entity id and install it.
-     *
-     * CW.4 guard (CASE_WORKSPACE_KICKOFF §2.5.1): an entity records
-     * the primary it derives from (`derived_from`, stamped at create).
-     * Re-deriving under a DIFFERENT primary would silently mint a
-     * WRONG pubkey — every event published under the original pubkey
-     * would orphan — so mismatched entities are SKIPPED and reported,
-     * never derived. Records that predate the stamp restore under the
-     * active primary (the pre-guard contract; refusing would break the
-     * documented recovery path for all existing data), are reported
-     * `verified: false`, and are stamped at restore so the NEXT
-     * restore is guarded.
-     *
-     * @returns {Promise<{restored: Array<{id,name,keyName,pubkey,verified}>,
-     *                    skipped:  Array<{id,name,derived_from}>, stampFailed: boolean}>}
+     * Recover only keys whose recorded derivation root matches. An
+     * unstamped legacy key may have been random or from a different
+     * profile. Rebuilding it blindly would silently change every join.
      */
     restoreDerivedKeys: async () => {
         const primary = await Storage.primaryIdentity.get();
@@ -418,16 +343,14 @@ export const EntityModel = {
         const all = await readRegistryStrict();   // unreadable is an error, never "nothing to restore"
         const restored = [];
         const skipped = [];
-        const toStamp = [];
         for (const record of Object.values(all)) {
             // Foreign/reference entities carry no key of ours.
             if (!record || !record.keyName) continue;
             if (LocalKeyManager.getKey(record.keyName)) continue;   // present — leave it
-            if (record.derived_from && record.derived_from !== primaryPubkey) {
+            if (record.derived_from !== primaryPubkey || record.keyName !== 'entity:' + record.id) {
                 skipped.push({ id: record.id, name: record.name, derived_from: record.derived_from });
                 continue;
             }
-            const verified = record.derived_from === primaryPubkey;
             const child = await Crypto.deriveChildKey(primary.privateKey, ENTITY_KEY_DOMAIN, record.id);
             // One locked write per key — never hold the (non-reentrant)
             // keystore lock across this loop. A key another page
@@ -441,26 +364,9 @@ export const EntityModel = {
                 if (/Key conflict/.test(String(err && err.message))) continue;
                 throw err;
             }
-            if (!record.derived_from) toStamp.push(record.id);
-            restored.push({ id: record.id, name: record.name, keyName: record.keyName, pubkey: installed.pubkey, verified });
+            restored.push({ id: record.id, name: record.name, keyName: record.keyName, pubkey: installed.pubkey, verified: true });
         }
-        let stampFailed = false;
-        if (toStamp.length > 0) {
-            // Stamp onto a FRESH read — the snapshot above predates the
-            // derivations, and other pages may have written since.
-            await mutateRegistry((fresh) => {
-            let dirty = false;
-            for (const id of toStamp) {
-                if (fresh[id] && !fresh[id].derived_from) {
-                    fresh[id].derived_from = primaryPubkey;
-                    dirty = true;
-                }
-            }
-            return { write: dirty };
-            }).catch((err) => { stampFailed = true; Utils.error('restoreDerivedKeys: keys restored, but recording their origin failed:', err); });
-        }
-        Utils.log('restoreDerivedKeys:', restored.length, 'restored,', skipped.length, 'skipped (different primary)');
-        return { restored, skipped, stampFailed };
+        return { restored, skipped };
     },
 
     /**
@@ -497,9 +403,19 @@ export const EntityModel = {
             && /^[0-9a-f]{64}$/i.test(row.foreign_pubkey))
             ? row.foreign_pubkey.toLowerCase() : null;
         const existingForeign = (existing && !existing.keyName && existing.foreign_pubkey) || null;
-        const foreignPubkey = !keys[derivedKeyName]
+        const incoming = row.subject_pubkey;
+        if (incoming && (!/^[0-9a-f]{64}$/.test(incoming) || rowForeign)) throw new Error('Invalid subject reference');
+        const stored = existing?.subject_pubkey || existingForeign || keys[derivedKeyName]?.pubkey;
+        if (stored && (incoming || rowForeign) && stored !== (incoming || rowForeign)) {
+            throw new Error('Subject reference conflict. Kept the original record.');
+        }
+        const localSubject = existing?.subject_pubkey || (!existing && !keys[derivedKeyName] && incoming);
+        if (existing?.keyName && !stored && (incoming || rowForeign)) throw new Error('Missing original key. Kept the existing record.');
+        const reference = localSubject ? { subject_pubkey: localSubject, origin: 'local' } : {};
+        if (Array.isArray(row.external_ids)) reference.external_ids = row.external_ids.filter(v => typeof v === 'string');
+        const foreignPubkey = !localSubject && !keys[derivedKeyName]
             ? (rowForeign || existingForeign) : null;
-        const keyName = foreignPubkey ? null : derivedKeyName;
+        const keyName = foreignPubkey || localSubject ? null : derivedKeyName;
         const now = Math.floor(Date.now() / 1000);
         if (existing) {
             all[row.id] = {
@@ -511,6 +427,7 @@ export const EntityModel = {
                 canonical_id: row.canonical_id || existing.canonical_id || null,
                 keyName,
                 foreign_pubkey: foreignPubkey,
+                ...reference,
                 updated:      now
             };
         } else {
@@ -523,6 +440,7 @@ export const EntityModel = {
                 canonical_id: row.canonical_id || null,
                 keyName,
                 foreign_pubkey: foreignPubkey,
+                ...reference,
                 created:      now,
                 updated:      now
             };
@@ -596,6 +514,7 @@ export const EntityModel = {
 
         const keyedId = await mutateRegistry((all) => {
         for (const record of Object.values(all)) {
+            if (record.subject_pubkey === pk) return { write: false, result: record.id };
             if (!record.keyName) continue;
             const key = keys[record.keyName];
             if (key && key.pubkey === pk) return { write: false, result: record.id };
@@ -617,6 +536,7 @@ export const EntityModel = {
             nip05:        '',
             canonical_id: canonicalId || (existing && existing.canonical_id) || null,
             keyName:      null,
+            origin:       'foreign',
             foreign_pubkey: pk,
             adopted_from: (adoptedFrom && adoptedFrom.pubkey)
                 ? { pubkey: adoptedFrom.pubkey, at: now }
@@ -834,20 +754,24 @@ export const EntityModel = {
         return await EntityModel.update(id, { canonical_id: null });
     },
 
-    /**
-     * Mark an entity as having had its kind-0 profile event published to
-     * relays. Records `publishedAt` + `publishedEventId` so subsequent
-     * publishes of the same article are idempotent — we only re-publish
-     * entity kind-0s that haven't been published yet (or, in a future
-     * iteration, whose `updated` timestamp is newer than `publishedAt`).
-     *
-     * Bypasses `update()` because `update()` sets `updated` — we don't
-     * want a publish to look like a mutation that triggers a re-publish.
-     */
-    markPublished: async (id, eventId) => {
+    // Preserve legacy stamps. Only a matching 30071 revision confirmed by
+    // a specific relay under the same author can suppress a new write.
+    markPublished: async (id, eventId, confirmation = null) => {
         const found = await mutateRegistry((all) => {
         const record = all[id];
         if (!record) return { write: false, result: false };
+        if (confirmation) {
+            const { pubkey, revision, createdAt, urls } = confirmation;
+            if (!record.recordConfirmations && record.publishedEventId && record.publishedEventId !== eventId) {
+                record.previousPublication = { eventId: record.publishedEventId, publishedAt: record.publishedAt };
+            }
+            const authors = record.recordConfirmations ??= {};
+            const byRelay = authors[pubkey] ??= {};
+            for (const url of urls) {
+                if (byRelay[url]?.createdAt > createdAt) continue;
+                byRelay[url] = { eventId, revision, createdAt };
+            }
+        }
         record.publishedAt = Math.floor(Date.now() / 1000);
         if (eventId) record.publishedEventId = eventId;
         all[id] = record;
@@ -884,7 +808,9 @@ export const EntityModel = {
         for (const { row, updated } of entries) {
             const local = all[row.id];
             if (local && (local.updated || 0) >= (updated || 0)) { counts.unchanged++; continue; }
-            all[row.id] = row;
+            if (local && (local.keyName !== row.keyName || local.subject_pubkey !== row.subject_pubkey ||
+                local.foreign_pubkey)) { counts.unchanged++; continue; }
+            all[row.id] = { ...local, ...row };
             if (local) counts.updated++;
             else       counts.added++;
         }
