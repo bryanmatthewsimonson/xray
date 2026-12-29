@@ -10,6 +10,43 @@
 
 import { EntityModel } from './entity-model.js';
 import { Storage } from './storage.js';
+import { ENTITY_RECORD_KIND, parseEntityRecordEvent } from './identity-builders.js';
+import { dedupeReplaceable } from './nostr-events.js';
+import { wikidataId } from './identity/wikidata.js';
+
+export function wikidataFilter(entity) {
+    const id = wikidataId(entity?.external_ids);
+    if (!id || entity.type === 'case' || EntityModel.isForeign(entity)) return null;
+    return { kinds: [ENTITY_RECORD_KIND], '#i': ['wikidata:' + id], limit: 50 };
+}
+
+// Signature-verified relay results only. A shared ID is an assertion by
+// the signer, not proof they control the subject key. Do not follow any
+// other identifiers, aliases or p tags on the returned records.
+export function wikidataMatches(entity, events, known = []) {
+    const filter = wikidataFilter(entity);
+    if (!filter) return [];
+    const candidates = events.filter(e => e?.kind === ENTITY_RECORD_KIND && /^[0-9a-f]{64}$/.test(e.pubkey)
+        && Array.isArray(e.tags) && e.tags.every(t => Array.isArray(t) && t.every(v => typeof v === 'string')));
+    const results = [];
+    for (const event of dedupeReplaceable(candidates)) {
+        const record = parseEntityRecordEvent(event);
+        if (!record?.entityPubkey || !record.name.trim() || record.type !== entity.type
+            || known.includes(record.entityPubkey) || record.entityPubkey === event.pubkey
+            || 'wikidata:' + wikidataId(record.externalIds) !== filter['#i'][0]) continue;
+        const refs = event.tags.filter(t => t[0] === 'p' && t[3] === 'entity');
+        if (refs.length !== 1 || refs[0][1] !== record.entityPubkey) continue;
+        let body;
+        try { body = JSON.parse(event.content); } catch { continue; }
+        if (!body || (body.entity_pubkey != null && body.entity_pubkey !== record.entityPubkey)
+            || event.tags.filter(t => t[0] === 'd').length !== 1
+            || (!body.type && !event.tags.some(t => t[0] === 'entity-type'))
+            || event.tags.some(t => t[0] === 'entity-type' && t[1] !== entity.type)) continue;
+        results.push({ event, key: record.entityPubkey, signer: event.pubkey, name: record.name.slice(0, 100) });
+        if (results.length === 10) break;
+    }
+    return results;
+}
 
 /**
  * Compute the equivalence pubkey set for an entity.
@@ -21,11 +58,12 @@ import { Storage } from './storage.js';
  * accounts linked to any member.
  *
  * @param {string} entityId
+ * @param {object} [selected] One verified record explicitly selected for this read.
  * @returns {Promise<{rootId: string|null, pubkeys: string[],
  *   breakdown: {self: string|null, aliasPubkeys: string[],
- *               foreignPubkeys: string[], accountPubkeys: string[]}}>}
+ *               foreignPubkeys: string[], accountPubkeys: string[], wikidata?: object}}>}
  */
-export async function equivalencePubkeys(entityId) {
+export async function equivalencePubkeys(entityId, selected) {
     const breakdown = { self: null, aliasPubkeys: [], foreignPubkeys: [], accountPubkeys: [] };
     const empty = { rootId: null, pubkeys: [], breakdown };
     if (!entityId) return empty;
@@ -63,5 +101,12 @@ export async function equivalencePubkeys(entityId) {
         }
     }
 
+    if (selected) {
+        const [match] = wikidataMatches(all[entityId], [selected], pubkeys);
+        if (match) {
+            push(match.key);
+            breakdown.wikidata = match;
+        }
+    }
     return { rootId, pubkeys, breakdown };
 }

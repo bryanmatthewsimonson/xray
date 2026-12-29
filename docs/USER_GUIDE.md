@@ -1186,6 +1186,25 @@ tagged. `[SCREENSHOT-14]`
 - **Sync** — reconcile the local entity registry against the network
   (NIP-78 encrypt-to-self).
 
+### Find the same subject under another name
+
+1. In the Reader, select a name. In the side panel, use **＋ New** or open
+   a local entity. Choose **Search Wikidata** only if you want to send
+   that name and subsequent edits to Wikidata. **Stop Wikidata search**
+   ends the search. You can always create an entity offline.
+2. Check the description and item number, such as **Q42**. Pick the result,
+   then choose **New as** in the Reader or **Create** or **Save changes**
+   in the side panel. Keep your own spelling and type. To change a link
+   later, choose **Remove**, optionally find another item, then save.
+   Cases and adopted foreign keys have no picker.
+3. Publishing a linked entity shares its item number. Removing the link
+   locally cannot recall copies already on relays.
+4. In **Network activity**, choose **Find researchers via Q42** to send
+   the saved ID to your enabled read relays. Check the signer and subject
+   key. A researcher can link the wrong item. **Include** adds one matching
+   subject key to this view's network query. **Exclude this key** reloads
+   your usual feed. Returning to the entity list also clears the choice.
+
 ---
 
 ## 9. Cases (the investigation workspace)

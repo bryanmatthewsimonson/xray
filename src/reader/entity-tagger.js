@@ -24,6 +24,7 @@
 // Escape key or click-outside closes the popover. The popover is a
 // plain DOM node appended to document.body, positioned absolutely.
 
+import { mountWikidata } from '../shared/identity/wikidata-picker.js';
 import { EntityModel, ENTITY_ICONS } from '../shared/entity-model.js';
 import { captureFromRange } from '../shared/metadata/anchor-capture.js';
 
@@ -171,7 +172,7 @@ function openPopover({ x, y, initialText }) {
     const vw = window.innerWidth;
     const vh = window.innerHeight;
     const left = Math.min(Math.max(8, x), vw - POPOVER_WIDTH - 8);
-    const top  = Math.min(y + 6, vh - 200);
+    const top  = Math.max(8, Math.min(y + 6, vh - 460));
     popover.style.left = `${left + window.scrollX}px`;
     popover.style.top  = `${top  + window.scrollY}px`;
 
@@ -179,6 +180,8 @@ function openPopover({ x, y, initialText }) {
 
     const search = popover.querySelector('.xr-tagger-popover__search');
     const results = popover.querySelector('.xr-tagger-popover__results');
+    const caseBtn = popover.querySelector('[data-type="case"]');
+    const picker = mountWikidata(search, { onChange: () => { caseBtn.disabled = !!picker.value; } });
 
     search.addEventListener('input', async () => {
         renderResults(results, search.value);
@@ -189,7 +192,7 @@ function openPopover({ x, y, initialText }) {
             // Default action: if there's exactly one result, pick it;
             // otherwise create a new person (the most common type).
             const first = results.querySelector('.xr-tagger-popover__result');
-            if (first) { first.click(); ev.preventDefault(); return; }
+            if (first && !picker.value) { first.click(); ev.preventDefault(); return; }
             const personBtn = popover.querySelector('.xr-tagger-popover__type-btn[data-type="person"]');
             personBtn && personBtn.click();
             ev.preventDefault();
@@ -202,7 +205,7 @@ function openPopover({ x, y, initialText }) {
             const name = (search.value || '').trim() || currentSelectionText;
             if (!name) return;
             try {
-                const entity = await EntityModel.create({ name, type });
+                const entity = await EntityModel.create({ name, type, wikidata: picker.value });
                 applyTag(entity);
             } catch (err) {
                 // Surface the failure IN the popover — Option C made

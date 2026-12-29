@@ -754,12 +754,17 @@ Addressable. A creator's primary-signed record describing one subject entity in 
     ["p", "<entity reference pubkey>", "", "entity"], // optional: joins claim/article/finding p-tags
     ["refers_to", "<canonical npub>"],                // optional: alias → canonical npub
     ["canonical", "<canonical entity id>"],           // optional: alias → canonical entity id
-    ["i", "<external id>", ""],                       // optional: NIP-73/NIP-39 external identifiers
+    ["i", "<external id>", ""],                       // optional, e.g. "wikidata:Q42"
+    ["k", "wikidata"],                               // when a single Wikidata item is identified
     ["client", "xray"]
   ],
   "content": "{ \"name\", \"type\", \"about\", \"description\", \"nip05\", \"entity_pubkey\", \"canonical_id\" }"
 }
 ```
+
+For Wikidata, query `{"kinds":[30071],"#i":["wikidata:Q42"],"limit":50}`. Match the complete, case-sensitive `i` value. Older records may omit `k`. A `k` tag alone cannot identify a subject. Other identifier schemes can coexist on the same record.
+
+The side panel verifies signatures through the relay client, keeps the latest returned record per author and `d`, and requires a matching entity type and a single unambiguous Wikidata ID. It uses the `p` tag marked `entity` for a subsequent `#p` query only when selected. That key must agree with `content.entity_pubkey` when supplied. The signer asserts the link and can be wrong. A relay may return stale records. Consumers should preserve attribution and avoid following additional identifiers transitively. Claim `i` tags continue to describe the source URL.
 
 - **Single-pubkey compatible:** 100% of an operator's entity registry publishes under one `npub` and fetches in the same `REQ { authors: [pubkey] }` as articles and claims.
 - **Deterministic custody recovery:** When a consumer holds the creator's primary secret and `HKDF(primary, "xray-entity-v1", d)` matches `entity_pubkey`, full owned entity custody recovers from `kind 30071` without requiring a separate `kind 30078` backup.

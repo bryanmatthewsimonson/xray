@@ -643,7 +643,7 @@ export const SPECS = [
             userPubkey: TV1.pubkey,
             canonicalNpub: null,
             about: 'An X-Ray subject record maintained by TV1 — Investigative journalist covering regulatory policy.',
-            externalIds: ['orcid:0000-0002-1825-0097']
+            externalIds: ['orcid:0000-0002-1825-0097', 'wikidata:Q9999999999999']
         },
         build(i, createdAt) { return IB.buildEntityRecordEvent({ ...i, createdAt }); }
     },

@@ -17,6 +17,7 @@
 // chrome, no DOM; signing stays with the callers.
 
 import { Crypto } from './crypto.js';
+import { wikidataId } from './identity/wikidata.js';
 
 export const OWNED_KEYS_KIND = 30069;
 export const OWNED_KEYS_D = 'xray-owned-keys';
@@ -101,6 +102,7 @@ export function buildEntityRecordEvent({
     for (const extId of extList) {
         if (extId) tags.push(['i', String(extId), '']);
     }
+    if (wikidataId(extList)) tags.push(['k', 'wikidata']);
     tags.push(['client', 'xray']);
 
     const payload = {

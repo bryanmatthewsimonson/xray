@@ -28,6 +28,7 @@
 // which is the shape `event-builder.buildArticleEvent` already
 // expects at src/shared/event-builder.js:113.
 
+import { setWikidata, wikidataId } from './identity/wikidata.js';
 import { Storage } from './storage.js';
 import { Crypto } from './crypto.js';
 import { Utils } from './utils.js';
@@ -279,7 +280,7 @@ export const EntityModel = {
      * if an entity already exists at the derived id — the caller should
      * either reuse it or create an alias.
      *
-     * @param {{name: string, type: string, description?: string, nip05?: string, canonical_id?: string}} fields
+     * @param {{name: string, type: string, description?: string, nip05?: string, canonical_id?: string, wikidata?: string}} fields
      */
     create: async (fields) => {
         const name = assertValidName(fields.name);
@@ -287,6 +288,13 @@ export const EntityModel = {
         assertValidType(type);
 
         const id = await generateEntityId(type, name);
+        const identity = { type };
+        setWikidata(identity, fields.wikidata);
+        const checkExisting = existing => {
+            if (fields.wikidata && wikidataId(existing.external_ids) !== fields.wikidata) {
+                throw new Error('This name already exists. Review its Wikidata link in the side panel.');
+            }
+        };
         const all = await readRegistryStrict();
         if (all[id]) {
             const existing = all[id];
@@ -294,6 +302,7 @@ export const EntityModel = {
             // idempotent — return the existing record rather than
             // surprising the caller with an error.
             if (existing.type === type && normalizeName(existing.name) === normalizeName(name)) {
+                checkExisting(existing);
                 return await EntityModel.get(id);
             }
             throw new Error(`Id collision: entity_${id.slice(7, 15)}… already exists with different type/name`);
@@ -347,7 +356,7 @@ export const EntityModel = {
         const record = {
             id,
             name,
-            type,
+            ...identity,
             description:  fields.description || '',
             nip05:        fields.nip05 || '',
             canonical_id: fields.canonical_id || null,
@@ -364,7 +373,10 @@ export const EntityModel = {
         // (JOURNAL 2026-09-24).
         await mutateRegistry((fresh) => {
             const other = fresh[id];   // the same entity made meanwhile is kept as it is
-            if (other && other.type === type && normalizeName(other.name) === normalizeName(name)) return { write: false };
+            if (other && other.type === type && normalizeName(other.name) === normalizeName(name)) {
+                checkExisting(other);
+                return { write: false };
+            }
             if (other) throw new Error(`Id collision: entity_${id.slice(7, 15)}… already exists with different type/name`);
             fresh[id] = record;
             return { write: true };
@@ -647,6 +659,7 @@ export const EntityModel = {
             if (list.length > 0) patched.external_ids = list.sort();
             else delete patched.external_ids;
         }
+        setWikidata(patched, updates.wikidata);
         // Authored fields (Phase 19 §4): the user's OWN framing — case
         // scope/status in v1. Never presented as sourced facts, never
         // riding claims (claims require a source). Whole-map replace;
