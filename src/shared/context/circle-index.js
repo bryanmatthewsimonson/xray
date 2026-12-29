@@ -18,10 +18,10 @@ import { dedupeReplaceable } from '../nostr-events.js';
 import { widenRelays } from '../network-feed.js';
 import { exactWebDiscoveryKey, discoveryUrlKey, discoveryUrlCandidates, resolveEventWebIdentity, eventMatchesPageUrls } from './anchor-resolve.js';
 import { isArticleSnapshotOfUrls, isSyntheticArticleEvent } from './relay-pull.js';
-import { articleDoi } from './doi.js';
+import { articleIdentifiers } from './doi.js';
 
 export const CONTEXT_INDEX_DB = 'xray-context-index';
-export const CONTEXT_INDEX_DB_VERSION = 3;
+export const CONTEXT_INDEX_DB_VERSION = 4;
 const DB_VERSION = CONTEXT_INDEX_DB_VERSION;
 const EVENTS_STORE = 'events';
 const PROFILES_STORE = 'profiles';
@@ -86,17 +86,22 @@ export function openContextIndexDb() {
                 // conflicting web i tags; backfill cleanly on next author sync.
                 tx.objectStore(EVENTS_STORE).clear();
             }
-            // Backfill the derived key on v2 snapshots in the upgrade
+            // Backfill all edition keys on v2 and v3 snapshots in the upgrade
             // transaction. Preserve the sync cursor and all offline data.
             const events = tx.objectStore(EVENTS_STORE);
-            events.createIndex('byDoi', 'doi');
-            if (event.oldVersion === 2) {
+            if (events.indexNames.contains('byDoi')) events.deleteIndex('byDoi');
+            events.createIndex('byEdition', 'editionKeys', { multiEntry: true });
+            if (event.oldVersion >= 2) {
                 const scan = events.openCursor();
                 scan.onsuccess = () => {
                     const cursor = scan.result;
                     if (!cursor) return;
-                    const row = cursor.value, doi = articleDoi(row.event);
-                    if (doi) cursor.update({ ...row, doi });
+                    const row = cursor.value;
+                    if (row.kind === 30023) {
+                        delete row.doi;
+                        row.editionKeys = articleIdentifiers(row.event).map(id => id.key);
+                        cursor.update(row);
+                    }
                     cursor.continue();
                 };
             }
@@ -198,7 +203,7 @@ export function indexRowForEvent(ev) {
         pubkey: pk,
         created_at: ev.created_at || 0,
         urls: [...urlSet],
-        doi: articleDoi(ev),
+        editionKeys: articleIdentifiers(ev).map(id => id.key),
         hashes: [...hashSet],
         coords: [...coordSet],
         entities: [...entitySet],
@@ -211,11 +216,11 @@ export function indexRowForEvent(ev) {
 // ------------------------------------------------------------------
 
 // Never feed another edition into queryCircleForUrl's graph traversal.
-export async function queryCircleForDoi(key) {
+export async function queryCircleForEdition(key) {
     if (!key) return [];
     const db = await openContextIndexDb();
     const store = db.transaction(EVENTS_STORE).objectStore(EVENTS_STORE);
-    return (await req(store.index('byDoi').getAll(key, 50))).map(row => row.event);
+    return (await req(store.index('byEdition').getAll(key, 50))).map(row => row.event);
 }
 
 /**

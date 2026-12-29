@@ -6,7 +6,7 @@
 import { Utils } from '../shared/utils.js';
 import { loadFlags, isEnabled } from '../shared/metadata/feature-flags.js';
 import { renderList as renderOverlayList, esc as escOverlay } from '../overlay/render.js';
-import { checkDoi } from '../overlay/doi-search.js';
+import { checkEdition } from '../overlay/doi-search.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 
@@ -104,8 +104,8 @@ function wireOverlay() {
                 }
             }
             paintOverlayFocus();
-        } else if (action === 'check-doi' && state.focus) {
-            await checkDoi(state, state.focus.url, btn.dataset.ring, paintOverlayFocus);
+        } else if (action === 'check-edition' && state.focus) {
+            await checkEdition(state, state.focus.url, btn.dataset.ring, btn.dataset.group, paintOverlayFocus);
         } else if (action === 'pull' && state.focus) {
             const ring = btn.getAttribute('data-ring') || 'network';
             const resp = await chrome.runtime.sendMessage({ type: 'xray:overlay:pull', url: state.focus.url, ring });

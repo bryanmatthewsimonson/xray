@@ -10,6 +10,7 @@
 import { Storage } from './storage.js';
 import { Crypto } from './crypto.js';
 import { Utils } from './utils.js';
+import { arxivIdentity, arxivUrlId } from './platforms/scholar-meta.js';
 import { ContentExtractor } from './content-extractor.js';
 import { buildRespondsToTag, RESPONDS_TO_RELATIONSHIPS } from './metadata/builders.js';
 import { normalize as normalizeUrl } from './metadata/url-normalizer.js';
@@ -336,7 +337,7 @@ export const EventBuilder = {
 
     // Phase 18 C2 — scholarly identity (additive/optional): a DOI rides
     // as a greppable `doi` tag plus its NIP-73 external-id form
-    // (['i', 'doi:<lowercase>'] + ['k', 'doi']); an arXiv id as `arxiv`.
+    // (['i', 'doi:<lowercase>'] + ['k', 'doi']); a versioned arxiv tag plus a stable paper key.
     // Metadata the publisher embedded, never inferred.
     if (article.scholar && article.scholar.doi) {
       const doiNorm = String(article.scholar.doi).trim().toLowerCase();
@@ -346,6 +347,8 @@ export const EventBuilder = {
     if (article.scholar && article.scholar.arxiv_id) {
       const v = article.scholar.arxiv_version ? 'v' + article.scholar.arxiv_version : '';
       tags.push(['arxiv', article.scholar.arxiv_id + v]);
+      const paper = arxivIdentity([article.scholar.arxiv_id + v, arxivUrlId(article.url)]);
+      if (paper) pushIK(paper.key, 'arxiv');
     }
 
     // Phase 21 — podcast identity (additive/optional): universal

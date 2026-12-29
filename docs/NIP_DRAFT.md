@@ -1155,6 +1155,12 @@ The tag is present ONLY when the original was verifiably recovered (so it always
 
 Publishers SHOULD also co-emit an indexed `r` tag with the capture address, strictly AFTER the primary `r` (consumers take the FIRST `r` as the article URL), so `{"kinds":[30023],"#r":["<archive-url>"]}` finds the capture from the mirror side too.
 
+## Kind 30023 — arXiv discovery (extension)
+
+A capture with a valid arXiv identifier keeps its existing `["arxiv", "2406.01234v3"]` tag. It also emits `["i", "arxiv:2406.01234"]` and `["k", "arxiv"]`. The X-Ray discovery key uses the lowercase base ID without a revision suffix. For example, `math.GT/0309136v2` yields `arxiv:math.gt/0309136`. The original tag retains the spelling and revision.
+
+A match identifies related records. Each record keeps its own source URL, address, text hash and anchors. Consumers can index historical `arxiv` tags locally. A relay search by `#i` finds only records carrying that indexed key.
+
 ## Kind 30023 — podcast identity tags (extension)
 
 A long-form article that is an **imported podcast transcript** (Phase 21 — `content_format` = `transcript`, `platform` = `podcast`) MAY carry the universal podcast identifiers the user supplied at import. All are optional and additive; a publisher claims nothing it was not given.
@@ -1168,6 +1174,8 @@ A long-form article that is an **imported podcast transcript** (Phase 21 — `co
 ```
 
 At most one of each. The greppable domain tag (`podcast_guid`, `podcast_episode_guid`) is paired with its **NIP-73 external-id** form (`["i", "podcast:guid:…"]`), the DOI/arXiv dual-tag pattern — NIP-73 defines the `podcast:guid:` and `podcast:item:guid:` identifier namespaces upstream, and this is X-Ray's adoption of them. The **feed GUID** is a podcast-namespace UUID and is lowercased in its `i` form; the **episode GUID** is a case-significant free string and rides verbatim in both forms. Numeric values (iTunes id) are string-coerced (relays reject non-string tag values).
+
+Episode discovery uses the full `podcast:item:guid:` value verbatim, even when the GUID looks like a URL. A feed match alone is insufficient. Conflicting known feed GUIDs exclude a candidate.
 
 When a `feed_url` is present, publishers SHOULD co-emit an indexed `r` tag with it, strictly AFTER the primary `r` (consumers take the FIRST `r` as the article URL), so `{"kinds":[30023],"#r":["<feed-url>"]}` finds every captured episode of one show.
 
@@ -1236,7 +1244,7 @@ History: this tag first shipped as `cites` (2026-07, briefly). "Citation" overst
 Captured web articles publish as standard NIP-23 `kind: 30023` events with:
 
 - **`d` tag derivation:** `sha256(article.url).slice(0, 16)` (lowercase hex) over the primary `r` URL as captured (after archive/mirror original-URL recovery when applicable). Retained unchanged for coordinate stability across historical events.
-- **NIP-73 `i`/`k` tags (additive, artifact-native only):** Every capture targeting a valid `http(s)://` URL (no embedded credentials or control characters) co-emits `["i", nip73WebId(article.url)]` (strictly **fragment-free**, stripping ordinary `#` and W3C `#:~:text=` fragments) and `["k", "web"]` alongside the primary `r` tag so NIP-73 URL queries converge across tracking-parameter, trailing-slash, and fragment variants. Uppercase `I`/`K` (NIP-22 comment root tags) are intentionally omitted on `30023`. Artifact-native scholarly `doi:` and podcast `podcast:guid:` / `podcast:item:guid:` `i` tags pair with deduplicated `["k", "doi"]` / `["k", "podcast:guid"]` / `["k", "podcast:item:guid"]` tags. Mentioned entities' external identifiers are **never** emitted as `i` tags on `30023`, so `#i` always denotes the captured artifact itself rather than referenced entities. Because NIP-01 evaluates `#i` and `#k` independently across an event (tag adjacency creates no binding), treat `k` as an event-level discovery facet, inspect each `i` value independently, and tolerate historical events lacking `i` or `k`.
+- **NIP-73 `i`/`k` tags (additive, artifact-native only):** Every capture targeting a valid `http(s)://` URL (no embedded credentials or control characters) co-emits `["i", nip73WebId(article.url)]` (strictly **fragment-free**, stripping ordinary `#` and W3C `#:~:text=` fragments) and `["k", "web"]` alongside the primary `r` tag so NIP-73 URL queries converge across tracking-parameter, trailing-slash, and fragment variants. Uppercase `I`/`K` (NIP-22 comment root tags) are intentionally omitted on `30023`. Artifact-native scholarly `doi:` / `arxiv:` and podcast `podcast:guid:` / `podcast:item:guid:` `i` tags pair with deduplicated `["k", "doi"]` / `["k", "arxiv"]` / `["k", "podcast:guid"]` / `["k", "podcast:item:guid"]` tags. Mentioned entities' external identifiers are **never** emitted as `i` tags on `30023`, so `#i` always denotes the captured artifact itself rather than referenced entities. Because NIP-01 evaluates `#i` and `#k` independently across an event (tag adjacency creates no binding), treat `k` as an event-level discovery facet, inspect each `i` value independently, and tolerate historical events lacking `i` or `k`.
 - **`x` tag (canonical article hash):** A captured article SHOULD carry the canonical article hash of its own body as an indexed `x` tag (NIP-94 precedent: the SHA-256 of the thing):
 
 ```

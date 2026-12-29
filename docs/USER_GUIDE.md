@@ -1349,18 +1349,25 @@ Following someone also **widens your relay reach**: X-Ray harvests each
 followee's NIP-65 relay list (`kind 10002`) so your reads reach where they
 actually publish.
 
-### Find other editions of a paper
+### Find other editions of a paper or podcast episode
 
 Under **In-page &amp; YouTube overlay**, enable in-page highlighting and
-network annotations. Open the X-Ray context drawer on a paper that declares
-a DOI. **Related editions** shows other sources from your synced Circle
-without sending a DOI request. A matching DOI can identify different versions
-of a paper. Open a source to inspect its own text and annotations.
+network annotations. Open the X-Ray context drawer and look for **Related
+editions**. The first results come from your synced Circle, entirely on
+your device.
 
-To send the displayed DOI to relays, choose **Check people I follow** or
-**Check all authors** under **Related editions**. Relays can see the DOI.
-This search is separate from checking the current URL. Conflicting DOI
-declarations suppress discovery.
+- For papers, X-Ray checks the DOI and arXiv ID separately. A paper can
+  have several revisions. Compare the version labels and open a source
+  to inspect its own text and annotations.
+- For podcasts, save the **Episode GUID** in **Media & source**. X-Ray
+  matches it exactly, including capital letters. A show or feed GUID
+  alone cannot identify an episode.
+
+To search relays, choose **Check people I follow** or **Check all authors**
+under the identifier you want to use. Relays see the whole displayed key,
+which can include a URL in an episode GUID. Checking the current URL
+separately never adds these keys. Conflicting declarations suppress the
+affected search.
 
 ---
 

@@ -49,10 +49,10 @@ import { canonicalUrlCandidates, discoveryUrlCandidates } from '../shared/contex
 import { resolveItemMediaTime } from '../shared/context/media-time.js';
 import { buildPageContext } from '../shared/context/projection.js';
 import { toLookupItems, toLookupSummary, sanitizeAnchor } from '../shared/context/lookup-strip.js';
-import { readDoiHint, pageDoi, circleDoi, pullDoi } from './overlay-doi.js';
+import { readPageHints, pageIdentifiers, circleEdition, pullEdition } from './overlay-doi.js';
 import {
     queryCircleForUrl,
-    queryCircleForDoi,
+    queryCircleForEdition,
     syncCircleIndex,
     getCircleMeta,
     upsertCircleEvents
@@ -349,7 +349,7 @@ const defaultIo = {
     isEnabled,
     readSiteOff: () => safeCall(() => Storage.getStrict(SITE_OFF_KEY, []), null),
     readDiscoveryBlocklist: () => Storage.getStrict(DISCOVERY_BLOCKLIST_KEY, []),
-    readDoi: (sender, url) => readDoiHint(sender, url, OVERLAY_FOCUS_KEY),
+    readPageHints: (sender, url) => readPageHints(sender, url, OVERLAY_FOCUS_KEY),
     getArticle,
     loadAliasMap,
     loadDiscoveryAliasMap,
@@ -382,7 +382,7 @@ const defaultIo = {
     },
     circle: {
         queryForUrl: queryCircleForUrl,
-        queryForDoi: queryCircleForDoi,
+        queryForEdition: queryCircleForEdition,
         sync: syncCircleIndex,
         meta: getCircleMeta,
         upsert: upsertCircleEvents
@@ -534,7 +534,7 @@ async function maybeTriggerBackgroundCircleSync(io) {
     } catch (_) { /* best-effort */ }
 }
 
-async function assemble(url, io, { allowTier2AutoPull = false, transientOutage = null, doiHint } = {}) {
+async function assemble(url, io, { allowTier2AutoPull = false, transientOutage = null, hints } = {}) {
     const { url: canonical, candidates, rawAliases, article, articleHash, priorHashes, aliasMap } = await resolveArchived(url, io);
     const allKnownHashes = [
         ...(articleHash ? [articleHash] : []),
@@ -603,7 +603,7 @@ async function assemble(url, io, { allowTier2AutoPull = false, transientOutage =
     }
 
     // Foreign NOSTR rings (only when `networkOverlay` is enabled)
-    let doi = null;
+    let editionGroups = [];
     let foreign = {
         circleEvents: [],
         networkEvents: [],
@@ -626,8 +626,10 @@ async function assemble(url, io, { allowTier2AutoPull = false, transientOutage =
         ]);
 
         // Tier 0: Zero-leak local Circle Index lookup (<5 ms)
-        const key = pageDoi(url, article, doiHint);
-        if (key) doi = await safeCall(() => circleDoi(io, key, discoveryCandidates, followSet), { key, editions: [] });
+        editionGroups = await Promise.all(pageIdentifiers(url, article, hints).map(async identity => ({
+            key: identity.key, label: identity.label, version: identity.version,
+            editions: await safeCall(() => circleEdition(io, identity, discoveryCandidates, followSet), [])
+        })));
         const circleHit = await safeCall(
             () => io.circle.queryForUrl(discoveryCandidates, allKnownHashes),
             { events: [], profiles: {} }
@@ -718,10 +720,12 @@ async function assemble(url, io, { allowTier2AutoPull = false, transientOutage =
         resolveTime: resolveItemMediaTime
     });
 
-    if (doi) {
-        projection.pageContext.doi = doi;
-        projection.counts.pageContextCount += doi.editions.length;
-        projection.absence.circleCount += doi.editions.length;
+    if (editionGroups.length) {
+        // A publication can match both the DOI and the arXiv ID.
+        const count = new Set(editionGroups.flatMap(g => g.editions.map(e => e.id))).size;
+        projection.pageContext.editionGroups = editionGroups;
+        projection.counts.pageContextCount += count;
+        projection.absence.circleCount += count;
     }
     return { canonical, candidates, article, projection };
 }
@@ -745,7 +749,7 @@ async function handleLookup(message, sender, io) {
     const current = sender?.id === io.runtimeId() && validUrl(tabUrl)
         && tabUrl.split('#')[0] === message.url.split('#')[0];
     const { projection } = await assemble(message.url, io, {
-        doiHint: current && !isHiddenOnSite && !sender.frameId ? message.doiHint : null,
+        hints: current && !isHiddenOnSite && !sender.frameId ? message.hints : null,
         allowTier2AutoPull: current && !isHiddenOnSite
     });
     const summary = toLookupSummary(projection);
@@ -769,8 +773,8 @@ async function handleCard(message, sender, io) {
             return BAD;
         }
     }
-    const doiHint = io.isEnabled('networkOverlay') ? await io.readDoi?.(sender, message.url) : null;
-    const { projection } = await assemble(message.url, io, { doiHint });
+    const hints = io.isEnabled('networkOverlay') ? await io.readPageHints?.(sender, message.url) : null;
+    const { projection } = await assemble(message.url, io, { hints });
     const want = Array.isArray(ids) && ids.length > 0 ? new Set(ids) : null;
     const filtered = want
         ? projection.items.filter((it) => want.has(it.id))
@@ -795,10 +799,11 @@ async function handlePull(message, sender, io) {
     const archived = await resolveArchived(message.url, io);
     const { url: canonical, candidates, articleHash, priorHashes, aliasMap } = archived;
     const discoveryCandidates = buildDiscoveryCandidates(message.url, candidates, aliasMap);
-    const doiHint = await io.readDoi?.(sender, message.url);
-    if ('doi' in message) {
+    const hints = await io.readPageHints?.(sender, message.url);
+    if ('doi' in message) return BAD; // A stale DOI card must never fall through to a URL pull.
+    if ('editionKey' in message) {
         if (siteIsMuted(await io.readSiteOff(), message.url)) return DISABLED;
-        return pullDoi(message, sender, io, archived, discoveryCandidates, doiHint);
+        return pullEdition(message, sender, io, archived, discoveryCandidates, hints);
     }
     const knownHashes = [
         ...(articleHash ? [articleHash] : []),
@@ -845,7 +850,7 @@ async function handlePull(message, sender, io) {
     };
     if (!totalOutage) setPullCache(canonical, next);
 
-    const { projection } = await assemble(message.url, io, { doiHint, transientOutage: totalOutage ? { relaysFailed: pulled.relaysFailed } : null });
+    const { projection } = await assemble(message.url, io, { hints, transientOutage: totalOutage ? { relaysFailed: pulled.relaysFailed } : null });
     if (sender && sender.tab) io.setBadge(sender.tab.id, toLookupSummary(projection));
 
     return {
