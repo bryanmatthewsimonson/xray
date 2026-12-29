@@ -20,7 +20,7 @@ wins; fix the line.*
 
 The nineteen blockers of [`ROAD_TO_1_0.md`](ROAD_TO_1_0.md)
 (2026-08-09), each re-checked against the tree today.
-**7 closed · 4 partly done · 8 open.** "Owner" is the
+**7 closed · 5 partly done · 7 open.** (B12 updated 2026-12-28.) "Owner" is the
 [`RESET_PLAN.md`](RESET_PLAN.md) §7 track that holds what is left.
 
 | # | Blocker | State | Evidence | Owner |
@@ -36,7 +36,7 @@ The nineteen blockers of [`ROAD_TO_1_0.md`](ROAD_TO_1_0.md)
 | B9 | The front door misstates what shipped | partly done | `release.yml` refuses an empty CHANGELOG section (#318, JOURNAL 2026-08-09). #398 (`94733e1`, 2026-09-26) rebuilt CHANGELOG `[Unreleased]` from the merged PRs and corrected README's version and counts, CLAUDE.md and two code headers (R0's front-door box, ticked). Still open: Settings "Enable the Network page (Phase 25)" (`options.html`), README's Status still told in phase numbers rather than user jobs, and B9's CI check that `[Unreleased]` is non-empty while `main` is ahead of the newest tag | R6 (its doc-currency guard names both the empty `[Unreleased]` and `Phase \d+` in user-facing HTML or docs) |
 | B10 | Three features reachable only through DevTools | open | still no Settings control for `reviewCoordination`, `storeFirstPublish`, `extractionAnalysisPublishing` | R2 "Flags" |
 | B11 | Flag registry noise; the guide's flag table is wrong | partly done | eight dead flags retired (#317, `bd0396d`). The guide no longer lists them but omits four live flags (`aiVision`, `directCloudTranscription`, `storeFirstPublish`, `extractionAnalysisPublishing`); no flag ledger, no guard | R2 "Flags"; R6 |
-| B12 | Publish fires on one click; disclosures arrive as toasts | open | the reader's Publish button still calls `publish()` directly | R4 "Publish pre-flight" |
+| B12 | Publish review | partly done | Reader and case brief review the signing key, write relays and release scope before sending. [Reader preview](../src/reader/share.js) counts the initial selections. Optional batches that depend on earlier writes still have conditional descriptions. | R4 "Publish pre-flight" |
 | B13 | No first hour | open | install only registers the right-click menus; no surface links to the user guide (Settings has a "Capture tips" link to the capture guide) | R4 "First run" |
 | B14 | The group workflow has never been used by two people | open | no two-person walk on the ledger | R7 two-person walk |
 | B15 | Group surfaces show authors as raw hex | open | the reader and the side panel still slice hex keys | R7 (with B14) |

@@ -12,7 +12,8 @@ import { Utils } from './utils.js';
 import { Crypto } from './crypto.js';
 
 export const Storage = (() => {
-  const area = (typeof browser !== 'undefined' && browser.storage) ? browser.storage.local : chrome.storage.local;
+  // Pure parsers also run in the static viewer, outside an extension.
+  const area = globalThis.browser?.storage?.local ?? globalThis.chrome?.storage?.local;
 
   // The callback API reports a failure ONLY through runtime.lastError,
   // readable inside that callback (JOURNAL 2026-09-24).

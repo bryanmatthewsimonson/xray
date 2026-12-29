@@ -3,6 +3,7 @@
 // background stores `{ url, itemIds }` under `overlay_sidepanel_focus` and
 // opens the side panel, which fetches the full context through `xray:overlay:card`.
 
+import { share, openForShare } from '../share/controls.js';
 import { Utils } from '../shared/utils.js';
 import { loadFlags, isEnabled } from '../shared/metadata/feature-flags.js';
 import { renderList as renderOverlayList, esc as escOverlay } from '../overlay/render.js';
@@ -85,6 +86,10 @@ function wireOverlay() {
         const btn = ev.target && ev.target.closest && ev.target.closest('[data-xr-ov-action]');
         if (!btn) return;
         const action = btn.getAttribute('data-xr-ov-action');
+        if (action === 'share' && state.focus) {
+            if (btn.dataset.ref) return share({ coord: btn.dataset.ref }, ev.shiftKey);
+            return openForShare(() => chrome.runtime.sendMessage({ type: 'xray:overlay:openReader', url: state.focus.url }));
+        }
         if (action === 'toggle-rejected') {
             state.showRejected = !state.showRejected;
             paintOverlayFocus();

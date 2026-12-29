@@ -7,6 +7,7 @@
 //     which binds `sender.tab.url` to `message.url`.
 //   - Calls `markReady('overlay')` at boot so the browser smoke `pages` check passes.
 
+import { share, openForShare } from '../share/controls.js';
 import { markReady } from '../shared/smoke-anchors.js';
 import { checkEdition } from './doi-search.js';
 import {
@@ -239,6 +240,10 @@ async function onActionClick(ev) {
     if (!btn) return;
     const action = btn.getAttribute('data-xr-ov-action');
 
+    if (action === 'share' && ev.isTrusted) {
+        if (btn.dataset.ref) return share({ coord: btn.dataset.ref }, ev.shiftKey);
+        return openForShare(() => chrome.runtime.sendMessage({ type: 'xray:overlay:openReader', url: state.url }));
+    }
     if (action === 'close') {
         postToParent({ xrOv: 'close' });
         return;

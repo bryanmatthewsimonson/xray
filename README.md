@@ -204,6 +204,10 @@ manual checklist that exercises every shipped surface.
 - **Real NOSTR crypto** — secp256k1 / BIP-340 / bech32 / NIP-44 v2,
   unit-tested against the BIP-340 vectors.
 
+## Read a shared link in your browser
+
+[X-Ray Web Lens](web-lens/README.md) opens public research links without an extension or account. It checks signatures in the browser and shows sources and disagreements together. You can host the viewer on a static HTTPS site. See [sharing and publishing](docs/USER_GUIDE.md#6-publishing) for the extension controls.
+
 ## Install
 
 **The manifest loads `dist/*.bundle.js`, and `dist/` is not in the

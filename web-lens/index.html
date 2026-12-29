@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'self'; script-src 'self'; style-src 'self'; connect-src @@RELAYS@@; form-action 'self'">
+  <base href="@@BASE@@">
+  <title>X-Ray Web Lens</title>
+  <meta name="description" content="Inspect public claims, evidence and signed research directly from Nostr relays.">
+  <link rel="stylesheet" href="lens.css">
+  <script defer src="lens.js"></script>
+</head>
+<body>
+<header>
+  <a class="brand" href="./" aria-label="X-Ray Web Lens home">
+    <svg viewBox="0 0 40 40" width="36" height="36" aria-hidden="true">
+      <circle cx="20" cy="20" r="18" fill="#133f39"/>
+      <path d="M12 12L28 28M12 28L28 12" stroke="#eaf6e6" stroke-width="3" stroke-linecap="round"/>
+      <circle cx="20" cy="20" r="4" fill="#edb56a" stroke="#133f39" stroke-width="2"/>
+    </svg>X-Ray <span>Web Lens</span>
+  </a>
+  <a href="https://github.com/bryanmatthewsimonson/xray" rel="noreferrer">Source code ↗</a>
+</header>
+<main>
+  <section id="intro">
+    <div class="eyebrow">Public research on Nostr</div>
+    <h1>Read the evidence.</h1>
+    <p>Explore what researchers have published about an article, video or person. Your browser checks each signature.</p>
+  </section>
+  <form id="search">
+    <label for="address">Article or YouTube URL, Wikidata ID, public key or naddr</label>
+    <div class="search-box">
+      <input id="address" type="text" autocomplete="off" spellcheck="false" required placeholder="Paste a link or enter Q42">
+      <button>Look up <span aria-hidden="true">→</span></button>
+    </div>
+    <small id="privacy"></small>
+  </form>
+  <div id="status" role="status"></div>
+  <div id="results"></div>
+  <noscript>JavaScript is required to query relays and check signatures in this browser.</noscript>
+  <section id="guide">
+    <div><span class="eyebrow">01 / Sources</span><h2>Check the wording</h2><p>Compare claims and quoted passages with the original article or a signed snapshot.</p></div>
+    <div><span class="eyebrow">02 / Disagreement</span><h2>Compare readings</h2><p>See the evidence and standard each reviewer used to reach a verdict.</p></div>
+    <div><span class="eyebrow">03 / Signatures</span><h2>Trace a record</h2><p>A valid signature tells you which key signed the record. It cannot establish whether a claim is true.</p></div>
+  </section>
+</main>
+<footer>See notes while reading articles and watching YouTube. <a href="https://github.com/bryanmatthewsimonson/xray#install" rel="noreferrer">Install X-Ray Reader ↗</a></footer>
+</body>
+</html>
