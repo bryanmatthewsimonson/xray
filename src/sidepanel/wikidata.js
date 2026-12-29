@@ -57,7 +57,7 @@ export function showMatch(match, reset, author) {
     const host = document.querySelector('#xr-network-claims');
     const status = document.createElement('div');
     status.className = 'xr-wd';
-    status.textContent = 'Including ' + match.name + ' · ' + shortNpub(match.key) + ' via Wikidata, signed by ' + author(match.signer).text;
+    status.textContent = 'Including ' + match.name + ' · ' + shortNpub(match.key) + (match.event.kind === 1985 ? ' via Circle, signed by ' : ' via Wikidata, signed by ') + author(match.signer).text;
     status.title = 'Signer ' + match.signer + '\nSubject ' + match.key;
     const clear = document.createElement('button');
     clear.textContent = 'Exclude this key';

@@ -25,6 +25,29 @@ export const ENTITY_RECORD_KIND = 30071;
 
 function nowSeconds() { return Math.floor(Date.now() / 1000); }
 
+// NIP-32 identity assertion. Both subjects are entity keys, never the
+// researchers who happen to have published the associated records.
+export function buildSameAsLabelEvent({ left, right, reason, createdAt = nowSeconds() }) {
+    const tags = [['L', 'xray/same-as'], ['l', 'sameAs', 'xray/same-as'],
+        ...[left, right].sort().map(pk => ['p', pk, '', 'entity'])];
+    const event = { kind: 1985, tags, created_at: createdAt, content: typeof reason === 'string' ? reason.trim() : '' };
+    if (!parseSameAsLabelEvent(event)) throw new Error('Two distinct entity keys and a reason (1–500 characters) are required.');
+    return event;
+}
+
+export function parseSameAsLabelEvent(event) {
+    if (event?.kind !== 1985 || !Array.isArray(event.tags) || event.tags.length !== 4
+        || !event.tags.every(t => Array.isArray(t) && t.every(v => typeof v === 'string')) || typeof event.content !== 'string'
+        || !event.content.trim() || event.content.length > 500) return null;
+    const tags = name => event.tags.filter(t => Array.isArray(t) && t[0] === name);
+    const ns = tags('L'), labels = tags('l'), subjects = tags('p');
+    if (ns.length !== 1 || ns[0].length !== 2 || ns[0][1] !== 'xray/same-as' || labels.length !== 1 || labels[0].length !== 3
+        || labels[0][1] !== 'sameAs' || labels[0][2] !== 'xray/same-as'
+        || subjects.length !== 2 || subjects[0][1] === subjects[1][1]
+        || subjects.some(t => t.length !== 4 || t[2] || t[3] !== 'entity' || !/^[a-f0-9]{64}$/.test(t[1]))) return null;
+    return { keys: subjects.map(t => t[1]), reason: event.content.trim(), signer: event.pubkey };
+}
+
 // ------------------------------------------------------------------
 // The OwnedKeys manifest (kind 30069)
 // ------------------------------------------------------------------

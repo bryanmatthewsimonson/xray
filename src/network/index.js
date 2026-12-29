@@ -11,6 +11,7 @@
 // droppable `xray-network` cache (25.2b) so the page opens populated;
 // the "new since you last looked" strip is firstSeenAt > lastLookedAt.
 
+import { createReviewedClaim } from '../reader/claim-lookup.js';
 import { loadFlags, isEnabled } from '../shared/metadata/feature-flags.js';
 import { markReady } from '../shared/smoke-anchors.js';
 import { FollowModel } from '../shared/follow-model.js';
@@ -675,7 +676,7 @@ async function onQueueClick(ev) {
     if (!proposal) return;
 
     if (btn.dataset.action === 'accept') {
-        const result = await acceptProposal(proposal);
+        const result = await acceptProposal(proposal, createReviewedClaim);
         if (result.status === 'incorporated') {
             setStatus(`Accepted the ${CLASS_LABELS[proposal.class].toLowerCase()} — provenance recorded (${shortNpub(proposal.author)}).`);
         } else {

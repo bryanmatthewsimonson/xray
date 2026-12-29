@@ -17,6 +17,7 @@
 //           and kind-0 author profiles.
 
 import { replaceableKey } from '../nostr-events.js';
+import { parseRelationshipEvent } from '../evidence-linker.js';
 import { widenRelays } from '../network-feed.js';
 import { extractRawMirrorTarget, decodeEmbeddedMirrorTarget, stripMirrorDirective, mirrorDiscoverySource, matchesDiscoverySource, articleAnswersTo } from '../url-identity.js';
 import { CASE_BRIEF_MARKER } from '../corpus-publish.js';
@@ -246,6 +247,11 @@ export function buildGraphJoinFilters(hop1Events, { authors = null, knownHashes 
             }
         }
         if (ev.kind === 30055) {
+            if (tags.some(t => t[0] === 'relationship' && t[1] === 'duplicates')) {
+                const edge = parseRelationshipEvent(ev);
+                if (!edge || (authors && ![pk, edge.source.coord.split(':')[1], edge.target.coord.split(':')[1]]
+                    .every(key => authors.includes(key)))) continue;
+            }
             for (const t of tags) {
                 if (!Array.isArray(t) || t[0] !== 'a') continue;
                 const m = COORD_30040_RE.exec(String(t[1] || ''));
@@ -283,6 +289,23 @@ export function buildGraphJoinFilters(hop1Events, { authors = null, knownHashes 
         filters.push({ kinds: [0], authors: [...signerPubkeys].slice(0, 50), limit: 60 });
     }
     return filters;
+}
+
+// Follow only a signed, direct edge from an actual page claim. Never seed a
+// lookup just because someone tagged the page URL on an unrelated edge.
+export function linkedRefs(events, roots, relationship, authors) {
+    const refs = new Set();
+    for (const ev of events) {
+        if (ev.kind !== 30055 || (authors && !authors.includes(ev.pubkey))) continue;
+        const link = parseRelationshipEvent(ev);
+        if (link?.relationship !== relationship) continue;
+        const a = link.source.coord, b = link.target.coord;
+        const ref = roots.has(a) ? b : roots.has(b) ? a : null;
+        const match = COORD_30040_RE.exec(ref);
+        if (match && !roots.has(ref) && (!authors || authors.includes(match[1]))) refs.add(ref);
+        if (refs.size === 40) break;
+    }
+    return refs;
 }
 
 /**
@@ -354,14 +377,33 @@ export async function pullPageFromRelays({
     // Also resolve any counterpart 30040s discovered inside Hop 2 30055 links
     const extraCounterpartFilters = buildGraphJoinFilters(
         hop2Events.filter((e) => e && e.kind === 30055),
-        { authors: null, knownHashes: [] }
+        { authors, knownHashes: [] }
     ).filter((f) => Array.isArray(f.kinds) && f.kinds.length === 1 && f.kinds[0] === 30040);
     if (extraCounterpartFilters.length) {
         const extraChunks = await Promise.all(extraCounterpartFilters.map(runFilter));
         for (const chunk of extraChunks) hop2Events.push(...chunk);
     }
 
-    const all = dedupeReplaceableDeterministic([...hop1Events, ...hop2Events]);
+    const joined = dedupeReplaceableDeterministic([...hop1Events, ...hop2Events]);
+    const roots = new Set(hop2Filters.flatMap(f => f['#a'] || []).filter(ref =>
+        !authors || authors.includes(ref.split(':')[1])));
+    const equivalents = linkedRefs(joined, roots, 'duplicates', authors);
+    const related = [];
+    if (equivalents.size) {
+        const kinds = [30054, 30055, 30063];
+        const matches = await runFilter({ kinds, '#a': [...equivalents], ...(authors && { authors }), limit: 150 });
+        related.push(...matches.filter(e => kinds.includes(e.kind) && (!authors || authors.includes(e.pubkey))
+            && e.tags?.some(t => t[0] === 'a' && equivalents.has(t[1]))).slice(0, 150));
+        // Resolve the cited source for a contradiction, never its judgments.
+        const refs = linkedRefs(related, equivalents, 'contradicts', authors);
+        if (refs.size) {
+            const parts = [...refs].map(ref => COORD_30040_RE.exec(ref));
+            const claims = await runFilter({ kinds: [30040], authors: [...new Set(parts.map(m => m[1]))],
+                '#d': [...new Set(parts.map(m => m[2]))], limit: 40 });
+            related.push(...claims.filter(e => e.kind === 30040 && refs.has(replaceableKey(e))));
+        }
+    }
+    const all = dedupeReplaceableDeterministic([...joined, ...related]);
     const profiles = {};
     const contentEvents = [];
     for (const ev of all) {

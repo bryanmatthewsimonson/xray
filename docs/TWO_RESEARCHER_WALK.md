@@ -8,6 +8,8 @@ With dependencies installed and Playwright Chromium available, run `npm run smok
 
 The walk signs public test vectors through each profile's local signer and publishes through the extension worker. B applies Reader mode in Setup, imports a Follow Pack copied from Web Lens and later enables public sharing. The walk checks author-only sync filters, an offline Circle card, a temporary Wikidata match, a deterministic platform account, accepted claim and verdict provenance, and separate authors on contrary judgments. A test helper calls the entity, proposal and share functions directly. It does not exercise every dialog, an external signer, a live deployment or relay replication.
 
+The walk also opens a second report linked to A's claim. B sees the original judgment there and chooses **Accept into Library → Same assertion**. The test checks the new quote, selector, source URL, linked coordinate and signer on a cached identity match. None of these actions should contact the relay.
+
 ## Live check for B14 and B15
 
 Use public material both participants have agreed to share. Each person keeps their own key. Confirm the full npubs independently. Names are self-reported and may coincide. Public events can persist after deletion. The Web Lens host and read relays learn each lookup.

@@ -9,7 +9,9 @@ import { equivalencePubkeys, wikidataFilter, wikidataMatches } from '../src/shar
 import { buildFeedFilters, scopedEvents, assembleFeed } from '../src/shared/entity-feed.js';
 import { assembleNetworkFeed } from '../src/shared/network-feed.js';
 import { extractProposals, acceptProposal, loadIncorporated } from '../src/shared/incorporation.js';
-import { queryCircleForUrl } from '../src/shared/context/circle-index.js';
+import { EvidenceLinker } from '../src/shared/evidence-linker.js';
+import { FollowModel } from '../src/shared/follow-model.js';
+import { queryCircleForUrl, circleMatches } from '../src/shared/context/circle-index.js';
 import { authorDirectory } from '../src/network/author-directory.js';
 import { prepareLink } from '../src/share/controls.js';
 
@@ -61,4 +63,11 @@ async function incorporate(url, pubkey) {
     };
 }
 
-window.groupWalk = { sign: Signer.signEvent, includeSubject, incorporate, prepareLink };
+async function checkLink() {
+    const [claim] = Object.values(await ClaimModel.getAll());
+    const [link] = Object.values(await EvidenceLinker.getAll());
+    const [label] = await circleMatches(await Signer.getPublicKey(), await FollowModel.getSet({ scope: 'global' }));
+    return { claim, link, label };
+}
+
+window.groupWalk = { checkLink, sign: Signer.signEvent, includeSubject, incorporate, prepareLink };

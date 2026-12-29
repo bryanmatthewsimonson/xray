@@ -45,12 +45,13 @@
     "kind": 1985,
     "name": "Label",
     "status": "active",
-    "family": "Assessment, forensic and verdict mirrors plus review requests",
+    "family": "Assessment, forensic and verdict mirrors, review requests and attributed identity links",
     "transport": "relay",
     "emitters": {
       "assessment-mirror": "src/shared/metadata/builders.js#buildAssessmentMirrorEvent",
       "forensic-mirror": "src/shared/metadata/builders.js#buildForensicFindingMirrorEvent",
       "verdict-mirror": "src/shared/truth-builders.js#buildVerdictMirrorEvent",
+      "same-as": "src/shared/identity-builders.js#buildSameAsLabelEvent",
       "review-label": "src/shared/metadata/builders.js#buildReviewRequestLabelEvent"
     }
   },

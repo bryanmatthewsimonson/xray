@@ -17,8 +17,9 @@ import { Utils } from '../utils.js';
 import { dedupeReplaceable } from '../nostr-events.js';
 import { widenRelays } from '../network-feed.js';
 import { exactWebDiscoveryKey, discoveryUrlKey, discoveryUrlCandidates, resolveEventWebIdentity, eventMatchesPageUrls } from './anchor-resolve.js';
-import { isArticleSnapshotOfUrls, isSyntheticArticleEvent } from './relay-pull.js';
+import { linkedRefs, isArticleSnapshotOfUrls, isSyntheticArticleEvent } from './relay-pull.js';
 import { articleIdentifiers } from './doi.js';
+import { parseSameAsLabelEvent } from '../identity-builders.js';
 
 export const CONTEXT_INDEX_DB = 'xray-context-index';
 export const CONTEXT_INDEX_DB_VERSION = 4;
@@ -223,6 +224,39 @@ export async function queryCircleForEdition(key) {
     return (await req(store.index('byEdition').getAll(key, 50))).map(row => row.event);
 }
 
+// Addressable event keys already contain kind and signer. Limit candidate
+// scans to current follows even if the index retains an old Follow Pack.
+export async function circleClaims(authors) {
+    if (!authors.length) return [];
+    const db = await openContextIndexDb();
+    const store = db.transaction(EVENTS_STORE).objectStore(EVENTS_STORE);
+    const groups = await Promise.all(authors.filter(a => HEX64_RE.test(a)).map(pk => {
+        const range = IDBKeyRange.bound('30040:' + pk + ':', '30040:' + pk + ';', false, true);
+        return req(store.getAll(range, MAX_EVENTS_PER_AUTHOR));
+    }));
+    return groups.flat().map(row => row.event);
+}
+
+export async function circleJudgments(ref, authors, dismissed) {
+    const db = await openContextIndexDb();
+    const index = db.transaction(EVENTS_STORE).objectStore(EVENTS_STORE).index('byCoord');
+    const rows = await req(index.getAll(ref, 150));
+    return rows.filter(r => [30055, 30063].includes(r.kind) && authors.has(r.event.pubkey)
+        && !dismissed[r.key]).map(r => r.event);
+}
+
+export async function circleMatches(subject, follows) {
+    if (!subject || !follows.length) return [];
+    const db = await openContextIndexDb();
+    const rows = await req(db.transaction(EVENTS_STORE).objectStore(EVENTS_STORE).index('byEntity').getAll(subject));
+    const trusted = new Set(follows.map(f => f.pubkey));
+    return rows.flatMap(({ event }) => {
+        const label = parseSameAsLabelEvent(event);
+        if (!label || !trusted.has(label.signer) || !label.keys.includes(subject)) return [];
+        return [{ event, key: label.keys.find(k => k !== subject), signer: label.signer, name: label.reason }];
+    }).slice(0, 12);
+}
+
 /**
  * Upsert verified events into the Circle Context Index (newer replaces older
  * for addressable coordinates). Also ingests kind-0 profile metadata.
@@ -325,7 +359,7 @@ export async function getCircleMeta() {
  * @param {string|string[]} urlOrCandidates
  * @param {string[]} [extraHashes]  optional known local article hashes
  */
-export async function queryCircleForUrl(urlOrCandidates, extraHashes = []) {
+export async function queryCircleForUrl(urlOrCandidates, extraHashes = [], paired = []) {
     const raw = Array.isArray(urlOrCandidates) ? urlOrCandidates.filter(Boolean) : discoveryUrlCandidates(urlOrCandidates);
     const candidates = [...new Set(raw.flatMap((u) => [u, exactWebDiscoveryKey(u), discoveryUrlKey(u)]).filter(Boolean))];
     const candSet = new Set(candidates);
@@ -390,8 +424,21 @@ export async function queryCircleForUrl(urlOrCandidates, extraHashes = []) {
             }
         }
     }
+    const localPairs = paired.filter(c => /^30040:[0-9a-f]{64}:.+/.test(c)).slice(0, 40);
+    for (const ref of localPairs) extraCoords.add(ref);
     for (const c of extraCoords) {
         addRows(await req(byCoord.getAll(c)));
+    }
+
+    // byCoord includes the judgments on each paired claim. If a duplicate
+    // turned up in hop 2, resolve a further contradiction's source only.
+    const edges = [...collected.values()].filter(r => r.kind === 30055).map(r => r.event);
+    const roots = new Set([...collected.values()].filter(r => r.kind === 30040
+        && eventMatchesPageUrls(r.event, candSet)).map(r => r.key));
+    const equivalents = linkedRefs(edges, roots, 'duplicates');
+    for (const ref of localPairs) equivalents.add(ref);
+    for (const ref of linkedRefs(edges, equivalents, 'contradicts')) {
+        if (!collected.has(ref)) addRows([await req(evStore.get(ref))]);
     }
 
     // Hop 2: Entity context (Entity Pages & 30064 words-vs-deeds, capped to keep fast)

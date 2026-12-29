@@ -23,7 +23,7 @@ The [appendix](#appendix) separates unshipped designs from historical records.
 | [1](#kind-1) | MentionNote | gated by `entityCorpusPublishing` | Entity-signed article mention |
 | [3](#kind-3) | ContactList | gated by `followListPublishing` | Opt-in mirror of global follows |
 | [5](#kind-5) | DeletionRequest | active | Best-effort removal of the signer’s own entity-sync records |
-| [1985](#kind-1985) | Label | active | Assessment, forensic and verdict mirrors plus review requests |
+| [1985](#kind-1985) | Label | active | Assessment, forensic and verdict mirrors, review requests and attributed identity links |
 | [10002](#kind-10002) | RelayList | active | Preferred relays |
 | [10063](#kind-10063) | BlossomServerList | active | Public media servers |
 | [22242](#kind-22242) | RelayAuth | active | NIP-42 relay handshake only |
@@ -319,6 +319,7 @@ Addressable. A typed link between two claims — the cross-source contradiction 
 - **`contradicts` and `duplicates` are symmetric**: the two coordinates MUST be sorted lexically — both in the `d` hash and in `a`-tag order — so the same logical link republishes the same `d` regardless of creation direction, and the `source`/`target` markers carry no meaning. **`supports`, `updates` and `depends-on` are directional** (source → target) and hash in semantic order.
 - The `d` MUST be recomputable from the two `a` tags + `relationship`. The 4th-position markers on `a`/`e` follow the same role-marker idiom as `p` tags elsewhere in this NIP.
 - `r` tags carry each claim's `r` verbatim, `i` tags the normalized forms (values deduplicated when both claims share a URL); one `k` = `web` accompanies them. Relationship events anchor to the claims (via `a`), not to pages — the URL tags exist for `#r`-join convenience and MAY be omitted when an endpoint's URL is unknown.
+- A client may show judgments and contradictions from the other end of one `duplicates` edge. Keep each judgment on its original claim. Credit both the link signer and the judgment signer, preserve the source link and filter each author by the reader's active scope. A second duplicate does not extend this lookup.
 - Surfacing rule: a `contradicts` link SHOULD surface a warning indicator on **both** claims wherever they render.
 - A consumer that meets a `relationship` value it does not recognize SHOULD NOT store or interpret the link (it MUST NOT treat it as any known value), and MAY display the raw value as an opaque label. This is what X-Ray does: its local store refuses the value and its feeds and graph show it verbatim.
 
@@ -1043,9 +1044,9 @@ returns both captures OF that URL and articles LINKING to it; the `link`/`captur
 History: this tag first shipped as `cites` (2026-07, briefly). "Citation" overstated the semantics — the tag asserts a hyperlink, not a scholarly citation — so it was renamed before any tagged release. Consumers MAY read `cites` tags with identical positions from events published in that window; publishers MUST emit `link`.
 
 <a id="kind-1985"></a>
-## Kind 1985 — label mirrors (NIP-32)
+## Kind 1985 — labels (NIP-32)
 
-Consolidated grammar for the plain-NIP-32 `1985` events an X-Ray publisher emits. Each is a MIRROR of a richer parameterized event — an aggregation convenience for generic NIP-32 consumers, never the primary record — and each uses exactly one of three namespaces. The full rules live in the parent-kind sections; the invariants gathered here:
+X-Ray uses three namespaces to mirror richer events. Review coordination and entity identity assertions use standalone labels. The namespace determines the subject and interpretation of a label.
 
 | Namespace (`L`) | Mirrors | Labeled subjects | Person-labeling rule |
 |---|---|---|---|
@@ -1053,7 +1054,9 @@ Consolidated grammar for the plain-NIP-32 `1985` events an X-Ray publisher emits
 | `xray/forensic` | kind 30062 | the subject `p` + the source `r` URL | Does label a pubkey — consumers SHOULD treat it as a **structural observation, not a verdict**, surface the 30062's required counter-read alongside it; it carries no score and asserts no intent |
 | `xray/adjudication` | kind 30063 | the claim's `a` coordinate + the source `r` URL | Labels **content, never a pubkey** |
 | `xray/review` | nothing (a standalone coordination label, Phase 25.4) | the labeled artifact's `a` coordinate (+ optional exact `e` id + verbatim `r` URL) | **No `p` tag, ever** — same rule as `xray/assessment` |
+| `xray/same-as` | standalone identity assertion | two distinct entity keys | The signer asserts that two keys identify the same subject. It conveys no reputation or control over either key. |
 
+- An `xray/same-as` assertion has exactly four tags. Use `["L","xray/same-as"]`, `["l","sameAs","xray/same-as"]` and two `["p","<64 lowercase hex>","","entity"]` tags in ascending key order. The content contains a public reason or evidence, trimmed to 1–500 characters. The relationship is symmetric. Verify the signature, show the signer and reason, and require an explicit choice to include the second key. X-Ray uses current Circle follows, never applies the claim transitively and leaves the local registry untouched.
 - `l` values come from the namespace's vocabulary in the parent section (assessment labels, forensic maneuvers, verdict states); at most one `l` per value.
 - **`xray/review` vocabulary (exhaustive):** `review-requested` ("I want adversarial eyes on this" — stamped by an author on their OWN artifact) and `review-done`. A target with a `review-requested` and no NEWER `review-done` is an open request; anyone's `review-done` closes it, and a newer re-request re-opens it. Additive vocabulary on an existing kind — no format change; publish is gated by the `reviewCoordination` flag (default off).
 - **Kind 30064 (integrity findings) deliberately has NO 1985 mirror**: a bare match-label on a person's pubkey, stripped of its evidence and caveats, is exactly the decontextualized person-grade that family forbids — the full 30064 is the only wire shape.

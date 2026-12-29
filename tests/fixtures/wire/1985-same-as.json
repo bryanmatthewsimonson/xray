@@ -1,0 +1,48 @@
+{
+  "builder": {
+    "fn": "buildSameAsLabelEvent",
+    "module": "src/shared/identity-builders.js"
+  },
+  "createdAt": 1700000000,
+  "event": {
+    "content": "Same registry entry.",
+    "created_at": 1700000000,
+    "id": "e5933921769d02ef23322869b8abed4f7b0b3f3b64210f38a597062cea9cd9a9",
+    "kind": 1985,
+    "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+    "sig": "2c2ddcc031fd5a6f7a82b51e4fe680b79f01af0d6a15bf0dfb93e4e1486caf43cbdc144742b1273a1182bc71c01bbe3a20e581d76ac36721826fd36a52cd729d",
+    "tags": [
+      [
+        "L",
+        "xray/same-as"
+      ],
+      [
+        "l",
+        "sameAs",
+        "xray/same-as"
+      ],
+      [
+        "p",
+        "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+        "",
+        "entity"
+      ],
+      [
+        "p",
+        "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
+        "",
+        "entity"
+      ]
+    ]
+  },
+  "inputs": {
+    "left": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+    "reason": "Same registry entry.",
+    "right": "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9"
+  },
+  "kind": 1985,
+  "notes": "A researcher attributes a symmetric equivalence between two entity keys.",
+  "rebuild": "exact",
+  "shape": "same-as",
+  "signer": "TV1"
+}

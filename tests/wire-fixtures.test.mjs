@@ -197,7 +197,7 @@ test('every registered shape has exactly one signed fixture, including draft-onl
         if (!row.drafts) assert.ok(![...FIXTURES.values()].some(f => f.kind === row.kind));
     }
     const shapes1985 = [...FIXTURES.values()].filter((f) => f.kind === 1985).map((f) => f.shape).sort();
-    assert.deepEqual(shapes1985, ['assessment-mirror', 'forensic-mirror', 'review-label', 'verdict-mirror'], 'all four X-Ray label shapes');
+    assert.deepEqual(shapes1985, ['assessment-mirror', 'forensic-mirror', 'review-label', 'same-as', 'verdict-mirror'], 'all five X-Ray label shapes');
     const shapes30023 = [...FIXTURES.values()].filter((f) => f.kind === 30023).map((f) => f.shape).sort();
     assert.deepEqual(shapes30023, ['capture-article', 'case-brief-article', 'entity-page-article'], 'all three 30023 shapes');
 });

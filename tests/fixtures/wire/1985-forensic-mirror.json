@@ -41,7 +41,7 @@
     "subjectPubkey": "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9"
   },
   "kind": 1985,
-  "notes": "The ONE 1985 shape that carries a p (the labeled subject, TV3) under xray/forensic.",
+  "notes": "Labels a single subject (TV3) under xray/forensic.",
   "rebuild": "exact",
   "shape": "forensic-mirror",
   "signer": "TV1"

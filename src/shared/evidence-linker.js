@@ -130,6 +130,7 @@ export const EVIDENCE_RELATIONSHIP_ICONS = {
 export function parseRelationshipEvent(event) {
     if (!event || event.kind !== 30055) return null;
     const tags = event.tags || [];
+    if (!Array.isArray(tags) || !tags.every(Array.isArray)) return null;
     const first = (name) => { const t = tags.find((x) => x[0] === name); return t ? t[1] : ''; };
     // Positional fallback applies only to UNMARKED tags — a lone tag
     // carrying the opposite marker must not be misattributed (e.g. a
@@ -143,6 +144,11 @@ export function parseRelationshipEvent(event) {
     };
     const srcA = marked('a', 'source', 0);
     const tgtA = marked('a', 'target', 1);
+    // Ambiguous or self-referential duplicates cannot establish equivalence.
+    if (first('relationship') === 'duplicates' && (
+        tags.filter(t => t[0] === 'relationship').length !== 1 ||
+        tags.filter(t => t[0] === 'a').length !== 2 || !parseClaimCoord(srcA?.[1]) ||
+        !parseClaimCoord(tgtA?.[1]) || srcA[1] === tgtA[1])) return null;
     const srcE = marked('e', 'source', 0);
     const tgtE = marked('e', 'target', 1);
     return {

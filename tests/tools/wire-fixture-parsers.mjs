@@ -24,7 +24,7 @@ import { parseReviewLabelEvent } from '../../src/shared/metadata/builders.js';
 import { parseCaseBriefEvent, CASE_BRIEF_MARKER, caseBriefDTag } from '../../src/shared/corpus-publish.js';
 import { ENTITY_PAGE_MARKER, entityPageDTag } from '../../src/shared/entity-page-publish.js';
 import { parseExtractionAnalysisEvent, extractionDTag } from '../../src/shared/extraction-publish.js';
-import { parseOwnedKeysManifest, parseEntityRecordEvent, verifyDelegationTag, OWNED_KEYS_D } from '../../src/shared/identity-builders.js';
+import { parseSameAsLabelEvent, parseOwnedKeysManifest, parseEntityRecordEvent, verifyDelegationTag, OWNED_KEYS_D } from '../../src/shared/identity-builders.js';
 import { parseFollowListEvent } from '../../src/shared/follow-publish.js';
 import { parseFeedEvent } from '../../src/shared/entity-feed.js';
 import { ASSESSMENT_LABEL_NAMESPACE } from '../../src/shared/assessment-taxonomy.js';
@@ -193,6 +193,12 @@ export const PARSERS = {
         ] };
     },
     '1985-assessment-mirror': (f, ev) => labelRow(f, ev, ASSESSMENT_LABEL_NAMESPACE, ['misleading', 'fallacy/strawman'], f.inputs.claimCoord, false),
+    '1985-same-as': (f, ev) => {
+        const p = parseSameAsLabelEvent(ev);
+        return { parsed: p, checks: [nonNull('parseSameAsLabelEvent', p),
+            ['entity keys', p.keys, [f.inputs.left, f.inputs.right].sort()],
+            ['rationale', p.reason, f.inputs.reason], ['signer', p.signer, ev.pubkey]] };
+    },
     '1985-review-label': (f, ev) => {
         const p = parseReviewLabelEvent(ev);
         return { parsed: p, checks: [nonNull('parseReviewLabelEvent', p),
