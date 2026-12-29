@@ -36,7 +36,7 @@
 // until fixed.
 
 import { EntityModel } from '../shared/entity-model.js';
-import { ClaimModel } from '../shared/claim-model.js';
+import { createReviewedClaim } from './claim-lookup.js';
 import { AssessmentModel } from '../shared/assessment-model.js';
 import { EvidenceLinker } from '../shared/evidence-linker.js';
 import { ForensicModel, ForensicBaseline } from '../shared/forensic-model.js';
@@ -746,7 +746,7 @@ export async function openLlmReview(opts) {
                         const v = perQuote || defaultSourceEntityId;
                         if (v) input.source = v;
                     }
-                    const c = await ClaimModel.create(input);
+                    const c = await createReviewedClaim(input);
                     if (row.ref) claimIdByRef[row.ref] = c.id;
                     return;
                 }

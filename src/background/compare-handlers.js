@@ -1,3 +1,5 @@
+import { parseSameAsLabelEvent } from '../shared/identity-builders.js';
+import { requirePublicSharing } from '../shared/sharing-profile.js';
 import { parseClaimCoord } from '../shared/claim-ref.js';
 import { EVIDENCE_RELATIONSHIPS } from '../shared/evidence-linker.js';
 import { Signer } from '../shared/signer.js';
@@ -13,7 +15,8 @@ export async function publishReviewed({ event, id, relays, storeFirst }, publish
     const unsigned = { kind, pubkey, content, tags, created_at };
     const tag = key => tags.find(t => t[0] === key)?.[1];
     const refs = tags.filter(t => t[0] === 'a').map(t => t[1]);
-    if (![30040, 30055].includes(kind) || !tag('d') || !tag('r') ||
+    const identity = kind === 1985;
+    if ((identity ? !parseSameAsLabelEvent(unsigned) : ![30040, 30055].includes(kind) || !tag('d') || !tag('r')) ||
         (kind === 30040 && !content.trim()) ||
         (kind === 30055 && (!EVIDENCE_RELATIONSHIPS.includes(tag('relationship')) ||
             refs.length !== 2 || refs[0] === refs[1] || !refs.every(parseClaimCoord))) ||
@@ -21,7 +24,8 @@ export async function publishReviewed({ event, id, relays, storeFirst }, publish
 
     async function checkSettings() {
         const flags = await loadFlags();
-        if (!flags.assessmentPublishing) throw new Error('Claim publishing is disabled.');
+        if (identity) await requirePublicSharing();
+        else if (!flags.assessmentPublishing) throw new Error('Claim publishing is disabled.');
         if (flags.storeFirstPublish !== storeFirst || !relays?.length ||
             JSON.stringify(await Storage.relays.getWriteUrls()) !== JSON.stringify(relays) ||
             await Signer.getPublicKey() !== pubkey) {
@@ -43,8 +47,10 @@ export async function publishReviewed({ event, id, relays, storeFirst }, publish
 }
 
 export function respondCompare(message, sender, respond, publish) {
-    if (sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL('src/library/index.html')) {
-        respond({ ok: false, error: 'Open Compare in the Research Library.' });
+    const identity = message.event?.kind === 1985;
+    const path = identity ? 'src/sidepanel/index.html' : 'src/library/index.html';
+    if (sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL(path)) {
+        respond({ ok: false, error: identity ? 'Open the entity side panel.' : 'Open Compare in the Research Library.' });
         return false;
     }
     publishReviewed(message, publish).then(respond, err => respond({ ok: false, error: err.message }));

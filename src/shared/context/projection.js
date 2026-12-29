@@ -200,6 +200,7 @@ function linkSummary(link, direction, counterpart, author, ring) {
             url: counterpart.url || counterpart.source_url || '',
             title: counterpart.title || '',
             createdAt: counterpart.created_at || counterpart.created || 0,
+            ring: counterpart.ring || 'mine',
             author: counterpart.author || null
         } : null
     };
@@ -644,16 +645,21 @@ export function buildPageContext(url, {
     const linksByRef = new Map();
     const allDepEdges = [];
     const seenLinkIds = new Set();
+    const equivalents = new Map();
     const registerLink = (link, srcRef, tgtRef, author, ring) => {
         if (!srcRef || !tgtRef) return;
         const dedupKey = `${srcRef}|${tgtRef}|${link.relationship}|${author.pubkey || 'local'}`;
         if (seenLinkIds.has(dedupKey)) return;
         seenLinkIds.add(dedupKey);
 
-        const srcSnap = link.source_snapshot || resolveCounterpart(srcRef);
-        const tgtSnap = link.target_snapshot || resolveCounterpart(tgtRef);
+        const srcSnap = resolveCounterpart(srcRef) || link.source_snapshot;
+        const tgtSnap = resolveCounterpart(tgtRef) || link.target_snapshot;
         const fromSrc = linkSummary(link, 'outgoing', tgtSnap, author, ring);
         const fromTgt = linkSummary(link, 'incoming', srcSnap, author, ring);
+        if (link.relationship === 'duplicates') {
+            equivalents.set(fromSrc, tgtRef);
+            equivalents.set(fromTgt, srcRef);
+        }
         pushMap(linksByRef, srcRef, fromSrc);
         pushMap(linksByRef, tgtRef, fromTgt);
         const srcLocal = localCoordToId.get(srcRef);
@@ -678,6 +684,20 @@ export function buildPageContext(url, {
     for (const l of foreignLinks) {
         if (!l.source || !l.target) continue;
         registerLink(l, l.source.coord, l.target.coord, l.author, l.ring);
+    }
+
+    // Keep the original claim and each signer. No inferred verdicts,
+    // transitive duplicates or changes to premise/review state.
+    for (const [edge, ref] of equivalents) {
+        const key = localCoordToId.get(ref) || ref;
+        const claim = resolveCounterpart(ref);
+        if (!claim) continue;
+        edge.evidence = {
+            ring: claim.ring || 'mine',
+            verdicts: verdictsByRef.get(key) || [],
+            assessments: assessmentsByRef.get(key) || [],
+            conflicts: (linksByRef.get(key) || []).filter(l => l.isContradiction)
+        };
     }
 
     // Premise-adjudicated-false substrate (D.4, R-026 — per-adjudicator, never consensus).
@@ -754,7 +774,7 @@ export function buildPageContext(url, {
     };
 
     const pushClaimItem = ({
-        id, ring, allowFuzzy, anchor, quote, text, isKey, source,
+        id, ring, allowFuzzy, anchor, quote, text, isKey, source, sourceUrl, aboutKeys,
         assessments, verdicts, links, integrityFindings, premiseAlerts,
         author, coord, eventId, membraneState, articleHash
     }) => {
@@ -787,7 +807,7 @@ export function buildPageContext(url, {
             membraneState: membraneState || null,
             articleHash: articleHash || null,
             detail: {
-                text: text || '',
+                sourceUrl, aboutKeys, text: text || '',
                 quote: quote || '',
                 is_key: !!isKey,
                 source: source || null,
@@ -882,6 +902,8 @@ export function buildPageContext(url, {
             text: fc.text || '',
             isKey: !!fc.isKey,
             source: fc.source || null,
+            sourceUrl: fc.url,
+            aboutKeys: allTags(fc.rawEvent, 'p').filter(t => t[3] === 'about').map(t => t[1]),
             assessments,
             verdicts,
             links,

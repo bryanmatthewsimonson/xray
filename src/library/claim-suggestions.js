@@ -125,7 +125,7 @@ async function knownLinks(other, rows, events) {
     for (const event of events) {
         if (event.kind !== 30055) continue;
         const r = parseRelationshipEvent(event);
-        add(r.source.coord, r.target.coord, r.relationship);
+        if (r) add(r.source.coord, r.target.coord, r.relationship);
     }
     const found = new Map();
     for (const { item } of rows) {
@@ -140,7 +140,11 @@ async function similaritiesFor(other, rows) {
     if (!isLocalClaimId(other.claimId) || !globalThis.indexedDB) return result;
     const db = globalThis.indexedDB;
     if (db.databases && !(await db.databases()).some(info => info.name === RAG_DB_NAME)) return result;
-    const cached = await cachedClaimVectors(other.claimId);
+    // A not-yet-saved draft has no indexed ID. An identical indexed input
+    // from another source can supply its vector without sending any text.
+    const input = claimChunkText(other);
+    const twin = other.draft && rows.find(r => isLocalClaimId(r.item.claimId) && claimChunkText(r.item) === input);
+    const cached = await cachedClaimVectors(twin ? twin.item.claimId : other.claimId);
     if (!cached.length) return result;
     const vectors = new Map(cached.map(v => [v.chunk.claimId, v]));
     function vector(item, url, hash) {
@@ -149,7 +153,7 @@ async function similaritiesFor(other, rows) {
             (hash && entry.chunk.articleHash && hash !== entry.chunk.articleHash)) return null;
         return entry.vector;
     }
-    const seed = vector(other, other.url, other.hash);
+    const seed = twin ? vector(twin.item, twin.entry.url, twin.entry.articleHash) : vector(other, other.url, other.hash);
     if (seed) for (const { item, entry } of rows) {
         const candidate = vector(item, entry.url, entry.articleHash);
         if (candidate) result.set(item.claimId, cosineSimilarity(seed, candidate));

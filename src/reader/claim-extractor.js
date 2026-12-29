@@ -6,7 +6,7 @@
 // claim fields: type, crux + confidence, subject/predicate/object
 // triple, attribution, claimant, quote-date.
 //
-// Save → `ClaimModel.create()` persists the record and returns it.
+// Save → check related claims locally before persisting the record.
 // The reader then re-renders its claims bar (below the article body)
 // and wraps the selection in a `<span class="xr-claim xr-claim--<type>">`
 // so the passage is visibly linked to a claim.
@@ -20,6 +20,7 @@
 // `source_url`, and `ClaimModel.getBySourceUrl(article.url)` is the
 // single source of truth at render and publish time.
 
+import { createReviewedClaim } from './claim-lookup.js';
 import { authorDirectory } from '../network/author-directory.js';
 import { authorChip } from '../shared/researcher.js';
 import {
@@ -96,7 +97,7 @@ export function openClaimModal(opts) {
             try {
                 const result = isEdit
                     ? await ClaimModel.update(initialClaim.id, saved)
-                    : await ClaimModel.create({
+                    : await createReviewedClaim({
                         ...saved, source_url: sourceUrl, anchor,
                         quote, article_hash: articleHash
                     });

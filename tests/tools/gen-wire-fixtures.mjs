@@ -443,6 +443,13 @@ export const SPECS = [
         async build(i, createdAt) { return withPubkey((await MB.buildClaimRelationshipEvent({ ...i, createdAt })).event, TV1); }
     },
     {
+        kind: 1985, shape: 'same-as', signer: 'TV1', rebuild: 'exact',
+        builder: { module: 'src/shared/identity-builders.js', fn: 'buildSameAsLabelEvent' },
+        notes: 'A researcher attributes a symmetric equivalence between two entity keys.',
+        inputs: { left: TV2.pubkey, right: TV3.pubkey, reason: 'Same registry entry.' },
+        build(i, createdAt) { return withPubkey(IB.buildSameAsLabelEvent({ ...i, createdAt }), TV1); }
+    },
+    {
         kind: 1985, shape: 'review-label', signer: 'TV1', rebuild: 'exact',
         builder: { module: 'src/shared/metadata/builders.js', fn: 'buildReviewRequestLabelEvent' },
         notes: 'xray/review label on an addressable coordinate; never a p.',
@@ -452,7 +459,7 @@ export const SPECS = [
     {
         kind: 1985, shape: 'forensic-mirror', signer: 'TV1', rebuild: 'exact',
         builder: { module: 'src/shared/metadata/builders.js', fn: 'buildForensicFindingMirrorEvent' },
-        notes: 'The ONE 1985 shape that carries a p (the labeled subject, TV3) under xray/forensic.',
+        notes: 'Labels a single subject (TV3) under xray/forensic.',
         inputs: { subjectPubkey: TV3.pubkey, maneuver: 'darvo/attack', sourceUrl: `${ORIGIN}/x` },
         build(i, createdAt) { return withPubkey(MB.buildForensicFindingMirrorEvent({ ...i, createdAt }).event, TV1); }
     },

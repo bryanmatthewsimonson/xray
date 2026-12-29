@@ -32,7 +32,8 @@ import { Crypto } from '../shared/crypto.js';
 import { dedupeReplaceable } from '../shared/nostr-events.js';
 import { loadFlags, isEnabled } from '../shared/metadata/feature-flags.js';
 import { adoptForeignEntity } from '../shared/adopt-entity.js';
-import { equivalencePubkeys, wikidataMatches } from '../shared/entity-equivalence.js';
+import { mountSameAs, feedKeys } from './same-as.js';
+import { wikidataMatches } from '../shared/entity-equivalence.js';
 import { scopedEvents, buildFeedFilters, claimCoords, buildJudgmentFilter, assembleFeed } from '../shared/entity-feed.js';
 import { pushEntities, pullEntities, clearRemote, pushRelayList, pullRelayList, normalizeRelayUrl } from '../shared/entity-sync.js';
 import { dedupeReport, recentMerges, DedupeDismissals } from '../shared/entity-health.js';
@@ -402,6 +403,7 @@ function renderDetail(entity) {
     renderLinkedAccounts(entity.id);
     $('#xr-link-account').addEventListener('click', () => openAccountPicker(entity));
 
+    mountSameAs(entity, canonical, loadNetworkClaims);
     mountResearcherSearch(entity, Storage.relays.getReadUrls, loadNetworkClaims);
     const loadClaimsBtn = $('#xr-load-network-claims');
     if (loadClaimsBtn) loadClaimsBtn.addEventListener('click', () => loadNetworkClaims(entity));
@@ -512,8 +514,8 @@ async function loadNetworkClaims(entity, selected) {
     const stale = () => request !== feedRequest || !host.isConnected || state.selectedId !== entity.id;
     // KS.4: query across the entity's full equivalence set — its own
     // key plus alias/foreign member keys and linked account pubkeys.
-    const eq = await equivalencePubkeys(entity.id, selected);
-    if (stale() || (selected && !eq.breakdown.wikidata)) return;
+    const eq = await feedKeys(entity, selected);
+    if (stale() || (selected && !eq.match)) return;
     if (eq.pubkeys.length === 0) {
         host.innerHTML = `<div class="xr-side__canonical-none">This entity has no keypair, so the network can't reference it yet.</div>`;
         return;
@@ -529,7 +531,7 @@ async function loadNetworkClaims(entity, selected) {
     host.innerHTML = `<div class="xr-side__net-loading">Querying ${relays.length} relay${relays.length === 1 ? '' : 's'} across ${eq.pubkeys.length} key${eq.pubkeys.length === 1 ? '' : 's'}…</div>`;
     const query = async (filter) => {
         const response = await queryEntity(relays, filter);
-        if (response?.ok) response.events = scopedEvents(filter, response.events, eq.breakdown.wikidata?.key);
+        if (response?.ok) response.events = scopedEvents(filter, response.events, eq.match?.key);
         return response;
     };
 
@@ -563,9 +565,9 @@ async function loadNetworkClaims(entity, selected) {
     const events = dedupeReplaceable(claimsResp.events || []);
     let feed = assembleFeed(hop1Events, [], { knownPubkeys: [...knownPubkeys] });
     const keys = hop1Events.map(e => e.pubkey);
-    const author = await authorDirectory([...keys, eq.breakdown.wikidata?.signer]);
+    const author = await authorDirectory([...keys, eq.match?.signer]);
     if (stale()) return;
-    state.networkClaims = { entityId: entity.id, author, events, byRelay: claimsResp.byRelay, feed, match: eq.breakdown.wikidata };
+    state.networkClaims = { entityId: entity.id, author, events, byRelay: claimsResp.byRelay, feed, match: eq.match };
     paintNetworkClaims(entity, events, claimsResp.byRelay).catch((err) => {
         host.innerHTML = `<div class="xr-side__canonical-none">Render failed: ${escapeHtml(err.message || String(err))}</div>`;
     });
@@ -580,7 +582,7 @@ async function loadNetworkClaims(entity, selected) {
     const hop2 = await query(judgmentFilter);
     if (hop2 && hop2.ok && Array.isArray(hop2.events)) {
         feed = assembleFeed(hop1Events, hop2.events, { knownPubkeys: [...knownPubkeys] });
-        const authors = await authorDirectory([...keys, eq.breakdown.wikidata?.signer, ...hop2.events.map(e => e.pubkey)]);
+        const authors = await authorDirectory([...keys, eq.match?.signer, ...hop2.events.map(e => e.pubkey)]);
         if (!stale()) {
             state.networkClaims.author = authors;
             state.networkClaims.feed = feed;

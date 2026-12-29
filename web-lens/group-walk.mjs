@@ -17,6 +17,13 @@ import { matches } from './query.js';
 const fixture = async name => JSON.parse(await readFile(new URL('../tests/fixtures/wire/' + name + '.json', import.meta.url))).event;
 const [claim, verdict, entity, account] = await Promise.all(['30040-claim', '30063-verdict', '30071-entity-record', '32126-platform-account'].map(fixture));
 const story = claim.tags.find(t => t[0] === 'r')[1];
+const secondStory = 'https://news.example/independent-report';
+const second = await signWith({ kind: 30040, created_at: claim.created_at + 10, content: 'Jane Roe manages Acme Corp.',
+    tags: [['d', 'claim_0000000000000002'], ['r', secondStory], ['quote', 'Acme Corp. is run by Jane Roe.'],
+        ['x', 'b'.repeat(64)], ['anchor', JSON.stringify([{ type: 'TextQuoteSelector', exact: 'Acme Corp. is run by Jane Roe.' }])]] }, TV1);
+const duplicate = await signWith({ kind: 30055, created_at: second.created_at + 1, content: 'The same appointment.',
+    tags: [['d', 'rel:two-sources'], ['relationship', 'duplicates'], ['a', eventCoord(claim), '', 'source'],
+        ['a', eventCoord(second), '', 'target'], ['r', secondStory], ['r', story]] }, TV1);
 const base = 'https://lens.example/';
 const profile = (key, name) => signWith({ kind: 0, created_at: 1700000000, tags: [], content: JSON.stringify({ display_name: name }) }, key);
 const pack = await signWith({ kind: 30000, created_at: 1700000000, content: '', tags: [['d', 'team'], ['p', TV1.pubkey]] }, TV1);
@@ -105,7 +112,7 @@ try {
     browser = await pw.chromium.launch({ executablePath: resolveChrome(pw), proxy: { server: DEAD_PROXY } });
     const a = await participant(pw, TV1);
     const b = await participant(pw, TV2);
-    await publish(a, [await profile(TV1, 'Researcher A'), claim, verdict, entity, account, pack]);
+    await publish(a, [await profile(TV1, 'Researcher A'), claim, verdict, entity, account, pack, second, duplicate, await fixture('1985-same-as')]);
     const lens = await viewer(browser);
     await lens.goto(base + lensPath({ coord: eventCoord(pack) }));
     await lens.getByText('Copy for import').click();
@@ -127,7 +134,7 @@ try {
     const before = filters.length;
     const tab = await b.context().newPage();
     const src = new URL('/src/overlay/overlay-card.html#nonce=groupwalk', b.url()).href;
-    await tab.route(story, route => route.fulfill({ contentType: 'text/html', body:
+    await tab.route(u => [story, secondStory].includes(u.href), route => route.fulfill({ contentType: 'text/html', body:
         '<iframe src="' + src + '"></iframe><script>onmessage=e=>{if(e.data.xrOv==="ready") e.source.postMessage({xrOv:"show", nonce:"groupwalk",url:location.href,mode:"list"},"*")}</script>' }));
     await tab.goto(story);
     const overlay = tab.frameLocator('iframe').first();
@@ -136,6 +143,22 @@ try {
     assert.ok(card.includes('Researcher A') && card.includes(shortNpub(TV1.pubkey)), card);
     assert.equal(filters.length, before, 'reading the Circle overlay triggered a relay query');
     console.log('PASS · A published, B imported the pack, Circle rendered attributed research offline.');
+
+    await tab.goto(secondStory);
+    await overlay.getByText(/From linked claim/).first().waitFor({ timeout: 6000 });
+    const linked = await overlay.locator('body').innerText();
+    assert.ok(linked.includes('Roll-call 71') && linked.includes('Researcher A'), linked);
+    await overlay.getByRole('button', { name: 'Accept into Library' }).first().click({ timeout: 5000 });
+    await overlay.getByRole('button', { name: 'Same assertion' }).first().click({ timeout: 5000 });
+    await overlay.getByText(/In your Library/).first().waitFor({ timeout: 6000 });
+    const local = await b.evaluate(() => window.groupWalk.checkLink());
+    assert.equal(local.claim.source_url, secondStory);
+    assert.equal(local.claim.anchor[0].exact, local.claim.quote);
+    assert.equal(local.link.relationship, 'duplicates');
+    assert.ok([local.link.source_claim_id, local.link.target_claim_id].includes(eventCoord(claim)));
+    assert.equal(local.label.signer, TV1.pubkey);
+    assert.equal(filters.length, before, 'a claim review or a cached identity lookup contacted the relay');
+    console.log('PASS · Linked evidence, claim acceptance and signed Circle identity lookup stayed offline.');
 
     const result = await b.evaluate(() => window.groupWalk.includeSubject());
     assert.equal(result.name, 'Researcher A');

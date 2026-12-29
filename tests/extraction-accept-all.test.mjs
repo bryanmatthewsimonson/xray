@@ -32,8 +32,8 @@ test('the batch accepts exactly the rows per-row Accept offers — never the cov
 
 test('batch and row accept share ONE minting path', () => {
     // The 2026-08 failure signature is two copies drifting. Exactly one
-    // ClaimModel.create call site may exist in paintMember.
-    const mints = (PAINT.match(/ClaimModel\.create/g) || []).length;
+    // createReviewedClaim call site may exist in paintMember.
+    const mints = (PAINT.match(/(?:ClaimModel\.create|createReviewedClaim)\(/g) || []).length;
     assert.equal(mints, 1, `paintMember must mint through one shared path (found ${mints} call sites)`);
     assert.match(PAINT, /function acceptOne|const acceptOne/, 'the shared helper exists');
 });
@@ -65,9 +65,9 @@ test('covered atoms get LINK controls — resolution without duplicate minting',
     // Link resolves triage to the COVERING claim and must not mint:
     const linkFn = /const linkOne = async[\s\S]{0,400}/.exec(PAINT)[0];
     assert.match(linkFn, /persistTriage\(a\.key, 'accepted', coverage\[a\.key\]\)/);
-    assert.ok(!/ClaimModel\.create/.test(linkFn), 'linking must never mint a claim');
+    assert.ok(!/(?:ClaimModel\.create|createReviewedClaim)\(/.test(linkFn), 'linking must never mint a claim');
     // The single-create invariant of the whole painter still holds:
-    assert.equal((PAINT.match(/ClaimModel\.create/g) || []).length, 1);
+    assert.equal((PAINT.match(/(?:ClaimModel\.create|createReviewedClaim)\(/g) || []).length, 1);
 });
 
 test('an all-covered fold opens itself — the invisible case is the one that must be seen', () => {

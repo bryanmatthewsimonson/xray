@@ -16,6 +16,7 @@
 //   - Every operational handler re-checks `loadFlags()` on every call
 //     (MV3 wake safety).
 
+import { findRelatedClaims, createReviewedClaim } from '../reader/claim-lookup.js';
 import { Utils } from '../shared/utils.js';
 import { Storage } from '../shared/storage.js';
 import { NostrClient } from '../shared/nostr-client.js';
@@ -630,8 +631,14 @@ async function assemble(url, io, { allowTier2AutoPull = false, transientOutage =
             key: identity.key, label: identity.label, version: identity.version,
             editions: await safeCall(() => circleEdition(io, identity, discoveryCandidates, followSet), [])
         })));
+        const localIds = new Set(onPage(sources?.claims).map(c => c.id));
+        const paired = Object.values(allLinksObj || {}).flatMap(link => {
+            if (link?.relationship !== 'duplicates') return [];
+            const a = link.source_claim_id, b = link.target_claim_id;
+            return localIds.has(a) ? [b] : localIds.has(b) ? [a] : [];
+        });
         const circleHit = await safeCall(
-            () => io.circle.queryForUrl(discoveryCandidates, allKnownHashes),
+            () => io.circle.queryForUrl(discoveryCandidates, allKnownHashes, paired),
             { events: [], profiles: {} }
         );
 
@@ -890,7 +897,7 @@ async function handleIncorporate(message, io) {
         await io.incorporation.declineProposal({ ref, class: message.proposalClass || null });
         return { ok: true, action: 'dismiss', ref };
     }
-    if (action === 'accept') {
+    if (action === 'accept' || action === 'review') {
         const ref = String(message.ref || '').trim();
         const cls = String(message.proposalClass || '').trim();
         if (!ref || !cls) return BAD;
@@ -906,15 +913,25 @@ async function handleIncorporate(message, io) {
             author: (match.author && match.author.pubkey) || '',
             parsed: {
                 text: (match.detail && match.detail.text) || '',
-                url: projection.url,
+                aboutKeys: match.detail?.aboutKeys,
+                url: match.detail?.sourceUrl || projection.url,
+                anchor: match.anchor || null,
                 source: (match.detail && match.detail.source) || null,
                 quote: match.quote || null,
                 articleHash: match.articleHash || null
             }
         };
-        const res = await io.incorporation.acceptProposal(proposal);
+        if (action === 'review') {
+            if (cls !== 'claim' || match.kind !== 'claim') return BAD;
+            const { text, url, quote, articleHash, aboutKeys } = proposal.parsed;
+            const hits = await findRelatedClaims({ text, source_url: url, quote, aboutKeys, article_hash: articleHash }).catch(() => []);
+            return { ok: true, text, hits };
+        }
+        let warning;
+        const res = await io.incorporation.acceptProposal(proposal, message.choice
+            ? fields => createReviewedClaim(fields, () => message.choice, msg => { warning = msg; }) : undefined);
         return res && res.status === 'incorporated'
-            ? { ok: true, action: 'accept', result: res }
+            ? { ok: true, action: 'accept', result: res, ...(warning && { warning }) }
             : { ok: false, error: (res && res.error && res.error.message) || 'accept failed' };
     }
     return BAD;

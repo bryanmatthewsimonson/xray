@@ -102,6 +102,7 @@ function parseArticleMeta(event) {
 function parseLabelRow(event) {
     if (!event || event.kind !== 1985) return null;
     const namespace = firstTag(event, 'L');
+    if (namespace === 'xray/same-as') return null; // Only shown through the current Circle filter.
     const values = (event.tags || []).filter((t) => Array.isArray(t) && t[0] === 'l').map((t) => t[1]);
     if (!namespace && values.length === 0) return null;
     return {

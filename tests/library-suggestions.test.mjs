@@ -108,6 +108,10 @@ test('cached vectors recover paraphrases without lexical overlap and ignore mixe
     assert.equal(ranked.length, 1);
     assert.equal(ranked[0].item.claimId, b.item.claimId);
     assert.ok(ranked[0].reason.includes('Similar meaning'));
+    const draft = { ...seed, draft: true, claimId: 'claim_0000000000000099', url: 'https://elsewhere.test/' };
+    const suggestions = await suggestClaims(draft, [a, b, c, d], []);
+    assert.ok(suggestions.find(hit => hit.item.claimId === b.item.claimId)?.reason.includes('Similar meaning'));
+    assert.equal((await suggestClaims({ ...draft, quote: 'Changed input' }, [a, b], [])).length, 1);
     assert.deepEqual(await suggestClaims({ ...seed, quote: 'Updated quote' }, [b], []), []);
 });
 

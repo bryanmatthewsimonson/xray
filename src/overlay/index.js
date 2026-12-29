@@ -7,10 +7,12 @@
 //     which binds `sender.tab.url` to `message.url`.
 //   - Calls `markReady('overlay')` at boot so the browser smoke `pages` check passes.
 
+import { chooseLink } from '../reader/claim-choice.js';
 import { share, openForShare } from '../share/controls.js';
 import { markReady } from '../shared/smoke-anchors.js';
 import { checkEdition } from './doi-search.js';
 import {
+    scopeClaim,
     renderCardsView,
     renderList,
     renderYouTubeDock,
@@ -93,7 +95,7 @@ function filterByRing(list) {
         if (!it) return false;
         const r = RING_RANK[it.ring || 'mine'] ?? 0;
         return r <= maxRank;
-    });
+    }).map(item => scopeClaim(item, rank => RING_RANK[rank] <= maxRank));
 }
 
 function decorateUnlocated(list) {
@@ -315,10 +317,18 @@ async function onActionClick(ev) {
             pubkey: btn.getAttribute('data-pubkey') || undefined,
             label: btn.getAttribute('data-label') || undefined
         };
+        if (action === 'accept' && payload.proposalClass === 'claim') {
+            const review = await chrome.runtime.sendMessage({ ...payload, action: 'review' });
+            if (review?.hits?.length) payload.choice = await chooseLink(review, review.hits);
+        }
         const resp = await chrome.runtime.sendMessage(payload);
         if (resp && resp.ok) {
             postToParent({ xrOv: 'changed' });
             await fetchCard();
+        }
+        if (!resp?.ok || resp.warning) {
+            state.error = resp?.warning || resp?.error || 'Could not update the Library.';
+            paint();
         }
         return;
     }

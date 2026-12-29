@@ -14,7 +14,7 @@
 import { el, clear, isShown } from './dom.js';
 import { getArticle } from '../shared/archive-cache.js';
 import { Utils } from '../shared/utils.js';
-import { ClaimModel } from '../shared/claim-model.js';
+import { createReviewedClaim } from '../reader/claim-lookup.js';
 import {
     QuoteModel,
     QUOTE_ATTRIBUTION_CHAINS,
@@ -315,7 +315,7 @@ export async function renderRagQuotesTab(host, {
             promoteBtn.addEventListener('click', async () => {
                 promoteBtn.disabled = true;
                 try {
-                    await ClaimModel.create({
+                    await createReviewedClaim({
                         text: item.normalized_summary || item.verbatim,
                         quote: item.verbatim,
                         source: item.speaker_entity_id || item.speaker || null,

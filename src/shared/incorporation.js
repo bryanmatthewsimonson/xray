@@ -122,7 +122,7 @@ async function recordIncorporated(proposal, extra = {}) {
  * Accept one proposal. Returns
  * `{status: 'incorporated'|'failed', class, localId?, record?, error?}`.
  */
-export async function acceptProposal(proposal) {
+export async function acceptProposal(proposal, createClaim = ClaimModel.create) {
     if (!proposal || !PROPOSAL_CLASSES.includes(proposal.class) || !proposal.ref) {
         return { status: 'failed', error: new Error('invalid proposal') };
     }
@@ -130,11 +130,13 @@ export async function acceptProposal(proposal) {
     try {
         if (proposal.class === 'claim') {
             const p = proposal.parsed || {};
-            const claim = await ClaimModel.create({
+            const claim = await createClaim({
                 text: p.text,
                 source_url: p.url,          // the FOREIGN article the claim was drawn from
                 about: [],                  // local entity wiring is the adopt flow's job
+                aboutKeys: p.aboutKeys || proposal.event?.tags?.filter(t => t[0] === 'p' && t[3] === 'about').map(t => t[1]),
                 source: p.source && !/^entity_/.test(p.source) ? p.source : null,
+                anchor: p.anchor || null,
                 quote: p.quote || null,
                 article_hash: p.articleHash || null,
                 suggested_by: provenance

@@ -12,6 +12,7 @@
 // claim through ClaimModel.create stamped `llm:<model>`, Dismiss is
 // remembered on the record. Nothing auto-applies; nothing evaporates.
 
+import { createReviewedClaim } from '../reader/claim-lookup.js';
 import { el, truncate } from './dom.js';
 import { Utils } from '../shared/utils.js';
 import { Storage } from '../shared/storage.js';
@@ -377,7 +378,7 @@ function paintMember(body, { member, rec, caseId, noteAccepted, publisher = null
     // exactly what the row's input prefills with.
     const acceptOne = async (a, row, text) => {
         const finalText = (typeof text === 'string' && text.trim()) || a.text || a.quote;
-        const claim = await ClaimModel.create({
+        const claim = await createReviewedClaim({
             text: finalText,
             quote: a.quote,
             source_url: member.url,

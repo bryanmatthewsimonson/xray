@@ -430,7 +430,7 @@ The project's obligations to strangers consuming its events:
 | [1](NIP_DRAFT.md#kind-1) | MentionNote | gated by `entityCorpusPublishing` | Entity-signed article mention |
 | [3](NIP_DRAFT.md#kind-3) | ContactList | gated by `followListPublishing` | Opt-in mirror of global follows |
 | [5](NIP_DRAFT.md#kind-5) | DeletionRequest | active | Best-effort removal of the signer’s own entity-sync records |
-| [1985](NIP_DRAFT.md#kind-1985) | Label | active | Assessment, forensic and verdict mirrors plus review requests |
+| [1985](NIP_DRAFT.md#kind-1985) | Label | active | Assessment, forensic and verdict mirrors, review requests and attributed identity links |
 | [10002](NIP_DRAFT.md#kind-10002) | RelayList | active | Preferred relays |
 | [10063](NIP_DRAFT.md#kind-10063) | BlossomServerList | active | Public media servers |
 | [22242](NIP_DRAFT.md#kind-22242) | RelayAuth | active | NIP-42 relay handshake only |

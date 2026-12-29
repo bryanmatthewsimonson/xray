@@ -968,6 +968,27 @@ local transcript differ, choose **Read local diarized transcript** to
 switch editions. Select words from one turn to carry the speaker and,
 when the saved timing matches, the turn’s start and end times into Compare.
 
+### Find related claims before saving
+
+When you save or accept a claim, X-Ray looks for related wording or
+shared subjects in other sources on this device and in the synced Circle.
+It can also compare cached embeddings when it already has a vector for
+the same input. Your draft stays on this device during this check.
+
+Review up to three suggestions. Counts of known verdicts and contradictions
+refer to the suggested claim. Choose **Same assertion** for another
+account of the same claim, **Contradicts** for a conflict, or **Save
+without linking** to keep them independent. A shared name alone can
+produce a suggestion. Check the wording, dates and scope before linking.
+Each saved claim keeps its own source, quote, hash and anchor when available.
+The relationship stays local until you choose to publish it.
+
+In the overlay, **From linked claim** identifies evidence attached to the
+other source. Check who made the link and who assessed the claim. Open
+the cited article to inspect the original wording. The overlay follows
+one **Same assertion** link at a time. The other article's verdict
+doesn't change the verdict on this article.
+
 ### Compare claims
 
 If you already know which two articles or videos to compare, choose
@@ -1263,6 +1284,20 @@ tagged. `[SCREENSHOT-14]`
    key. A researcher can link the wrong item. **Include** adds one matching
    subject key to this view's network query. **Exclude this key** reloads
    your usual feed. Returning to the entity list also clears the choice.
+
+### Review an identity match from your Circle
+
+In **Network activity about this entity**, choose **Check Circle for
+identity matches**. The check reads the local cache. Review the signing
+researcher, reason and suggested key. **Include** sends that key to your
+read relays for this lookup. **Exclude this key** returns to the usual
+feed. The choice leaves your aliases and follows unchanged.
+
+To share a match yourself, open the alias after linking it to a canonical
+entity. Choose **Share alias match…** and supply a public reason or
+evidence. Check both keys, the signing identity and write relays before
+choosing **Publish**. Anyone may retain this connection and your reason.
+Reader and Private modes block publication.
 
 ---
 

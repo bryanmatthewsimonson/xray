@@ -7,6 +7,7 @@
 // EvidenceLinker create/update), stamped `llm:<model>`. Nothing is
 // auto-applied; nothing is published.
 
+import { createReviewedClaim } from '../reader/claim-lookup.js';
 import { el, truncate } from './dom.js';
 import { Utils } from '../shared/utils.js';
 import { ClaimModel } from '../shared/claim-model.js';
@@ -72,7 +73,7 @@ async function accept(p, { model, memberByHash }) {
     } else if (p.kind === 'claim') {
         const member = memberByHash[p.article_hash];
         if (!member) throw new Error('member article not found for claim proposal');
-        await ClaimModel.create({
+        await createReviewedClaim({
             text: p.text, quote: p.quote, source_url: member.url,
             article_hash: p.article_hash, about: [member.caseId].filter(Boolean),
             suggested_by

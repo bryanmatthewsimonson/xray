@@ -135,6 +135,21 @@ function renderEvidenceList(label, entries) {
     return `<div class="xr-ov-muted"><strong>${esc(label)}</strong></div>${rows}`;
 }
 
+// An inner author may belong to a wider ring than the page claim.
+export function scopeClaim(item, allows) {
+    if (item.kind !== 'claim' || !item.detail) return item;
+    const visible = entry => allows(entry.ring || 'mine') && (!entry.counterpart || allows(entry.counterpart.ring || 'mine'));
+    const d = item.detail;
+    const links = list(d.links).filter(visible).map(link => {
+        const e = link.evidence;
+        if (!e || !allows(e.ring)) return { ...link, evidence: null };
+        return { ...link, evidence: { verdicts: e.verdicts.filter(visible),
+            assessments: e.assessments.filter(visible), conflicts: e.conflicts.filter(visible) } };
+    });
+    return { ...item, detail: { ...d, links, assessments: list(d.assessments).filter(visible),
+        verdicts: list(d.verdicts).filter(visible) } };
+}
+
 function renderLinkBlock(lk) {
     if (!lk || typeof lk !== 'object') return '';
     const relText = own(REL_LABELS, lk.relationship) ? REL_LABELS[lk.relationship] : str(lk.relationship);
@@ -151,10 +166,15 @@ function renderLinkBlock(lk) {
         const textHtml = cp.text && cp.text !== cp.quote ? `<p class="xr-ov-text">${esc(str(cp.text))}</p>` : '';
         cpHtml = `<div>${linkHtml}</div>${quoteHtml}${textHtml}`;
     }
+    const e = lk.evidence;
+    const inherited = e ? [...e.verdicts.map(renderVerdictBlock), ...e.assessments.map(renderAssessmentBlock),
+        ...e.conflicts.map(renderLinkBlock)].join('') : '';
+    const origin = inherited ? '<div class="xr-ov-badge">From linked claim · linked by '
+        + authorTag(lk.author, lk.ring) + '</div>' : '';
     const noteHtml = lk.note ? row('Note', lk.note) : '';
     return `<div class="${cls}">`
-        + `<div class="xr-ov-subhead"><span>${esc(relText)}</span><span>${authorTag(lk.author, lk.ring)}</span></div>`
-        + cpHtml + noteHtml
+        + `<div class="xr-ov-subhead"><span>${esc(relText)}</span><span>${inherited ? '' : authorTag(lk.author, lk.ring)}</span></div>`
+        + origin + cpHtml + noteHtml + inherited
         + '</div>';
 }
 
