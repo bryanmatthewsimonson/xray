@@ -344,7 +344,7 @@ for (const mode of ['lastError', 'throw']) {
     test(`restoreDerivedKeys: a failed registry read is an error, never "nothing to restore" (${mode})`, async () => {
         await reset();
         await Storage.primaryIdentity.set(TV1.privateKey);
-        seed('entities', { [E1]: row(E1, 'Lost Key') });   // its key is missing
+        seed('entities', { [E1]: { ...row(E1, 'Lost Key'), derived_from: TV1.pubkey } });   // its key is missing
         failReads('registry', mode);
         const errs = captureErrors();
         let err;
@@ -461,17 +461,15 @@ test('a case-bundle import over an unreadable registry refuses before installing
     assertRefused(err, 'importCaseBundle (mid-loop)');
 });
 
-test('restoreDerivedKeys: the keys come back but recording their origin fails — the result says so', async () => {
+test('restoreDerivedKeys leaves unstamped rows and the keystore untouched', async () => {
     await reset();
     await Storage.primaryIdentity.set(TV1.privateKey);
     seed('entities', { [E1]: row(E1, 'Lost Key') });
-    failReads('registry', 'lastError', { skip: 1, times: 1 });   // read 1 plans; read 2 is the stamp's
-    const errs = captureErrors();
-    let out;
-    try { out = await A.restoreDerivedKeys(); } finally { fail.registry = null; errs.restore(); }
-    assert.deepEqual(out.restored.map((r) => r.id), [E1], 'the key was restored');
-    assert.equal(readJson('entities')[E1].derived_from, undefined, 'the origin stamp was not written');
-    assert.equal(out.stampFailed, true, 'and the caller is told, so Options can say so');
+    const before = _store.get('entities');
+    const out = await A.restoreDerivedKeys();
+    assert.deepEqual(out.skipped.map(r => r.id), [E1]);
+    assert.deepEqual(Object.keys(readJson('local_keys')), []);
+    assert.equal(_store.get('entities'), before);
 });
 
 test('a registry that is not an object stops create, the pull and a bundle import before any key is written', async () => {
@@ -637,7 +635,7 @@ test('two pages update different entities at once: both updates survive', async 
     assert.equal(ents[E2].description, 'from page B');
 });
 
-test('two pages create entities at once: every record survives, each with its key', async () => {
+test('two pages create entities at once: every record survives, each with its reference', async () => {
     await reset();
     await Storage.primaryIdentity.set(TV1.privateKey);
     const made = await Promise.all([
@@ -647,8 +645,9 @@ test('two pages create entities at once: every record survives, each with its ke
         B.create({ name: 'Page B Second', type: 'place' })
     ]);
     assert.deepEqual(ids(), made.map((e) => e.id).sort(), 'every created record is in the registry');
-    const keys = readJson('local_keys');
-    for (const e of made) assert.ok(keys[e.keyName], `${e.name} has its key`);
+    const records = readJson('entities');
+    for (const e of made) assert.equal(records[e.id].subject_pubkey, e.keypair.pubkey);
+    assert.equal(new Set(made.map(e => e.keypair.pubkey)).size, made.length);
 });
 
 test('another page\'s create landing between a create\'s registry read and its write survives', async () => {
@@ -739,7 +738,7 @@ test('a merge-import racing an entity update keeps both', async () => {
 test('entity writers serialize on the Web Lock "xray.entities" and never nest another lock inside it', async () => {
     await reset();
     await Storage.primaryIdentity.set(TV1.privateKey);
-    seed('entities', { [E1]: row(E1, 'One'), [E2]: row(E2, 'Two'), [E3]: row(E3, 'No Stamp', { keyName: `entity:${E3}` }) });
+    seed('entities', { [E1]: row(E1, 'One'), [E2]: row(E2, 'Two'), [E3]: row(E3, 'Legacy', { derived_from: TV1.pubkey, keyName: `entity:${E3}` }) });
     // ONE non-reentrant FIFO for every name: a locked section that asked
     // for any lock (the same or the keystore's) would wait on itself.
     const requested = [];
@@ -773,12 +772,12 @@ test('entity writers serialize on the Web Lock "xray.entities" and never nest an
         else delete globalThis.navigator;
     }
     const entityLocks = requested.filter((n) => n === 'xray.entities').length;
-    assert.ok(entityLocks >= 10, `every registry write took the lock (saw ${entityLocks})`);
+    assert.ok(entityLocks >= 9, `every registry write took the lock (saw ${entityLocks})`);
     assert.deepEqual([...new Set(requested)].sort(), ['xray.entities', 'xray.local_keys'], 'the registry lock and the keystore lock, nothing else');
     const ents = readJson('entities');
     for (const id of [E1, E2, E3, PULL_ID]) assert.ok(ents[id], `${id} survived`);
     assert.equal(ents[EX], undefined, 'the delete held');
-    assert.equal(ents[E3].derived_from, TV1.pubkey, 'the restore stamped the record it re-keyed');
+    assert.equal(ents[E3].derived_from, TV1.pubkey, 'restore preserves the original root');
 });
 
 test('each locked store has ONE fixed lock: no other key or lock name can be taken', async () => {

@@ -230,8 +230,14 @@ test('sameAs is a strict attributed two-key label, rechecked at selection, witho
 test('only the side panel can publish the exact reviewed label with public sharing enabled', async () => {
     const { pubkey } = await Storage.primaryIdentity.generate();
     await Storage.preferences.set({ signing_method: 'local', default_relays: [relay] });
-    const event = { ...buildSameAsLabelEvent({ left, right, reason: 'Filing #3' }), pubkey };
-    const msg = { event, id: await Crypto.getEventHash(event), relays: [relay], storeFirst: false };
+    const subject = await EntityModel.create({ name: 'Acme', type: 'person' });
+    const alias = await EntityModel.create({ name: 'Acme Alias', type: 'person', canonical_id: subject.id });
+    assert.equal(subject.keypair.privateKey, null);
+    assert.equal(alias.keypair.privateKey, null);
+    const event = { ...buildSameAsLabelEvent({
+        left: subject.subject_pubkey, right: alias.subject_pubkey, reason: 'Filing #3'
+    }), pubkey };
+    const msg = { event, id: await Crypto.getEventHash(event), method: 'local', relays: [relay], storeFirst: false };
     const sent = [];
     const send = async (urls, signed) => {
         assert.deepEqual(urls, [relay]);
@@ -245,8 +251,11 @@ test('only the side panel can publish the exact reviewed label with public shari
     const run = path => new Promise(resolve => respondCompare(msg, { id: 'test', url: globalThis.chrome.runtime.getURL(path) }, resolve, send));
     assert.equal((await run('src/library/index.html')).ok, false);
     await assert.rejects(publishReviewed({ ...msg, event: { ...event, content: 'tampered' } }, send), /Invalid/);
+    await assert.rejects(publishReviewed({ ...msg, method: 'nip07' }, send), /settings changed/);
     assert.equal(sent.length, 0);
     const result = await run('src/sidepanel/index.html');
     assert.ok(result.confirmedOk, result.error);
     assert.equal(sent[0].id, msg.id);
+    assert.equal(sent[0].pubkey, pubkey);
+    assert.deepEqual(parseSameAsLabelEvent(sent[0]).keys, [subject.subject_pubkey, alias.subject_pubkey].sort());
 });

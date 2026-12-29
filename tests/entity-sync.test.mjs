@@ -142,7 +142,7 @@ test('entity-sync: deserialize accepts a minimally-valid payload', () => {
         id: 'entity_0000000000000000',
         name: 'Minimum',
         type: 'thing',
-        keypair: { privateKey: 'a'.repeat(64), pubkey: 'b'.repeat(64) }
+        keypair: { privateKey: 'a'.repeat(64), pubkey: Crypto.getPublicKey('a'.repeat(64)) }
     }));
     assert.ok(valid);
     assert.equal(valid.id, 'entity_0000000000000000');
@@ -156,7 +156,7 @@ test('entity-sync: HMAC tamper is rejected on decrypt (belt and braces for self-
 
     const entity = {
         id: 'entity_aabbccddee112233', name: 'x', type: 'thing',
-        keypair: { privateKey: 'a'.repeat(64), pubkey: 'b'.repeat(64) }
+        keypair: { privateKey: 'a'.repeat(64), pubkey: Crypto.getPublicKey('a'.repeat(64)) }
     };
     const payload = serializeEntityForSync(entity);
     const ciphertext = await Crypto.nip44Encrypt(payload, convKey);
@@ -169,4 +169,11 @@ test('entity-sync: HMAC tamper is rejected on decrypt (belt and braces for self-
     const tampered = btoa(bin);
 
     await assert.rejects(() => Crypto.nip44Decrypt(tampered, convKey), /HMAC verification failed/);
+});
+
+test('entity-sync refuses a legacy payload whose private and public keys disagree', () => {
+    assert.equal(deserializeEntityFromSync(JSON.stringify({
+        id: 'entity_0000000000000000', name: 'Mismatch', type: 'thing',
+        keypair: { privateKey: 'a'.repeat(64), pubkey: Crypto.getPublicKey('b'.repeat(64)) }
+    })), null);
 });

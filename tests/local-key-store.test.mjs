@@ -557,7 +557,7 @@ test('restoreDerivedKeys with an EMPTY map never re-derives keys that exist in s
 test('restoreDerivedKeys restores a genuinely missing key, keeps every other key, and keeps entity records created mid-restore', async () => {
     await reset();
     await Storage.primaryIdentity.set(TV1.privateKey);
-    seedEntities({ [ID_MISSING]: entityRow(ID_MISSING, 'Lost Key') });   // no stamp ⇒ stamped at restore
+    seedEntities({ [ID_MISSING]: entityRow(ID_MISSING, 'Lost Key', { derived_from: TV1.pubkey }) });
     seedKeys({ 'xray:user': keyRecord('xray:user', TV2) });
     await A.init();
     await B.init();
@@ -582,26 +582,17 @@ test('restoreDerivedKeys restores a genuinely missing key, keeps every other key
     assert.deepEqual(storedNames(), ['entity:elsewhere', `entity:${ID_MISSING}`, 'xray:user'], 'no other key was erased');
     const ents = readJson('entities');
     assert.ok(ents[ID_OTHER], 'the entity created mid-restore survived the stamp write');
-    assert.equal(ents[ID_MISSING].derived_from, TV1.pubkey, 'the restored record was stamped');
+    assert.equal(ents[ID_MISSING].derived_from, TV1.pubkey, 'the restored record kept its stamp');
 });
 
-test('EntityModel.create keeps entity records another page wrote while it derived the key', async () => {
+test('EntityModel.create leaves the legacy keystore byte-for-byte unchanged', async () => {
     await reset();
-    await Storage.primaryIdentity.set(TV1.privateKey);
+    seedKeys({ 'xray:user': keyRecord('xray:user', TV1) });
     await A.init();
-    const orig = Crypto.deriveChildKey;
-    Crypto.deriveChildKey = async (...args) => {
-        Crypto.deriveChildKey = orig;
-        const ents = await Storage.get('entities', {});
-        ents[ID_OTHER] = entityRow(ID_OTHER, 'Made Meanwhile');
-        await Storage.set('entities', ents);
-        return orig(...args);
-    };
-    let e;
-    try { e = await EntityModel.create({ name: 'Fresh Person', type: 'person' }); } finally { Crypto.deriveChildKey = orig; }
-    const ents = readJson('entities');
-    assert.ok(ents[e.id], 'the created record is stored');
-    assert.ok(ents[ID_OTHER], 'the record another page wrote meanwhile survived');
+    const before = storedKeys();
+    const e = await EntityModel.create({ name: 'Fresh Person', type: 'person' });
+    assert.equal(readJson('entities')[e.id].subject_pubkey, e.keypair.pubkey);
+    assert.deepEqual(storedKeys(), before);
 });
 
 // ---- the entity-sync pull face ---------------------------------------------
@@ -658,21 +649,21 @@ test('entity-sync pull keeps a key AND an entity record another page created mid
     assert.ok(A.getKey(`entity:${PULL_ID}`), 'the pulling page can sign with the pulled key at once');
 });
 
-test('entity-sync pull keeps its semantics: a FRESHER pulled record overwrites that name\'s key; a staler one does not', async () => {
+test('entity-sync pull never replaces an existing key, even with a fresher record', async () => {
     await reset();
     seedEntities({ [PULL_ID]: entityRow(PULL_ID, 'Pulled Person', { updated: FIXED_TIME_S + 5 }) });
     seedKeys({ [`entity:${PULL_ID}`]: keyRecord(`entity:${PULL_ID}`, TV2), 'xray:user': keyRecord('xray:user', TV1) });
     await A.init();
 
     const fresher = await pullWith([await syncEvent(pulledRecord(TV3, FIXED_TIME_S + 50), 'ev-2')]);
-    assert.equal(fresher.updated, 1);
-    samePriv('local_keys', `entity:${PULL_ID}`, TV3, 'the fresher pull replaced the key');
+    assert.equal(fresher.failed, 1);
+    samePriv('local_keys', `entity:${PULL_ID}`, TV2, 'a conflicting key is refused');
     samePriv('local_keys', 'xray:user', TV1, 'the sync identity is untouched');
-    assert.equal(readJson('entities')[PULL_ID].updated, FIXED_TIME_S + 50);
+    assert.equal(readJson('entities')[PULL_ID].updated, FIXED_TIME_S + 5);
 
-    const staler = await pullWith([await syncEvent(pulledRecord(TV1, FIXED_TIME_S + 20), 'ev-3')]);
+    const staler = await pullWith([await syncEvent(pulledRecord(TV1, FIXED_TIME_S + 1), 'ev-3')]);
     assert.equal(staler.unchanged, 1);
-    samePriv('local_keys', `entity:${PULL_ID}`, TV3, 'a staler pull leaves the key alone');
+    samePriv('local_keys', `entity:${PULL_ID}`, TV2, 'a staler pull leaves the key alone');
 });
 
 // Reviewer finding 5: key before record, a key the curve rejects is
@@ -794,10 +785,8 @@ test('writers serialize on the Web Lock "xray.local_keys" when navigator.locks e
         else delete globalThis.navigator;
     }
     const keyLocks = requested.filter((n) => n === 'xray.local_keys').length;
-    assert.ok(keyLocks >= 7, `every key write took the lock (saw ${keyLocks} requests)`);
-    // EntityModel.create also writes its RECORD under the registry lock
-    // (JOURNAL 2026-09-25) — after its key write, never nested in it:
-    // the mock's single queue would deadlock on a nesting.
+    assert.ok(keyLocks >= 6, `every key write took the lock (saw ${keyLocks} requests)`);
+    // Creating a new subject only takes the registry lock.
     assert.deepEqual([...new Set(requested)].sort(), ['xray.entities', 'xray.local_keys'],
         'one keystore lock name for every key writer on every page, plus the registry lock');
     const names = storedNames();

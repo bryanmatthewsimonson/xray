@@ -51,7 +51,7 @@ const GUARDS = [
         pattern: /['"`]xray:capture:publish['"`]/g,
         allowed: {
             'src/background/index.js': 1,   // the handler's own type comparison — where the gate runs for this flow
-            'src/reader/index.js': 9        // the capture families; every send lands in the gated handler
+            'src/reader/index.js': 11        // the capture families; every send lands in the gated handler
         }
     },
     {

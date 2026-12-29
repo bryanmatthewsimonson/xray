@@ -205,7 +205,7 @@ if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage)
                         .catch((err) => sendResponse({ ok: false, error: err && err.message }));
                     return true;
                 case 'xray:sign':
-                    Signer.signEvent(msg.event)
+                    Signer.signEvent(msg.event, 'nip07')
                         .then((signed) => sendResponse({ ok: true, event: signed }))
                         .catch((err) => sendResponse({ ok: false, error: err && err.message }));
                     return true; // keep channel open for the async response

@@ -30,7 +30,7 @@ const {
 } = await import('../src/shared/mention-notes.js');
 const { WORKSPACE_CONTENT_KEYS } = await import('../src/shared/workspace-keys.js');
 
-test('E4: the kind-1 wire shape is §4.2 exactly', () => {
+test('E4: the publisher signs a note about the subject', () => {
     const ev = buildMentionNoteEvent({
         entityPubkey: 'e'.repeat(64), entityType: 'person',
         publisherPubkey: 'u'.repeat(64),
@@ -42,7 +42,7 @@ test('E4: the kind-1 wire shape is §4.2 exactly', () => {
         createdAt: 1234567890
     });
     assert.equal(ev.kind, 1);
-    assert.equal(ev.pubkey, 'e'.repeat(64));
+    assert.equal(ev.pubkey, 'u'.repeat(64));
     assert.equal(ev.created_at, 1234567890);
     assert.equal(ev.content,
         'Mentioned in "The stolen Legos"\n\n"store owner Bob Smith reported the theft"\n\nhttps://ex.com/a');
@@ -50,7 +50,7 @@ test('E4: the kind-1 wire shape is §4.2 exactly', () => {
         ['r', 'https://ex.com/a'],
         ['a', `30023:${'u'.repeat(64)}:d-tag`, '', 'mention'],
         ['x', 'h'.repeat(64)],
-        ['p', 'u'.repeat(64), '', 'publisher'],
+        ['p', 'e'.repeat(64), '', 'about'],
         ['quote', 'store owner Bob Smith reported the theft'],
         ['client', 'xray']
     ]);

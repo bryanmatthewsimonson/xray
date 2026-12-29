@@ -17,7 +17,7 @@ export function speakerNames(article, event, entities = {}) {
     }
     const byKey = new Map();
     for (const e of Object.values(entities)) {
-        const key = e.pubkey || (e.keyName && LocalKeyManager.getKey(e.keyName)?.pubkey);
+        const key = e.pubkey || e.subject_pubkey || e.foreign_pubkey || (e.keyName && LocalKeyManager.getKey(e.keyName)?.pubkey);
         if (key) byKey.set(key, e.name);
     }
     for (const tag of tags) {

@@ -22,7 +22,7 @@
 import { fromExtensionPage } from './llm-jobs.js';
 import { NostrClient } from '../shared/nostr-client.js';
 import { publishConfirmed } from '../shared/confirmed-publish.js';
-import { Crypto } from '../shared/crypto.js';
+import { Signer, requireLocalSigner } from '../shared/signer.js';
 import { Storage } from '../shared/storage.js';
 import { Utils } from '../shared/utils.js';
 import {
@@ -115,6 +115,7 @@ async function queryVaultRelays(relays, filter) {
  * `xray-events` outbox/journal.
  */
 async function publishVaultEvent(relays, signedEvent) {
+    await requireLocalSigner(signedEvent.pubkey);
     const pc = await publishConfirmed(relays, signedEvent, { retries: 1, delayMs: 1200 });
     const confirmed = (pc.result && typeof pc.result.confirmed === 'number')
         ? pc.result.confirmed
@@ -158,7 +159,7 @@ async function headEncryptedBlob({ servers = [], sha256 }) {
  * Phase 4: Upload an AES-256-GCM encrypted blob to configured Blossom servers
  * using a BUD-02 kind-24242 auth event signed with the user's primary key.
  */
-async function uploadEncryptedBlob({ servers = [], bytes, sha256, mime = 'application/octet-stream', pubkey, privateKey }) {
+async function uploadEncryptedBlob({ servers = [], bytes, sha256, mime = 'application/octet-stream', pubkey }) {
     if (!Array.isArray(servers) || servers.length === 0) {
         return { ok: false, error: 'No Blossom servers configured for encrypted documents' };
     }
@@ -169,7 +170,7 @@ async function uploadEncryptedBlob({ servers = [], bytes, sha256, mime = 'applic
         pubkey,
         content: `Upload encrypted Vault blob ${hash.slice(0, 12)}`
     });
-    const signedAuth = await Crypto.signEvent(unsignedAuth, privateKey);
+    const signedAuth = await Signer.signEvent(unsignedAuth, 'local');
     const authHeader = encodeAuthHeader(signedAuth);
 
     const uploadedUrls = [];
@@ -280,7 +281,7 @@ async function downloadEncryptedBlob({ servers = [], sha256, urls = [], pubkey =
             pubkey,
             content: `Download encrypted Vault blob ${hash.slice(0, 12)}`
         });
-        const signed = await Crypto.signEvent(unsigned, privateKey);
+        const signed = await Signer.signEvent(unsigned, 'local');
         getAuthHeader = encodeAuthHeader(signed);
         return getAuthHeader;
     };
@@ -355,7 +356,7 @@ async function schedulePeriodicAlarm(cfg = null) {
 
 async function canAutoSyncSilently() {
     const cfg = await getVaultConfig();
-    if (!cfg.enabled || !cfg.autoSync) return false;
+    if (!cfg.enabled || !cfg.autoSync || await Signer.getMethod() !== 'local') return false;
     const id = await Storage.primaryIdentity.get();
     if (!id || !id.privateKey || !id.pubkey) return false;
     const relays = await resolveVaultRelays(cfg);

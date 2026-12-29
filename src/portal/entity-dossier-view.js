@@ -17,11 +17,9 @@ import { Utils } from '../shared/utils.js';
 import { loadFlags, isEnabled } from '../shared/metadata/feature-flags.js';
 import { Storage } from '../shared/storage.js';
 import { EntityModel } from '../shared/entity-model.js';
-import { LocalKeyManager } from '../shared/local-key-manager.js';
-import { EventBuilder } from '../shared/event-builder.js';
-import { buildProfileAbout, profileContentHash } from '../shared/entity-profile.js';
-import { buildEntityRecordEvent, mintDelegationTag, entityDelegationConditions } from '../shared/identity-builders.js';
-import { Crypto } from '../shared/crypto.js';
+import { Signer } from '../shared/signer.js';
+import { planEntityRecords, confirmEntityRecord } from '../shared/entity-publication.js';
+import { reviewPublish, shareError } from '../share/controls.js';
 import { mountEntityPageBlock } from './entity-page-block.js';
 import { gatePublish, relayPublishTransport } from '../shared/publish-gate.js';
 
@@ -65,10 +63,7 @@ export function renderEntityDossierView(host, params) {
         renderRelationshipsBlock(bodyHost, dossier, callbacks);
         renderJudgmentsBlock(bodyHost, dossier);
         renderContentBlock(bodyHost, dossier);
-        // 19.7: manual republish, flag-gated at the CALL SITE (the
-        // house split — builders stay ungated). Force-publishes the
-        // kind-0 profile regardless of the hash gate; entity-signed.
-        await mountRepublishButton(head, dossier, params.relays || []);
+        await mountRepublishButton(head, dossier);
     })().catch((err) => {
         Utils.error('Entity dossier render failed', err);
         clear(bodyHost);
@@ -78,118 +73,45 @@ export function renderEntityDossierView(host, params) {
 
 // --- 19.7 manual republish ---------------------------------------------
 
-async function mountRepublishButton(head, dossier, relays) {
-    try { await loadFlags(); } catch (_) { return; }
-    if (!isEnabled('entityCorpusPublishing')) return;
-    if (dossier.subject.foreign || !relays.length) return;
-    const entity = await EntityModel.get(dossier.subject.id).catch(() => null);
-    if (!entity || !entity.keypair || !entity.keypair.privateKey) return;
-
-    const btn = el('button', 'xr-portal__btn xr-portal__btn--ghost', 'Republish profile');
+async function mountRepublishButton(head, dossier) {
+    await loadFlags();
+    if (!isEnabled('entityCorpusPublishing') || dossier.subject.foreign || !dossier.subject.pubkey) return;
+    const btn = el('button', 'xr-portal__btn xr-portal__btn--ghost', 'Republish entity record');
     btn.type = 'button';
-    btn.title = 'Re-emit this entity\'s kind-0 profile (entity-signed, public)';
     btn.addEventListener('click', async () => {
         btn.disabled = true;
-        btn.textContent = 'Publishing…';
         try {
-            await LocalKeyManager.init();
-            const now = Math.floor(Date.now() / 1000);
-            const primary = await Storage.primaryIdentity.get().catch(() => null);
-            const about = buildProfileAbout(dossier, {
-                // 24.3 — the honest self-description line names the
-                // maintainer (ENTITY_IDENTITY_DESIGN §5).
-                maintainerNpub: (primary && primary.pubkey) ? Crypto.hexToNpub(primary.pubkey) : null
+            const method = await Signer.getMethod();
+            const pubkey = await Signer.getPublicKey();
+            const relays = await Storage.relays.getWriteUrls();
+            const plan = await planEntityRecords({
+                ids: [dossier.subject.id], entities: await EntityModel.getAll(),
+                pubkey, relays, enriched: true, force: true
             });
-            // Publish = at least one CONFIRMED relay OK — the same
-            // ledger rule the reader batch enforces (a stamp with zero
-            // acceptances would silence the automatic republish gate
-            // forever; 19.8 review fix). Stamp each surface as it
-            // lands so a later failure can't lose an earlier stamp.
-            const prefs = await Storage.preferences.get().catch(() => ({}));
-            const emitLegacyKind0 = !!(prefs && prefs.publish_entity_kind0);
-            const profHash = await profileContentHash(entity, about);
-            const publishKind0 = async (unsigned) => {
-                // Phase 24.2 — creator binding: the creator p-tag when a
-                // primary exists; the NIP-26 delegation tag when its
-                // private key is locally available (Local mode). Binding
-                // is enrichment — never blocks the publish.
-                try {
-                    if (primary && primary.pubkey) {
-                        unsigned.tags = unsigned.tags || [];
-                        if (!unsigned.tags.some((t) => t[0] === 'p' && t[3] === 'creator')) {
-                            unsigned.tags.push(['p', primary.pubkey, '', 'creator']);
-                        }
-                        if (primary.privateKey && !unsigned.tags.some((t) => t[0] === 'delegation')) {
-                            const conditions = entityDelegationConditions({
-                                kinds: [0], from: now - 86400, until: now + 365 * 24 * 3600
-                            });
-                            unsigned.tags.push(await mintDelegationTag(
-                                primary.privateKey, entity.keypair.pubkey, conditions));
-                        }
-                    }
-                } catch (err) { Utils.error('creator binding skipped', err); }
-                const signed = await LocalKeyManager.signEvent(unsigned, entity.keyName);
-                let resp;
-                try {
-                    const gated = await gatePublish({
-                        signedEvent: signed,
-                        relays,
-                        publish: relayPublishTransport(),
-                        ledger: {
-                            model: 'entity-profile', localId: entity.id,
-                            extra: { profileHash: profHash }
-                        },
-                        legacyJournalOnSuccess: false
-                    });
-                    resp = { ok: true, results: gated.results };
-                } catch (err) {
-                    resp = { ok: false, error: (err && err.message) || null };
-                }
-                if (!resp || !resp.ok) throw new Error((resp && resp.error) || 'publish failed');
-                const results = resp.results || {};
-                const confirmed = typeof results.confirmed === 'number'
-                    ? results.confirmed
-                    : (Array.isArray(results.results)
-                        ? results.results.filter((r) => r && r.success && !r.assumed).length : 0);
-                if (confirmed === 0) throw new Error('no relay confirmed the event — nothing stamped');
-                return signed;
-            };
-
-            let canonicalSigned = null;
-            if (primary && primary.privateKey) {
-                // Canonical 1C path: primary-signed addressable EntityRecord (kind 30071)
-                // so single-pubkey private relays accept the publish cleanly.
-                const unsignedRec = buildEntityRecordEvent({
-                    entity, userPubkey: primary.pubkey, about, externalIds: entity.external_ids || []
-                });
-                const signedRec = await Crypto.signEvent(unsignedRec, primary.privateKey);
-                const gated = await gatePublish({
-                    signedEvent: signedRec,
-                    relays,
-                    publish: relayPublishTransport(),
-                    ledger: {
-                        model: 'entity-profile', localId: entity.id,
-                        extra: { profileHash: profHash }
-                    },
-                    legacyJournalOnSuccess: false
-                });
-                if (!gated.confirmedOk) throw new Error('no relay confirmed the event — nothing stamped');
-                canonicalSigned = signedRec;
-                if (emitLegacyKind0) {
-                    try { await publishKind0(EventBuilder.buildProfileEvent(entity, null, about, entity.external_ids || [])); }
-                    catch (err) { Utils.error('Optional legacy kind-0 republish failed', err); }
-                }
-            } else {
-                canonicalSigned = await publishKind0(EventBuilder.buildProfileEvent(entity, null, about, entity.external_ids || []));
+            const item = plan.records.find(r => r.entity.id === dossier.subject.id);
+            if (!item || item.entity.canonical_id || item.entity.keypair.pubkey !== dossier.subject.pubkey) {
+                throw new Error('Subject changed or unavailable. Reopen the dossier.');
             }
-            await EntityModel.markProfilePublished(entity.id, {
-                profileEventId: canonicalSigned.id,
-                profileHash: profHash
+            const body = JSON.parse(item.event.content);
+            if (!await reviewPublish({ pubkey, relays, lines: [
+                '1 public entity record · ' + item.entity.name,
+                [body.about, body.nip05, body.entity_pubkey, ...(item.entity.external_ids || [])].filter(Boolean).join('\n'),
+                'This subject reference may link publications across identities.'
+            ] })) return;
+            const signedEvent = await Signer.signEvent(item.event, method);
+            if (JSON.stringify(await Storage.relays.getWriteUrls()) !== JSON.stringify(relays)) {
+                throw new Error('Write relays changed. Review publication again.');
+            }
+            const result = await gatePublish({
+                signedEvent, relays, publish: relayPublishTransport(),
+                ledger: item.ledger, legacyJournalOnSuccess: true
             });
+            if (!result.confirmedOk) throw new Error('No relay confirmed the entity record.');
+            await confirmEntityRecord(item, signedEvent, result.results);
             btn.textContent = 'Republished ✓';
         } catch (err) {
-            Utils.error('Republish failed', err);
-            btn.textContent = 'Republish failed — see console';
+            await shareError(err);
+        } finally {
             btn.disabled = false;
         }
     });

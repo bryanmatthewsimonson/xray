@@ -86,15 +86,9 @@ export const FLAGS_DEFAULTS = Object.freeze({
   // exists (30066 is left free, guard-tested).
   moralLens: false,
 
-  // Phase 19.7 (docs/ENTITY_DOSSIER_DESIGN.md §6, ECD §4.5): gates the
-  // PUBLISH paths for the kind-0 entity profile and the E4 kind-1
-  // mention notes. ENTITY KEYS SIGN these, relays are public, and
-  // publication is irrevocable in practice (NIP-09 deletion is
-  // best-effort only) — the Options disclosure says all of this.
-  // Local dossiers are never gated — they're the product. (The
-  // kind-30067 fact sheet this flag once also gated retired
-  // 2026-07-20 with the fact layer; `readerAddFact`, which gated the
-  // Add-fact button, is removed outright.)
+  // Richer subject descriptions, public entity pages and the option to
+  // approve a single researcher-authored feed note. Never grants consent
+  // to post a note. Basic 30071 records do not require this flag.
   entityCorpusPublishing: false,
 
   // Phase 20.4 (docs/CASE_SYNTHESIS_DESIGN.md) — gates the portal case

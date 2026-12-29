@@ -302,8 +302,6 @@ async function loadSigning() {
         r.checked = r.value === method;
     });
     document.getElementById('bunker-url').value = prefs.nsecbunker_url || DEFAULT_BUNKER_URL;
-    const kind0Box = document.getElementById('pref-publish-entity-kind0');
-    if (kind0Box) kind0Box.checked = !!prefs.publish_entity_kind0;
     refreshSigningPanels();
     await refreshLocalKeyState();
     await refreshActiveLine();
@@ -337,8 +335,6 @@ async function saveSigning() {
     const prefs = (await storageGet('preferences')) || {};
     prefs.signing_method = method;
     prefs.signing_method_configured = true;
-    const kind0Box = document.getElementById('pref-publish-entity-kind0');
-    if (kind0Box) prefs.publish_entity_kind0 = !!kind0Box.checked;
     if (url) prefs.nsecbunker_url = url;
     await storageSet('preferences', prefs);
     document.getElementById('signing-firstrun').style.display = 'none';
@@ -494,34 +490,17 @@ async function identityCreate() {
 }
 
 // Phase 24.3 — the keystore-loss recovery surface for
-// EntityModel.restoreDerivedKeys (ENTITY_IDENTITY_DESIGN §3): re-derive
-// every missing owned entity key from the active primary. Derived-era
-// entities recover their ORIGINAL pubkey; legacy random keys re-derive
-// to a new one (reported, never hidden).
+// Only legacy child keys with a known matching root can be restored.
 async function restoreEntityKeys() {
     const status = document.getElementById('local-status');
     try {
         await LocalKeyManager.init();
-        const { restored, skipped, stampFailed } = await EntityModel.restoreDerivedKeys();
-        // CW.4: entities derived under a DIFFERENT identity profile are
-        // refused, loudly — restoring them here would mint wrong pubkeys.
-        const skipNote = skipped.length
-            ? ` ${skipped.length} entit${skipped.length === 1 ? 'y belongs' : 'ies belong'} to a DIFFERENT identity profile`
-                + ` (${skipped.map((s) => s.name).join(', ')}) — switch to that profile to restore them.`
+        const { restored, skipped } = await EntityModel.restoreDerivedKeys();
+        const skippedNote = skipped.length
+            ? ' Left unresolved without a matching derivation root (' + skipped.map(r => r.name).join(', ') +
+              '). Use the original identity or a backup containing the original keys.'
             : '';
-        const unverified = restored.filter((r) => !r.verified).length;
-        const unverifiedNote = unverified
-            ? ` ${unverified} had no recorded origin — verify their pubkeys against published events`
-                + ' (entities created before key derivation come back with a NEW pubkey).'
-            : '';
-        if (restored.length === 0 && skipped.length === 0) {
-            flash(status, 'Nothing to restore — every owned entity already has its key.');
-        } else if (restored.length === 0) {
-            flash(status, `Nothing restored.${skipNote}`, false);
-        } else {
-            flash(status, `Restored ${restored.length} entity key${restored.length === 1 ? '' : 's'}: `
-                + restored.map((r) => r.name).join(', ') + '.' + unverifiedNote + skipNote + (stampFailed ? ' Recording their origin failed (a storage error), so a later restore will ask again.' : ''), skipped.length === 0 && !stampFailed);
-        }
+        flash(status, 'Restored ' + restored.length + ' legacy keys.' + skippedNote, skipped.length === 0);
     } catch (e) {
         flash(status, 'Restore failed: ' + (e && e.message), false);
     }

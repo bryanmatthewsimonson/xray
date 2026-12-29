@@ -25,7 +25,13 @@ const duplicate = await signWith({ kind: 30055, created_at: second.created_at + 
     tags: [['d', 'rel:two-sources'], ['relationship', 'duplicates'], ['a', eventCoord(claim), '', 'source'],
         ['a', eventCoord(second), '', 'target'], ['r', secondStory], ['r', story]] }, TV1);
 const base = 'https://lens.example/';
-const profile = (key, name) => signWith({ kind: 0, created_at: 1700000000, tags: [], content: JSON.stringify({ display_name: name }) }, key);
+// A relay may already hold profiles from other clients. X-Ray reads them
+// for attribution, but no longer creates kind-0 events when publishing.
+async function seedProfile(key, name) {
+    const event = await signWith({ kind: 0, created_at: 1700000000, tags: [], content: JSON.stringify({ display_name: name }) }, key);
+    assert.ok(await Crypto.verifySignature(event));
+    records.set(event.id, event);
+}
 const pack = await signWith({ kind: 30000, created_at: 1700000000, content: '', tags: [['d', 'team'], ['p', TV1.pubkey]] }, TV1);
 const contrary = await signWith({ kind: verdict.kind, created_at: verdict.created_at + 1, content: 'An independent contrary assessment.',
     tags: verdict.tags.map(([tag, value, ...rest]) => {
@@ -112,7 +118,8 @@ try {
     browser = await pw.chromium.launch({ executablePath: resolveChrome(pw), proxy: { server: DEAD_PROXY } });
     const a = await participant(pw, TV1);
     const b = await participant(pw, TV2);
-    await publish(a, [await profile(TV1, 'Researcher A'), claim, verdict, entity, account, pack, second, duplicate, await fixture('1985-same-as')]);
+    await seedProfile(TV1, 'Researcher A');
+    await publish(a, [claim, verdict, entity, account, pack, second, duplicate, await fixture('1985-same-as')]);
     const lens = await viewer(browser);
     await lens.goto(base + lensPath({ coord: eventCoord(pack) }));
     await lens.getByText('Copy for import').click();
@@ -180,7 +187,8 @@ try {
     await b.locator('#setup-sharing').selectOption('public');
     await b.locator('#setup-apply').click();
     await b.locator('#setup-next').waitFor();
-    await publish(b, [await profile(TV2, 'Researcher B'), contrary]);
+    await seedProfile(TV2, 'Researcher B');
+    await publish(b, [contrary]);
     const link = await b.evaluate(coord => window.groupWalk.prepareLink({ coord }), eventCoord(contrary));
     await lens.goto(link);
     await lens.getByText('An independent contrary assessment.', { exact: true }).waitFor();

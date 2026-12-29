@@ -50,7 +50,7 @@ import { decodeDataUrl, blockedImageUrl, sniffImageMediaType } from '../shared/v
 import { NostrClient } from '../shared/nostr-client.js';
 import { gatePublish } from '../shared/publish-gate.js';
 import { publishConfirmed } from '../shared/confirmed-publish.js';
-import { Signer } from '../shared/signer.js';
+import { Signer, verifySignedPayload } from '../shared/signer.js';
 
 const MAX_DIRECT_BLOB_BYTES = 50 * 1024 * 1024;
 const DEFAULT_RELAYS = ['wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.nostr.band'];
@@ -92,8 +92,12 @@ function decodeBase64ToBytes(b64) {
     return out;
 }
 
-async function signAuthEventForCapture(captureId, unsignedEvent) {
+async function signAuthEventForCapture(captureId, unsignedEvent, reviewed) {
     const method = await Signer.getMethod();
+    if (reviewed) {
+        if (reviewed.method !== method || !reviewed.pubkey) return { ok: false, error: 'Signing identity changed. Review again.' };
+        unsignedEvent = { ...unsignedEvent, pubkey: reviewed.pubkey };
+    }
     let sourceTabId = null;
     if (Signer.methodRequiresPageContext(method) && captureId) {
         const area = chrome.storage.session || chrome.storage.local;
@@ -107,7 +111,7 @@ async function signAuthEventForCapture(captureId, unsignedEvent) {
 
     if (!Signer.methodRequiresPageContext(method) || sourceTabId == null) {
         try {
-            const signed = await Signer.signEvent(unsignedEvent);
+            const signed = await Signer.signEvent(unsignedEvent, method);
             return { ok: true, event: signed };
         } catch (err) {
             return { ok: false, error: (err && err.message) || 'Could not sign Blossom authorization event' };
@@ -122,7 +126,9 @@ async function signAuthEventForCapture(captureId, unsignedEvent) {
         if (!resp || !resp.ok || !resp.event) {
             return { ok: false, error: (resp && resp.error) || 'NIP-07 Blossom signing failed' };
         }
-        return { ok: true, event: resp.event };
+        if (await Signer.getMethod() !== method) return { ok: false, error: 'Signing method changed.' };
+        const event = await verifySignedPayload({ ...unsignedEvent, pubkey: unsignedEvent.pubkey || resp.event.pubkey }, resp.event);
+        return { ok: true, event };
     } catch (_) {
         return {
             ok: false,
@@ -131,7 +137,7 @@ async function signAuthEventForCapture(captureId, unsignedEvent) {
     }
 }
 
-async function buildSignedUploadHeader(sha256, captureId, contentLabel = null) {
+async function buildSignedUploadHeader(sha256, captureId, reviewed, contentLabel = null) {
     let authEvent;
     try {
         authEvent = buildBlossomAuthEvent({
@@ -144,7 +150,7 @@ async function buildSignedUploadHeader(sha256, captureId, contentLabel = null) {
         return { ok: false, error: (err && err.message) || 'Invalid Blossom auth parameters' };
     }
 
-    const signed = await signAuthEventForCapture(captureId, authEvent);
+    const signed = await signAuthEventForCapture(captureId, authEvent, reviewed);
     if (!signed.ok || !signed.event) {
         return { ok: false, error: signed.error || 'Failed to sign Blossom authorization' };
     }
@@ -226,7 +232,7 @@ async function handleUpload(message) {
         }
     }
 
-    const signed = await buildSignedUploadHeader(sha256, captureId);
+    const signed = await buildSignedUploadHeader(sha256, captureId, message.reviewed);
     if (!signed.ok) return signed;
 
     const mirrors = mirrorTargets.length > 0
@@ -373,7 +379,7 @@ async function handleUploadBlob(message) {
     let authHeader = null;
     const ensureAuth = async () => {
         if (authHeader) return { ok: true, authHeader };
-        const signed = await buildSignedUploadHeader(sha256, captureId, `Archive ${role} ${sha256.slice(0, 12)}`);
+        const signed = await buildSignedUploadHeader(sha256, captureId, message.reviewed, `Archive ${role} ${sha256.slice(0, 12)}`);
         if (!signed.ok) return signed;
         authHeader = signed.authHeader;
         return signed;
@@ -484,7 +490,7 @@ async function handleMirror(message) {
         };
     }
 
-    const signed = await buildSignedUploadHeader(sha256, captureId, `Mirror media ${sha256.slice(0, 12)}`);
+    const signed = await buildSignedUploadHeader(sha256, captureId, message.reviewed, `Mirror media ${sha256.slice(0, 12)}`);
     if (!signed.ok) return signed;
 
     // 2. Try BUD-04 PUT /mirror first when sourceUrl is a public https:// URL.

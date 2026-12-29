@@ -1,3 +1,4 @@
+import { getSigningMethod } from '../shared/local-signer.js';
 // X-Ray side panel — entity browser (Phase 4 C3, issue #15).
 //
 // Single-column drill-down:
@@ -214,11 +215,11 @@ function renderDetail(entity) {
     const canonical = entity.canonical_id ? state.entities[entity.canonical_id] : null;
     const isForeign = EntityModel.isForeign(entity);
     const pubInfo = isForeign
-        ? `Foreign entity — its kind-0 profile is authored by its owner. Your claims and judgments about it reference its pubkey directly.`
+        ? `External subject reference. X-Ray preserves the original author’s record.`
         : entity.publishedAt
             ? `✓ Published ${fmtRelative(entity.publishedAt)}` +
               (entity.publishedEventId ? ` — event <code>${escapeHtml(entity.publishedEventId.slice(0, 16))}…</code>` : '')
-            : `Not yet published. The kind-0 profile event will be signed + broadcast on the next article publish that tags this entity.`;
+            : `Not yet published. Review its public record with your next article release.`;
     const typeBadge = `<span class="xr-side__type-badge xr-side__type-badge--${entity.type}">${ENTITY_ICONS[entity.type]} ${escapeHtml(entity.type)}</span>`
         + (isForeign ? ` <span class="xr-side__foreign-badge" title="Adopted from the network — you don't hold this entity's key">🔑 foreign · read-only</span>` : '');
 
@@ -260,15 +261,15 @@ function renderDetail(entity) {
       </div>
 
       <div class="xr-side__keypair">
-        <h3>NOSTR keypair</h3>
+        <h3>Subject reference</h3>
         <div class="xr-side__key-row">
           <span class="xr-side__key-label">npub</span>
           <code class="xr-side__key-value">${escapeHtml(entity.keypair ? entity.keypair.npub : '—')}</code>
           <button type="button" class="xr-side__ghost-btn" id="xr-copy-npub">Copy</button>
         </div>
         <div class="xr-side__key-row">
-          <span class="xr-side__key-label">nsec</span>
-          <code class="xr-side__key-value" id="xr-nsec-value">${entity.keypair && entity.keypair.privateKey ? '••••••••••••••••' : "— you don't hold this entity's key"}</code>
+          <span class="xr-side__key-label">Legacy nsec</span>
+          <code class="xr-side__key-value" id="xr-nsec-value">${entity.keypair && entity.keypair.privateKey ? '••••••••••••••••' : 'None'}</code>
           ${entity.keypair && entity.keypair.privateKey ? '<button type="button" class="xr-side__ghost-btn" id="xr-reveal-nsec">Reveal</button>' : ''}
         </div>
       </div>
@@ -346,7 +347,7 @@ function renderDetail(entity) {
           <button type="button" class="xr-side__ghost-btn" id="xr-export-case-json">Export JSON</button>
           <button type="button" class="xr-side__ghost-btn" id="xr-export-case-md">Export Markdown</button>
         </div>
-        <p class="xr-side__hint" style="margin-top:10px">Collaborate: share this case's <em>entity keys</em> so a collaborator's claims aggregate under the same pubkeys. <strong>The bundle contains private keys</strong> — share it like a password.</p>
+        <p class="xr-side__hint" style="margin-top:10px">Share case and subject references with collaborators. <strong>Older entries may contain private keys.</strong> Keep the bundle private.</p>
         <div class="xr-side__case-export-row">
           <button type="button" class="xr-side__ghost-btn" id="xr-share-case-bundle">Share case bundle (includes keys)</button>
         </div>
@@ -517,7 +518,7 @@ async function loadNetworkClaims(entity, selected) {
     const eq = await feedKeys(entity, selected);
     if (stale() || (selected && !eq.match)) return;
     if (eq.pubkeys.length === 0) {
-        host.innerHTML = `<div class="xr-side__canonical-none">This entity has no keypair, so the network can't reference it yet.</div>`;
+        host.innerHTML = `<div class="xr-side__canonical-none">The public reference is unavailable. Check legacy key recovery in Settings.</div>`;
         return;
     }
     const relays = await Storage.relays.getReadUrls();
@@ -948,23 +949,18 @@ async function renderInconsistencies(entity) {
     }
 }
 
-/** Share a case's entity keys for collaboration (Phase 11.8). */
+/** Share a case and its references, including legacy key material if present. */
 async function shareCaseBundle(entity) {
-    const ok = confirm(
-        `Share "${entity.name}" as a collaboration bundle?\n\n` +
-        'The file includes the PRIVATE KEYS of this case and every entity its ' +
-        'claims reference, so a collaborator can tag claims under the same ' +
-        'pubkeys. Anyone holding the file can sign as those entities — share ' +
-        'it like a password.'
-    );
-    if (!ok) return;
     try {
         const bundle = await collectCaseBundle(entity.id);
+        const withKeys = bundle.entities.filter(e => e.privkey).length;
+        const warning = withKeys ? '\n\nThis file includes ' + withKeys +
+            ' legacy PRIVATE KEYS. Anyone with the file can use those keys. Share it like a password.' : '';
+        if (!confirm('Export “' + entity.name + '” and its subject references?' + warning)) return;
         const exportedAt = new Date().toISOString();
         const slug = entity.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'case';
         downloadText(`xray-case-bundle-${slug}-${exportedAt.slice(0, 10)}.json`,
             buildCaseBundleJson(bundle, exportedAt), 'application/json');
-        const withKeys = bundle.entities.filter((e) => e.privkey).length;
         toast(`Bundle exported: ${bundle.entities.length} entities (${withKeys} with keys)`, 'success', 5000);
     } catch (err) {
         alert(`Bundle export failed: ${err.message || err}`);
@@ -1426,56 +1422,23 @@ async function handleImport(file) {
         }
 
         if (!Array.isArray(parsed)) throw new Error('Import file must be a JSON array of entities, or an X-Ray case bundle');
-        // Best-effort upsert. Entities with `keyName` pointing at a
-        // key we don't have locally will have `null` keypair in get(),
-        // which means they'll be reference-only (can't sign, can't
-        // publish kind-0). Safe for importing someone else's name-set
-        // without leaking keys.
-        let added = 0, updated = 0;
+        // Keep stable ids across renames and preserve the recorded reference.
+        // Never recreate an unresolved legacy row with a different subject.
+        let added = 0, updated = 0, skipped = 0;
         for (const row of parsed) {
-            if (!row || !row.id || !row.name || !row.type) continue;
-            const existing = state.entities[row.id];
-            if (existing) {
-                await EntityModel.update(existing.id, {
-                    name:        row.name,
-                    description: row.description || '',
-                    nip05:       row.nip05 || '',
-                    canonical_id: row.canonical_id || null
-                });
-                updated++;
-            } else if (row.foreign_pubkey) {
-                // Foreign keyless entity (KS.3): routing it through
-                // create() would mint a bogus local keypair under a
-                // (type,name)-derived id — the rendezvous pubkey and
-                // the pubkey-derived id must survive the round trip.
-                try {
-                    await EntityModel.importRecord(row);
-                    added++;
-                } catch (err) { if (err && err.name === 'StoreRefusedError') throw err; /* malformed row → skip */ }
-            } else {
-                try {
-                    await EntityModel.create({
-                        name:        row.name,
-                        type:        row.type,
-                        description: row.description || '',
-                        nip05:       row.nip05 || '',
-                        canonical_id: row.canonical_id || null
-                    });
-                    added++;
-                } catch (err) {
-                    // Option C: create refuses without a local primary.
-                    // Every remaining keyed row would fail identically —
-                    // swallowing it here ended in a SUCCESS toast over a
-                    // zero-row import. Rethrow to the error toast; rows
-                    // already imported stay (re-import is idempotent).
-                    if ((err && err.name === 'StoreRefusedError') || /local primary identity/.test((err && err.message) || '')) throw err;
-                    /* id collision → skip */
-                }
+            if (!row?.id || !row.name || !row.type) { skipped++; continue; }
+            try {
+                await EntityModel.importRecord(row);
+                if (state.entities[row.id]) updated++;
+                else added++;
+            } catch (err) {
+                if (err?.name === 'StoreRefusedError') throw err;
+                skipped++;
             }
         }
         await refreshEntities();
         renderList();
-        toast(`Imported — ${added} added, ${updated} updated`, 'success', 5000);
+        toast(`Imported — ${added} added, ${updated} updated, ${skipped} skipped`, skipped ? 'warning' : 'success', 5000);
     } catch (err) {
         toast('Import failed: ' + (err.message || err), 'error', 5000);
     }
@@ -1486,10 +1449,8 @@ async function handleImport(file) {
 // ------------------------------------------------------------------
 
 /**
- * Resolve the active sync identity: prefer the user's primary identity
- * (`local_primary_identity`) so kind-30078 backups and kind-10002 relay lists
- * sign with the same single author pubkey as everything else, falling back to
- * the legacy `xray:user` slot only when no primary identity exists.
+ * Retain access to historical sync ciphertext. Only a selected Local
+ * primary can write, regardless of which decryption key is available.
  */
 async function resolveSidepanelSyncKey() {
     try {
@@ -1524,31 +1485,8 @@ async function renderSyncBody() {
     if (!userKey || !userKey.privateKey) {
         statusSpan.textContent = 'not configured';
         statusSpan.className = 'xr-sync__status xr-sync__status--warn';
-        body.innerHTML = `
-          <p class="xr-sync__lead">
-            Sync lets this device push your entity registry to NOSTR
-            relays and pull on another device. Entities are encrypted
-            to your own pubkey via NIP-44 v2 before leaving the
-            browser — the relay stores ciphertext only.
-          </p>
-          <p class="xr-sync__warn">
-            ⚠ Paste your <code>nsec</code> below to enable sync. It's
-            stored locally in <code>chrome.storage.local</code>, same
-            trust model as the entity keys already on this device.
-            Only import on devices you trust.
-          </p>
-          <div class="xr-side__field">
-            <label for="xr-sync-nsec">Your nsec</label>
-            <input type="password" id="xr-sync-nsec"
-                   placeholder="nsec1…" autocomplete="off" spellcheck="false" />
-          </div>
-          <div class="xr-sync__btn-row">
-            <button type="button" class="xr-side__btn xr-side__btn--primary" id="xr-sync-import">Save identity</button>
-            <button type="button" class="xr-side__ghost-btn"                 id="xr-sync-generate">Generate new</button>
-          </div>
-        `;
-        $('#xr-sync-import').addEventListener('click', importNsec);
-        $('#xr-sync-generate').addEventListener('click', generateIdentity);
+        body.innerHTML = `<p class="xr-sync__lead">For encrypted entity sync, configure a Local key under
+            <a href="../options/options.html#signing" target="_blank" rel="noopener">Settings → Signing</a>.</p>`;
         return;
     }
 
@@ -1607,56 +1545,16 @@ async function renderSyncBody() {
         }
     });
 
+    if (userKey.source !== 'primary' || await getSigningMethod() !== 'local') {
+        $('#xr-sync-push').disabled = true;
+        $('#xr-sync-clear').disabled = true;
+        statusSpan.textContent += ' · Read only. Writes require the matching Local key under Settings → Signing.';
+    }
     $('#xr-sync-push').addEventListener('click',  () => runPush(userKey));
     $('#xr-sync-pull').addEventListener('click',  () => runPull(userKey));
     $('#xr-sync-clear').addEventListener('click', () => runClear(userKey));
     const forgetBtn = $('#xr-sync-forget');
     if (forgetBtn) forgetBtn.addEventListener('click', forgetIdentity);
-}
-
-async function importNsec() {
-    const input = $('#xr-sync-nsec').value.trim();
-    if (!input) { toast('Paste an nsec or click Generate', 'warning'); return; }
-    let privHex = null;
-    try {
-        if (input.startsWith('nsec1')) {
-            privHex = Crypto.nsecToHex(input);
-        } else if (/^[0-9a-fA-F]{64}$/.test(input)) {
-            privHex = input.toLowerCase();
-        } else {
-            throw new Error('Expected nsec1… or a 64-character hex privkey');
-        }
-        if (!privHex || !/^[0-9a-f]{64}$/.test(privHex)) {
-            throw new Error('Failed to decode privkey');
-        }
-        await saveIdentity(privHex);
-        toast('Identity saved', 'success');
-    } catch (err) {
-        toast('Import failed: ' + (err.message || err), 'error', 5000);
-    }
-}
-
-async function generateIdentity() {
-    // 24.3 — enumerate the previously-silent rotation consequences.
-    if (!confirm('Generate a brand-new NOSTR identity and use it for sync?\n\n'
-        + '• Entity-sync blobs encrypted to the OLD identity become unreadable to the new one.\n'
-        + '• Existing records keep their old publish stamps.\n'
-        + '• Entity keys derived from the old identity cannot be re-derived from the new one.\n\n'
-        + 'Copy the nsec to any other device you plan to sync with.')) return;
-    try {
-        const privHex = Crypto.generatePrivateKey();
-        await saveIdentity(privHex);
-        toast('New identity generated — copy the nsec from the detail view', 'success', 5000);
-    } catch (err) {
-        toast('Generate failed: ' + (err.message || err), 'error');
-    }
-}
-
-async function saveIdentity(privHex) {
-    // Store in the unified primary identity slot so entity sync, entity
-    // derivation, and user signing all share one pubkey.
-    await Storage.primaryIdentity.set(privHex);
-    await renderSyncBody();
 }
 
 async function forgetIdentity() {

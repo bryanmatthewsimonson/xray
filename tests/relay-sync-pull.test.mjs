@@ -321,7 +321,7 @@ test('1C: kind-30071 EntityRecord hydrates full derived custody for own primary 
 
     await Storage.primaryIdentity.set(myPriv);
 
-    // Derive deterministic entity key for `myEntId` (just like EntityModel.create on Device A).
+    // Derive deterministic entity key for `myEntId` (the original derivation recipe).
     const myEntId = 'entity_0123456789abcdef';
     const derivedPriv = await Crypto.deriveChildKey(myPriv, ENTITY_KEY_DOMAIN, myEntId);
     const derivedPub = Crypto.getPublicKey(derivedPriv);
@@ -740,4 +740,34 @@ test('multi-key same-URL pull prefers newest capture in archive-cache regardless
         .filter(name => name === 'articles' || name === 'published_events').sort();
     assert.deepEqual(stores(readRows), []);
     assert.deepEqual(stores(readKeys), ['articles', 'published_events']);
+});
+
+test('recover public-only subjects and aliases from author records without installing entity keys', async () => {
+    await resetAll();
+    const { Storage } = await import('../src/shared/storage.js');
+    const { planEntityRecords } = await import('../src/shared/entity-publication.js');
+    const id = await Storage.primaryIdentity.generate();
+    const root = await EntityModel.create({ name: 'Stable root', type: 'person', wikidata: 'Q42' });
+    const alias = await EntityModel.create({ name: 'Stable alias', type: 'person', canonical_id: root.id });
+    const { records } = await planEntityRecords({ ids: [alias.id], entities: await EntityModel.getAll(),
+        pubkey: id.pubkey, relays: ['wss://relay.example'] });
+    const rows = [];
+    for (const { event } of records) rows.push({
+        event: await Crypto.signEvent(event, id.privateKey), relays: ['wss://relay.example']
+    });
+    const other = Crypto.generatePrivateKey();
+    const foreign = await Crypto.signEvent({ ...records[0].event, pubkey: Crypto.getPublicKey(other) }, other);
+    rows.unshift({ event: foreign, relays: ['wss://relay.example'] });
+    await resetAll();
+    await Storage.primaryIdentity.set(id.privateKey);
+    const result = await applyRelayPull(rows);
+    assert.equal(result.models.entities.added, 2);
+    const all = await EntityModel.getAll();
+    assert.equal(all[alias.id].canonical_id, root.id);
+    assert.deepEqual(all[root.id].external_ids, ['wikidata:Q42']);
+    for (const row of [root, alias]) {
+        assert.equal(all[row.id].subject_pubkey, row.keypair.pubkey);
+        assert.equal(all[row.id].keypair.privateKey, null);
+        assert.equal(EntityModel.isForeign(all[row.id]), false);
+    }
 });

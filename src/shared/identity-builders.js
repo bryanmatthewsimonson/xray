@@ -1,6 +1,6 @@
 // Creator-binding wire — Phase 24.2 (docs/ENTITY_IDENTITY_DESIGN.md §4).
 //
-// Two artifacts bind entity keys to their creator's primary identity:
+// Historically, two artifacts bound entity keys to their creator's primary identity:
 //
 //   1. the kind-30069 OwnedKeys MANIFEST — a replaceable event signed
 //      by the primary listing every owned entity pubkey. Revocation is
@@ -88,11 +88,11 @@ export function parseOwnedKeysManifest(event) {
 }
 
 // ------------------------------------------------------------------
-// Primary-signed addressable EntityRecord (kind 30071)
+// Researcher-signed addressable EntityRecord (kind 30071)
 // ------------------------------------------------------------------
 
 /**
- * Build an unsigned primary-signed addressable EntityRecord (kind 30071).
+ * Build an unsigned researcher-signed addressable EntityRecord (kind 30071).
  *
  * Addressable by `d = entity.id` and authored by the user's primary/active
  * pubkey so 100% of an operator's entity registry syncs under ONE pubkey
@@ -110,7 +110,7 @@ export function buildEntityRecordEvent({
     createdAt = nowSeconds()
 } = {}) {
     if (!entity || !entity.id) throw new Error('buildEntityRecordEvent: entity.id required');
-    const entityPubkey = (entity.keypair && entity.keypair.pubkey) || entity.entity_pubkey || null;
+    const entityPubkey = (entity.keypair && entity.keypair.pubkey) || entity.subject_pubkey || entity.entity_pubkey || null;
     const extList = Array.isArray(externalIds) ? externalIds : (Array.isArray(entity.external_ids) ? entity.external_ids : []);
     const tags = [
         ['d', String(entity.id)],
@@ -194,6 +194,20 @@ export function parseEntityRecordEvent(event) {
 }
 
 // ------------------------------------------------------------------
+// Only accept a subject identified consistently by the tag and payload.
+// Callers supply verified events. Different authors can describe one subject.
+export function recordForSubject(event, pubkey) {
+    if (!Array.isArray(event?.tags) || !event.tags.every(Array.isArray)) return null;
+    const refs = event.tags.filter(t => t[0] === 'p' && t[3] === 'entity');
+    if (refs.length !== 1 || refs[0][1] !== pubkey || event.pubkey === pubkey) return null;
+    try {
+        const body = JSON.parse(event.content);
+        if (!body || (body.entity_pubkey != null && body.entity_pubkey !== pubkey)) return null;
+        const record = parseEntityRecordEvent(event);
+        return record?.entityPubkey === pubkey && record.name.trim() ? record : null;
+    } catch { return null; }
+}
+
 // NIP-26 delegation tokens
 // ------------------------------------------------------------------
 

@@ -2,11 +2,16 @@ import { Storage } from '../shared/storage.js';
 import { PUBLICATION_KINDS } from './browse-model.js';
 import { lastCheck, storePublications } from './database.js';
 
-export async function currentSigner() {
+export async function currentSigningIdentity() {
     // The worker owns signing and remote connections. With no capture
     // tab, NIP-07 publications are identified by local publish receipts.
     const reply = await chrome.runtime.sendMessage({ type: 'xray:capture:getPubkey', id: null });
-    return reply?.ok && /^[a-f0-9]{64}$/.test(reply.pubkey) ? reply.pubkey : '';
+    if (!reply?.ok || !/^[a-f0-9]{64}$/.test(reply.pubkey)) return { pubkey: '', method: null };
+    return { pubkey: reply.pubkey, method: reply.method };
+}
+
+export async function currentSigner() {
+    return (await currentSigningIdentity()).pubkey;
 }
 
 // The shared worker verifies relay signatures. Recheck the request scope

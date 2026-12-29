@@ -41,7 +41,7 @@ const { EntityModel, ENTITY_TYPES, ENTITY_ICONS,
     await import('../src/shared/entity-model.js');
 const { LocalKeyManager } = await import('../src/shared/local-key-manager.js');
 const { EventBuilder } = await import('../src/shared/event-builder.js');
-const { seedPrimary } = await import('./seed-primary.mjs');
+const { seedPrimary, createLegacyEntity } = await import('./seed-primary.mjs');
 
 // Fresh state between groups of tests — tests that create entities
 // should be independent. Option C (NIP07_IDENTITY_KICKOFF, ratified
@@ -119,7 +119,7 @@ test('entity: findEntityByName — exact-name lookup across types', async () => 
     assert.equal(ambig && ambig.id, personAmbig.id, 'person outranks organization on a name collision');
 });
 
-test('entity: create generates keypair + merges keypair into get()', async () => {
+test('entity: create generates a public reference + merges it into get()', async () => {
     resetState();
     const ent = await EntityModel.create({ name: 'Test Person', type: 'person' });
     assert.equal(ent.name, 'Test Person');
@@ -127,9 +127,10 @@ test('entity: create generates keypair + merges keypair into get()', async () =>
     assert.match(ent.id, /^entity_[0-9a-f]{16}$/);
     assert.ok(ent.keypair, 'keypair must be populated on returned record');
     assert.match(ent.keypair.pubkey,     /^[0-9a-f]{64}$/);
-    assert.match(ent.keypair.privateKey, /^[0-9a-f]{64}$/);
+    assert.equal(ent.keypair.privateKey, null);
     assert.match(ent.keypair.npub, /^npub1/);
-    assert.match(ent.keypair.nsec, /^nsec1/);
+    assert.equal(ent.keypair.nsec, null);
+    assert.equal(ent.keypair.pubkey, ent.subject_pubkey);
 
     // Round-trip: fresh get() returns the same merged shape
     const fetched = await EntityModel.get(ent.id);
@@ -234,7 +235,7 @@ test('entity: linkAlias flattens to the deepest canonical (no long chains)', asy
 
 test('entity: generic delete cannot remove a case, its keys, or its alias links', async () => {
     resetState();
-    const root = await EntityModel.create({name:'Council budget',type:'case'});
+    const root = await createLegacyEntity({name:'Council budget',type:'case'});
     const alias = await EntityModel.create({name:'Budget hearing',type:'case'});
     await EntityModel.linkAlias(alias.id,root.id);
     const before = new Map(_stateStore);
@@ -398,8 +399,9 @@ test('importRecord: a row without foreign_pubkey keeps an existing foreign bindi
 
 test('importRecord: never downgrades a keyed entity to foreign', async () => {
     resetState();
-    const mine = await EntityModel.create({ name: 'Keyed Kate', type: 'person' });
-    const e = await EntityModel.importRecord({ id: mine.id, name: 'Keyed Kate', type: 'person', foreign_pubkey: 'a'.repeat(64) });
+    const mine = await createLegacyEntity({ name: 'Keyed Kate', type: 'person' });
+    await assert.rejects(EntityModel.importRecord({ id: mine.id, name: 'Keyed Kate', type: 'person', foreign_pubkey: 'a'.repeat(64) }), /reference conflict/);
+    const e = await EntityModel.get(mine.id);
     assert.equal(e.keyName, `entity:${mine.id}`);
     assert.equal(e.keypair.pubkey, mine.keypair.pubkey);
     assert.equal(e.keypair.privateKey, mine.keypair.privateKey);

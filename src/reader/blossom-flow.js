@@ -305,7 +305,7 @@ export async function runBlossomArchiveFlow({
 }
 
 /** Concrete chrome.* IO adapter for extension pages. */
-export function chromeBlossomIo(chromeApi, onProgress) {
+export function chromeBlossomIo(chromeApi, onProgress, reviewed = null) {
     const send = (msg) => new Promise((resolve) => {
         try {
             chromeApi.runtime.sendMessage(msg, (resp) => {
@@ -325,9 +325,9 @@ export function chromeBlossomIo(chromeApi, onProgress) {
         head: ({ serverUrl, sha256, ext, allowLan }) =>
             send({ type: 'xray:blossom:head', serverUrl, sha256, ext, allowLan }),
         upload: ({ jobId, serverUrl, allowLan, sha256, captureId, mirrorServers }) =>
-            send({ type: 'xray:blossom:upload', jobId, serverUrl, allowLan, sha256, captureId, mirrorServers }),
+            send({ type: 'xray:blossom:upload', reviewed, jobId, serverUrl, allowLan, sha256, captureId, mirrorServers }),
         cancel: (jobId) => send({ type: 'xray:blossom:cancel', jobId }),
-        uploadBlob: (payload) => send({ type: 'xray:blossom:uploadBlob', ...payload }),
+        uploadBlob: (payload) => send({ type: 'xray:blossom:uploadBlob', ...payload, reviewed }),
         storageGet: (keys) => new Promise((resolve) => {
             if (!area) { resolve({}); return; }
             area.get(keys, (res) => resolve(res || {}));
@@ -630,7 +630,7 @@ export function createReaderBlossomController({
      * Blossom server. Safe to call on capture open and again right before Publish
      * (idempotent; skips already-archived assets).
      */
-    const autoArchiveSmallAssets = async () => {
+    const autoArchiveSmallAssets = async (reviewed = null) => {
         if (_autoArchivePromise) return _autoArchivePromise;
         const run = (async () => {
             const st = getState();
@@ -642,7 +642,7 @@ export function createReaderBlossomController({
             const jobs = buildPendingDirectAssetJobs(st, { skipArchived: true });
             if (jobs.length === 0) return { uploaded: 0 };
 
-            const io = chromeBlossomIo(chromeApi, () => {});
+            const io = chromeBlossomIo(chromeApi, () => {}, reviewed);
             const targetServers = [activeServers[0]];
             let uploaded = 0;
 
@@ -678,7 +678,7 @@ export function createReaderBlossomController({
         return _autoArchivePromise;
     };
 
-    const executeArchive = async (choice, { publishing = false } = {}) => {
+    const executeArchive = async (choice, { publishing = false, reviewed = null } = {}) => {
         const st = getState();
         if (!st || !st.article) return { ok: false, error: 'No article loaded' };
         const {
@@ -718,7 +718,7 @@ export function createReaderBlossomController({
                 const prov = (job && job.transcribe_provider) || transcribeProvider;
                 setTranscribeBanner(`Archive + Transcribe (${providerPhrase(prov)}) — ${label}`);
             }
-        });
+        }, reviewed);
 
         let mediaRes = null;
         let uploadedDirect = 0;
@@ -922,13 +922,13 @@ export function createReaderBlossomController({
         return isAudioPrimaryCapture(st.article) ? 'audio' : 'video';
     };
 
-    const maybeArchiveBeforePublish = async ({ archiveMedia = false } = {}) => {
+    const maybeArchiveBeforePublish = async ({ archiveMedia = false, reviewed = null } = {}) => {
         const st = getState();
         if (!st || st.readOnlyOpen || !st.article) return true;
 
         // Captions and small assets go straight to Blossom. A missing video
         // file is never a request to download it or regenerate a transcript.
-        try { await autoArchiveSmallAssets(); } catch (_) { /* best-effort; never block publish */ }
+        try { await autoArchiveSmallAssets(reviewed); } catch (_) { /* best-effort; never block publish */ }
         if (!archiveMedia || !isBlossomArchivableArticle(st.article) || primaryMediaArchiveOf(st.article)) return true;
 
         const cfg = await loadConfig();
@@ -947,7 +947,7 @@ export function createReaderBlossomController({
         });
         if (!choice) return false;
         if (choice.action === 'skip') return true;
-        const res = await executeArchive(choice, { publishing: true });
+        const res = await executeArchive(choice, { publishing: true, reviewed });
         if (res.cancelled) return false;
         return res.ok || confirmWithoutMedia(res.error);
     };

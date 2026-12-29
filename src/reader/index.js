@@ -18,8 +18,7 @@ import { markReady } from '../shared/smoke-anchors.js';
 import { EventBuilder } from '../shared/event-builder.js';
 import { LocalKeyManager } from '../shared/local-key-manager.js';
 import { EntityModel, installEntityStorageBridge, mergeEntityRefs, findEntityByName, canonicalIdOf } from '../shared/entity-model.js';
-import { assembleEntityDossier } from '../shared/entity-dossier.js';
-import { buildProfileAbout, profileContentHash } from '../shared/entity-profile.js';
+import { planEntityRecords, confirmEntityRecord } from '../shared/entity-publication.js';
 import { recordAccount, extractPostAuthor } from '../shared/identity/account-registry.js';
 import { selectAccountsToPublish } from '../shared/identity/account-publish.js';
 import { ClaimModel, exactFromAnchor } from '../shared/claim-model.js';
@@ -86,7 +85,6 @@ import {
 import { suggestSourceType } from '../shared/truth-taxonomy.js';
 import { orchestrateModuleRuns } from '../shared/audit/run-orchestrator.js';
 import * as EventJournal from '../shared/event-journal.js';
-import { gatePublish, relayPublishTransport } from '../shared/publish-gate.js';
 import { auditBand, scoreChipHtml, prettyModule, runScoreDeltas } from '../shared/audit/display.js';
 import { JurisdictionModel } from '../shared/jurisdiction-model.js';
 import { lensTypeForPropositionClass } from '../shared/lens-taxonomy.js';
@@ -114,12 +112,8 @@ import { normalizeSuggestKinds, LLM_SUGGEST_KINDS_STORAGE } from '../shared/llm-
 import { MAX_MEMBER_INPUT_CHARS } from '../shared/corpus-prompts.js';
 import { Utils } from '../shared/utils.js';
 import {
-    buildMentionNoteEvent, selectMentionQuote, mentionKey,
-    MentionLedger, MENTION_NOTE_CAP_PER_ARTICLE
+    buildMentionNoteEvent, selectMentionQuote, mentionKey, MentionLedger
 } from '../shared/mention-notes.js';
-import {
-    buildOwnedKeysManifest, buildEntityRecordEvent, mintDelegationTag, entityDelegationConditions
-} from '../shared/identity-builders.js';
 import { renderLensSetup, renderJurisdictionCard, renderJurisdictionFailure, renderPanelSummary } from './lens-section.js';
 
 const browserApi = typeof browser !== 'undefined' && browser.runtime ? browser : chrome;
@@ -5988,104 +5982,88 @@ async function publish(link) {
     catch (err) { btn.disabled = false; toast(err.message, 'error', 8000); return; }
     _publishUnconfirmed.count = 0;
 
-    const includeComments = state.comments.includeInPublish && state.comments.tree.length > 0;
-    const commentList = includeComments ? flattenCommentTree(state.comments.tree) : [];
-
-    // All claims on this article (both fresh + already-published) —
-    // needed for the evidence-link resolver, which filters to links
-    // where *both* endpoints belong to this article's claim set.
-    const allArticleClaims = await ClaimModel.getBySourceUrl(state.article.url);
-
-    // Claims that actually need a kind-30040 emission this publish:
-    // fresh/edited claims, PLUS (Phase 11.7) any claim on this article
-    // published before publishedPubkey was recorded that now has a
-    // pending judgment — re-emitting backfills its coordinate so the
-    // judgment can publish, instead of being silently stuck.
-    // Keep the release sheet and every optional batch on the same snapshot.
-    // A preset change in Settings cannot add a family after review.
-    const releaseFlags = await loadFlags();
-    const judgmentsOn = releaseFlags.assessmentPublishing;
-    let needCoordIds = new Set();
-    if (judgmentsOn) {
-        const pubkeyless = allArticleClaims.filter((c) => c.publishedAt && !c.publishedPubkey);
-        if (pubkeyless.length > 0) {
-            const [assessments, links, canon] = await Promise.all([
-                AssessmentModel.getAll(), EvidenceLinker.getAll(), makeClaimRefCanonicalizer()
-            ]);
-            const judged = new Set();
-            for (const a of Object.values(assessments)) {
-                const r = a.claim_ref && (a.claim_ref.claim_id || a.claim_ref.coord);
-                if (r) judged.add(canon(r));
-            }
-            for (const l of Object.values(links)) {
-                judged.add(canon(l.source_claim_id)); judged.add(canon(l.target_claim_id));
-            }
-            needCoordIds = new Set(pubkeyless.filter((c) => judged.has(c.id)).map((c) => c.id));
-        }
-    }
-    const claimsToPublish = allArticleClaims.filter((c) =>
-        // Incorporated foreign claims (Phase 25.3, suggested_by
-        // 'nostr:<pubkey>') NEVER publish — they are someone else's
-        // signed work reviewed into the local corpus, and this URL
-        // filter would otherwise sweep them in when the user captures
-        // the same source article.
-        !String(c.suggested_by || '').startsWith('nostr:')
-        && (!c.publishedAt || c.updated > c.publishedAt || needCoordIds.has(c.id)));
-
-    // Union tagged-entity ids with every claim's claimant / subject /
-    // object ids so their kind-0 events publish ahead of any claim's
-    // p-tags. Note we collect from ALL article claims — even
-    // already-published ones may have been edited to reference a new
-    // entity that still needs to publish.
-    const taggedEntityIds = (state.article.entities || []).map((e) => e.entity_id).filter(Boolean);
-    const claimEntityIds  = [...collectClaimEntityIds(allArticleClaims)];
-    const allEntityIds    = [...new Set([...taggedEntityIds, ...claimEntityIds])];
-    let entitiesToPublish = await resolveEntitiesToPublish(allEntityIds);
-    // When corpus publishing is on, the corpus batch OWNS every keyed
-    // canonical root's kind-0 (enriched about, full-content hash gate)
-    // — the legacy loop here would clobber it with the boilerplate
-    // profile on any entity edit (19.8 review fix). Aliases keep the
-    // legacy path: their kind-0 is the refers_to forwarding pointer,
-    // which the corpus batch never emits. Turning the flag OFF returns
-    // roots to this loop — reverting to boilerplate is then the
-    // user's stated intent.
-    if (releaseFlags.entityCorpusPublishing) {
-        entitiesToPublish = entitiesToPublish.filter((e) =>
-            e.canonical_id || !(e.keypair && e.keypair.privateKey));
-    }
-
-    // kind-32125 entity-relationship events — derived from
-    // claimsToPublish only (we don't re-emit relationships for already
-    // published + unchanged claims).
-    const relationshipsToPublish = await resolveRelationshipsToPublish(claimsToPublish, state.article.url);
-
-    // `let`: the judgment batch (Phase 11.7, flag-gated) extends the
-    // total after claims publish — own-claim coordinates only resolve
-    // once their publishing pubkey is recorded.
-    let totalEvents = 1 + commentList.length + entitiesToPublish.length
-                        + claimsToPublish.length + relationshipsToPublish.length;
-
-    // Per-relay rollup across the entire batch.
-    const relayStats = new Map(); // url → { ok, fail, lastError }
-    const recordRelayResults = (results) => {
-        if (!results || !Array.isArray(results.results)) return;
-        for (const r of results.results) {
-            const stat = relayStats.get(r.url) || { ok: 0, fail: 0, lastError: null };
-            if (r.success) stat.ok++;
-            else          { stat.fail++; if (r.error) stat.lastError = r.error; }
-            relayStats.set(r.url, stat);
-        }
-    };
-
-    const setProgress = (current, total) => {
-        const bar = $('#xr-progress-bar');
-        const wrap = $('#xr-progress');
-        if (!bar || !wrap) return;
-        wrap.hidden = total <= 1;
-        bar.style.width = total > 0 ? `${Math.min(100, (current / total) * 100)}%` : '0%';
-    };
-
     try {
+        const includeComments = state.comments.includeInPublish && state.comments.tree.length > 0;
+        const commentList = includeComments ? flattenCommentTree(state.comments.tree) : [];
+
+        // All claims on this article (both fresh + already-published) —
+        // needed for the evidence-link resolver, which filters to links
+        // where *both* endpoints belong to this article's claim set.
+        const allArticleClaims = await ClaimModel.getBySourceUrl(state.article.url);
+
+        // Claims that actually need a kind-30040 emission this publish:
+        // fresh/edited claims, PLUS (Phase 11.7) any claim on this article
+        // published before publishedPubkey was recorded that now has a
+        // pending judgment — re-emitting backfills its coordinate so the
+        // judgment can publish, instead of being silently stuck.
+        // Keep the release sheet and every optional batch on the same snapshot.
+        // A preset change in Settings cannot add a family after review.
+        const releaseFlags = await loadFlags();
+        const judgmentsOn = releaseFlags.assessmentPublishing;
+        let needCoordIds = new Set();
+        if (judgmentsOn) {
+            const pubkeyless = allArticleClaims.filter((c) => c.publishedAt && !c.publishedPubkey);
+            if (pubkeyless.length > 0) {
+                const [assessments, links, canon] = await Promise.all([
+                    AssessmentModel.getAll(), EvidenceLinker.getAll(), makeClaimRefCanonicalizer()
+                ]);
+                const judged = new Set();
+                for (const a of Object.values(assessments)) {
+                    const r = a.claim_ref && (a.claim_ref.claim_id || a.claim_ref.coord);
+                    if (r) judged.add(canon(r));
+                }
+                for (const l of Object.values(links)) {
+                    judged.add(canon(l.source_claim_id)); judged.add(canon(l.target_claim_id));
+                }
+                needCoordIds = new Set(pubkeyless.filter((c) => judged.has(c.id)).map((c) => c.id));
+            }
+        }
+        const claimsToPublish = allArticleClaims.filter((c) =>
+            // Incorporated foreign claims (Phase 25.3, suggested_by
+            // 'nostr:<pubkey>') NEVER publish — they are someone else's
+            // signed work reviewed into the local corpus, and this URL
+            // filter would otherwise sweep them in when the user captures
+            // the same source article.
+            !String(c.suggested_by || '').startsWith('nostr:')
+            && (!c.publishedAt || c.updated > c.publishedAt || needCoordIds.has(c.id)));
+
+        // Gather *before* filtering already-published claims or canonical roots.
+        const taggedEntityIds = (state.article.entities || []).map(e => e.entity_id).filter(Boolean);
+        const claimEntityIds = collectClaimEntityIds(allArticleClaims.filter(c =>
+            !String(c.suggested_by || '').startsWith('nostr:')));
+        const allEntityIds = [...new Set([...taggedEntityIds, ...claimEntityIds])];
+
+        // kind-32125 entity-relationship events — derived from
+        // claimsToPublish only (we don't re-emit relationships for already
+        // published + unchanged claims).
+        const relationshipsToPublish = await resolveRelationshipsToPublish(claimsToPublish, state.article.url);
+
+        // `let`: the judgment batch (Phase 11.7, flag-gated) extends the
+        // total after claims publish — own-claim coordinates only resolve
+        // once their publishing pubkey is recorded.
+        let totalEvents = 1 + commentList.length
+                            + claimsToPublish.length + relationshipsToPublish.length;
+
+        // Per-relay rollup across the entire batch.
+        const relayStats = new Map(); // url → { ok, fail, lastError }
+        const recordRelayResults = (results) => {
+            if (!results || !Array.isArray(results.results)) return;
+            for (const r of results.results) {
+                const stat = relayStats.get(r.url) || { ok: 0, fail: 0, lastError: null };
+                if (r.success) stat.ok++;
+                else          { stat.fail++; if (r.error) stat.lastError = r.error; }
+                relayStats.set(r.url, stat);
+            }
+        };
+
+        const setProgress = (current, total) => {
+            const bar = $('#xr-progress-bar');
+            const wrap = $('#xr-progress');
+            if (!bar || !wrap) return;
+            wrap.hidden = total <= 1;
+            bar.style.width = total > 0 ? `${Math.min(100, (current / total) * 100)}%` : '0%';
+        };
+
         // The drift point. A proven draft IS the published body, so
         // re-deriving it from the rendered HTML would turndown text that
         // was already turndowned — doubling every escape and minting a
@@ -6107,19 +6085,49 @@ async function publish(link) {
             throw new Error((pubResp && pubResp.error) || 'Could not fetch signing public key');
         }
         const userPubkey = pubResp.pubkey;
-        const entityPrimary = await Storage.primaryIdentity.get().catch(() => null);
         const relays = await Storage.relays.getWriteUrls();
-        const reviewed = { pubkey: userPubkey, relays };
+        const reviewed = { pubkey: userPubkey, method: pubResp.method, relays };
+        const registry = await EntityModel.getAll();
+        const plan = await planEntityRecords({
+            ids: allEntityIds, entities: registry, pubkey: userPubkey, relays,
+            enriched: releaseFlags.entityCorpusPublishing
+        });
+        const entitiesToPublish = plan.records;
+        totalEvents += entitiesToPublish.length;
+        let mention = null;
+        if (releaseFlags.entityCorpusPublishing) {
+            for (const ref of state.article.entities || []) {
+                const root = registry[canonicalIdOf(ref.entity_id, registry)];
+                if (!root?.keypair?.pubkey || root.type === 'case' || EntityModel.isForeign(root)) continue;
+                const quote = selectMentionQuote({ ref, entityId: root.id, articleUrl: state.article.url, claims: allArticleClaims });
+                mention = { name: root.name, entityPubkey: root.keypair.pubkey, entityType: root.type, quote };
+                break;
+            }
+        }
         const blossom = releaseFlags.blossomArchiving ? _blossomCtrl : null;
         const approval = await reviewCapture({
-            ...reviewed, link, releaseFlags, primary: entityPrimary, article: state.article,
+            ...reviewed, link, releaseFlags, plan, mention, article: state.article,
             mediaType: await blossom?.publishMediaType(),
             comments: commentList.length, claims: claimsToPublish.length,
-            entities: entitiesToPublish, relations: relationshipsToPublish.length
+            relations: relationshipsToPublish.length
         });
         if (!approval) return;
-        if (blossom && !await blossom.maybeArchiveBeforePublish(approval)) return;
+        if (blossom && !await blossom.maybeArchiveBeforePublish({ ...approval, reviewed })) return;
 
+        let stopped;
+        const sendReviewed = async message => {
+            if (stopped) throw stopped;
+            const response = await browserApi.runtime.sendMessage(message);
+            if (response?.stopRelease) {
+                stopped = new Error(response.error);
+                throw stopped;
+            }
+            return response;
+        };
+        const pauseBatch = async () => {
+            if (stopped) throw stopped;
+            await sleep(BATCH_PUBLISH_DELAY_MS);
+        };
         btn.textContent = 'Signing…';
         toast(totalEvents > 1
             ? buildPublishStartMessage(commentList.length, entitiesToPublish.length, claimsToPublish.length, relationshipsToPublish.length)
@@ -6187,7 +6195,7 @@ async function publish(link) {
         }
 
         btn.textContent = totalEvents > 1 ? `Publishing (1/${totalEvents})…` : 'Publishing…';
-        const articleResp = await browserApi.runtime.sendMessage({
+        const articleResp = await sendReviewed({
             type: 'xray:capture:publish', reviewed,
             id: state.id,
             event: unsignedArticle,
@@ -6307,7 +6315,7 @@ async function publish(link) {
                 btn.textContent = `Publishing (${i + 2}/${totalEvents})…`;
 
                 try {
-                    const resp = await browserApi.runtime.sendMessage({
+                    const resp = await sendReviewed({
                         type: 'xray:capture:publish', reviewed,
                         id: state.id,
                         event: unsignedComment,
@@ -6336,79 +6344,31 @@ async function publish(link) {
                 // Pause briefly between events — keeps bursty-unfriendly
                 // relays like nostr.oxtr.dev from rate-limiting our writes.
                 if (i < commentList.length - 1) {
-                    await sleep(BATCH_PUBLISH_DELAY_MS);
+                    await pauseBatch();
                 }
             }
         }
 
-        // Shared 1C helper: publishes canonical primary-signed kind-30071 EntityRecord
-        // and optionally legacy per-entity kind-0 when `publish_entity_kind0` is enabled.
-        const entityBatchBase = 1 + commentList.length;  // article + comments already done
-        const entityPrefs = await Storage.preferences.get().catch(() => ({}));
-        const emitLegacyKind0 = !!(entityPrefs && entityPrefs.publish_entity_kind0);
-        const sendEntityRecord = async ({ entity, canonicalNpub, about, ledger, targetRelays }) => {
-            let signed = null;
-            let resp = null;
-            const extIds = entity.external_ids || [];
-            if (entityPrimary && entityPrimary.privateKey) {
-                const u = buildEntityRecordEvent({ entity, userPubkey: entityPrimary.pubkey, canonicalNpub, about, externalIds: extIds });
-                signed = await Crypto.signEvent(u, entityPrimary.privateKey);
-                try {
-                    const g = await gatePublish({ signedEvent: signed, relays: targetRelays, publish: relayPublishTransport(), ledger, articleUrl: publishArticleUrl(), legacyJournalOnSuccess: false });
-                    resp = { ok: true, results: g.results, journaled: g.journaled };
-                } catch (err) { resp = { ok: false, error: (err && err.message) || null }; }
-            }
-            if (!entityPrimary || !entityPrimary.privateKey || emitLegacyKind0) {
-                const u0 = EventBuilder.buildProfileEvent(entity, canonicalNpub, about, extIds);
-                await attachCreatorBinding(u0, entity.keypair && entity.keypair.pubkey);
-                const s0 = await LocalKeyManager.signEvent(u0, entity.keyName);
-                let r0;
-                try {
-                    const g0 = await gatePublish({ signedEvent: s0, relays: targetRelays, publish: relayPublishTransport(), ledger, articleUrl: publishArticleUrl(), legacyJournalOnSuccess: false });
-                    r0 = { ok: true, results: g0.results, journaled: g0.journaled };
-                } catch (err) { r0 = { ok: false, error: (err && err.message) || null }; }
-                if (!signed) { signed = s0; resp = r0; }
-                else if (r0 && r0.ok && r0.results) { recordRelayResults(r0.results); await publishOk({ ...r0, signedEvent: s0 }); }
-            }
-            return { signed, resp };
-        };
+        const entityBatchBase = 1 + commentList.length;
         const entityResults = { ok: 0, fail: 0, errors: [] };
-        if (entitiesToPublish.length > 0) {
-            for (let i = 0; i < entitiesToPublish.length; i++) {
-                const entity = entitiesToPublish[i];
-                btn.textContent = `Publishing (${entityBatchBase + i + 1}/${totalEvents})…`;
-                try {
-                    let canonicalNpub = null;
-                    if (entity.canonical_id) {
-                        const canonical = await EntityModel.get(entity.canonical_id);
-                        if (canonical && canonical.keypair) canonicalNpub = canonical.keypair.npub;
-                    }
-                    const { signed, resp } = await sendEntityRecord({
-                        entity, canonicalNpub, about: null, targetRelays: relays,
-                        ledger: { model: 'entity', localId: entity.id, extra: null }
-                    });
-                    if (resp && resp.ok && resp.results) {
-                        recordRelayResults(resp.results);
-                        if (await publishOk({ ...resp, signedEvent: signed })) {
-                            entityResults.ok++;
-                            try { await EntityModel.markPublished(entity.id, signed.id); }
-                            catch (err) { console.warn('[X-Ray Reader] entity publish mark failed:', entity.id, err); }
-                        } else {
-                            entityResults.fail++;
-                            entityResults.errors.push(`${entity.name}: no relays accepted`);
-                        }
-                    } else {
-                        entityResults.fail++;
-                        entityResults.errors.push(`${entity.name}: ${(resp && resp.error) || 'unknown'}`);
-                    }
-                } catch (err) {
-                    entityResults.fail++;
-                    entityResults.errors.push(`${entity.name}: ${err.message || String(err)}`);
-                    console.warn('[X-Ray Reader] entity publish failed:', entity.name, err);
-                }
-                setProgress(entityBatchBase + i + 1, totalEvents);
-                if (i < entitiesToPublish.length - 1) await sleep(BATCH_PUBLISH_DELAY_MS);
+        for (const [i, item] of entitiesToPublish.entries()) {
+            btn.textContent = 'Publishing (' + (entityBatchBase + i + 1) + '/' + totalEvents + ')…';
+            try {
+                const resp = await sendReviewed({
+                    type: 'xray:capture:publish', reviewed, id: state.id, event: item.event,
+                    targets: item.targets, ledger: item.ledger, articleUrl: publishArticleUrl()
+                });
+                if (!resp?.ok) throw new Error(resp?.error || 'No response');
+                recordRelayResults(resp.results);
+                if (!await publishOk(resp)) throw new Error('No relay confirmed');
+                await confirmEntityRecord(item, resp.signedEvent, resp.results);
+                entityResults.ok++;
+            } catch (err) {
+                entityResults.fail++;
+                entityResults.errors.push(item.entity.name + ': ' + err.message);
             }
+            setProgress(entityBatchBase + i + 1, totalEvents);
+            if (i < entitiesToPublish.length - 1) await pauseBatch();
         }
 
         // ---- Claim events (kind-30040) ---------------------------------
@@ -6449,7 +6409,7 @@ async function publish(link) {
                     claim, article.url, article.title || 'Untitled', userPubkey, entitiesDict,
                     predictionRefByClaim[claim.id] || null
                 );
-                const resp = await browserApi.runtime.sendMessage({
+                const resp = await sendReviewed({
                     type: 'xray:capture:publish', reviewed,
                     id:    state.id,
                     event: unsigned,
@@ -6484,7 +6444,7 @@ async function publish(link) {
                 console.warn('[X-Ray Reader] claim publish failed:', claim.id, err);
             }
             setProgress(claimBatchBase + i + 1, totalEvents);
-            if (i < claimsToPublish.length - 1) await sleep(BATCH_PUBLISH_DELAY_MS);
+            if (i < claimsToPublish.length - 1) await pauseBatch();
         }
 
         // ---- Entity-relationship events (kind-32125) -------------------
@@ -6503,7 +6463,7 @@ async function publish(link) {
                 const unsigned = EventBuilder.buildEntityRelationshipEvent(
                     entity, article.url, relType, userPubkey, claimId
                 );
-                const resp = await browserApi.runtime.sendMessage({
+                const resp = await sendReviewed({
                     type: 'xray:capture:publish', reviewed,
                     id:    state.id,
                     event: unsigned,
@@ -6528,7 +6488,7 @@ async function publish(link) {
                 console.warn('[X-Ray Reader] relationship publish failed:', entity.id, relType, err);
             }
             setProgress(relBatchBase + i + 1, totalEvents);
-            if (i < relationshipsToPublish.length - 1) await sleep(BATCH_PUBLISH_DELAY_MS);
+            if (i < relationshipsToPublish.length - 1) await pauseBatch();
         }
 
         // ---- Platform-account identity events (kind-32126) -------------
@@ -6543,7 +6503,7 @@ async function publish(link) {
             try {
                 const runEntityIds = [...new Set([
                     ...entityRefs.map((r) => r && r.entity_id).filter(Boolean),
-                    ...entitiesToPublish.map((e) => e.id)
+                    ...entitiesToPublish.map(item => item.entity.id)
                 ])];
                 accountSel = await selectAccountsToPublish({
                     touchedAccountKeys,
@@ -6563,7 +6523,7 @@ async function publish(link) {
                     const unsigned = EventBuilder.buildPlatformAccountEvent(
                         account, userPubkey, linkedEntityPubkey
                     );
-                    const resp = await browserApi.runtime.sendMessage({
+                    const resp = await sendReviewed({
                         type: 'xray:capture:publish', reviewed,
                         id:    state.id,
                         event: unsigned,
@@ -6588,7 +6548,7 @@ async function publish(link) {
                     console.warn('[X-Ray Reader] account publish failed:', account.key, err);
                 }
                 setProgress(accountBase + i + 1, totalEvents);
-                if (i < accountSel.length - 1) await sleep(BATCH_PUBLISH_DELAY_MS);
+                if (i < accountSel.length - 1) await pauseBatch();
             }
         }
 
@@ -6625,7 +6585,7 @@ async function publish(link) {
 
             const sendJudgment = async (unsigned, ledger = null) => {
                 unsigned.pubkey = userPubkey;
-                return await browserApi.runtime.sendMessage({
+                return await sendReviewed({
                     type: 'xray:capture:publish', reviewed, id: state.id, event: unsigned,
                     articleUrl: publishArticleUrl(), ledger
                 });
@@ -6691,7 +6651,7 @@ async function publish(link) {
                 }
                 if (!landed) failed30054.add(sel.assessment.id);
                 setProgress(judgmentBase + judgmentStep, totalEvents);
-                if (++jIdx < assessSel.length) await sleep(BATCH_PUBLISH_DELAY_MS);
+                if (++jIdx < assessSel.length) await pauseBatch();
             }
 
             // Label mirrors (kind 1985). Selected on `mirroredAt` (not
@@ -6704,7 +6664,7 @@ async function publish(link) {
                 btn.textContent = `Publishing (${judgmentBase + (++judgmentStep)}/${totalEvents})…`;
                 if (failed30054.has(sel.assessment.id)) {
                     setProgress(judgmentBase + judgmentStep, totalEvents);
-                    if (++mIdx < mirrorSel.length) await sleep(BATCH_PUBLISH_DELAY_MS);
+                    if (++mIdx < mirrorSel.length) await pauseBatch();
                     continue;
                 }
                 try {
@@ -6731,7 +6691,7 @@ async function publish(link) {
                     mirrorResults.errors.push(`mirror: ${err.message || String(err)}`);
                 }
                 setProgress(judgmentBase + judgmentStep, totalEvents);
-                if (++mIdx < mirrorSel.length) await sleep(BATCH_PUBLISH_DELAY_MS);
+                if (++mIdx < mirrorSel.length) await pauseBatch();
             }
 
             // Claim links (kind 30055).
@@ -6772,7 +6732,7 @@ async function publish(link) {
                     console.warn('[X-Ray Reader] claim-link publish failed:', sel.link.id, err);
                 }
                 setProgress(judgmentBase + judgmentStep, totalEvents);
-                if (++lIdx < linkSel.length) await sleep(BATCH_PUBLISH_DELAY_MS);
+                if (++lIdx < linkSel.length) await pauseBatch();
             }
         }
 
@@ -6874,13 +6834,13 @@ async function publish(link) {
                         auditResults.fail++;
                         auditResults.errors.push(`${entry.label}: deferred — its referent failed this batch`);
                         setProgress(auditBase + aStep, totalEvents);
-                        if (aStep < batch.entries.length) await sleep(BATCH_PUBLISH_DELAY_MS);
+                        if (aStep < batch.entries.length) await pauseBatch();
                         continue;
                     }
                     let landed = false;
                     try {
                         entry.event.pubkey = userPubkey;
-                        const resp = await browserApi.runtime.sendMessage({
+                        const resp = await sendReviewed({
                             type: 'xray:capture:publish', reviewed, id: state.id, event: entry.event,
                             articleUrl: publishArticleUrl(),
                             // entry.mark is the batch's own mark descriptor
@@ -6925,7 +6885,7 @@ async function publish(link) {
                         }
                     }
                     setProgress(auditBase + aStep, totalEvents);
-                    if (aStep < batch.entries.length) await sleep(BATCH_PUBLISH_DELAY_MS);
+                    if (aStep < batch.entries.length) await pauseBatch();
                 }
                 // No toast here — showPublishSummary's toast replaces
                 // it in the same tick (single-slot); the audit segment
@@ -6967,7 +6927,7 @@ async function publish(link) {
 
             const sendForensic = async (unsigned, ledger = null) => {
                 unsigned.pubkey = userPubkey;
-                return await browserApi.runtime.sendMessage({
+                return await sendReviewed({
                     type: 'xray:capture:publish', reviewed, id: state.id, event: unsigned,
                     articleUrl: publishArticleUrl(), ledger
                 });
@@ -7016,7 +6976,7 @@ async function publish(link) {
                 }
                 if (!landed) failed30062.add(sel.finding.id);
                 setProgress(fBase + fStep, totalEvents);
-                await sleep(BATCH_PUBLISH_DELAY_MS);
+                await pauseBatch();
             }
 
             // Finding mirrors (kind 1985). Skip a candidate whose 30062
@@ -7025,7 +6985,7 @@ async function publish(link) {
                 btn.textContent = `Publishing (${fBase + (++fStep)}/${totalEvents})…`;
                 if (failed30062.has(sel.finding.id)) {
                     setProgress(fBase + fStep, totalEvents);
-                    await sleep(BATCH_PUBLISH_DELAY_MS);
+                    await pauseBatch();
                     continue;
                 }
                 try {
@@ -7052,7 +7012,7 @@ async function publish(link) {
                     fMirrorResults.errors.push(`finding mirror: ${err.message || String(err)}`);
                 }
                 setProgress(fBase + fStep, totalEvents);
-                await sleep(BATCH_PUBLISH_DELAY_MS);
+                await pauseBatch();
             }
 
             // Revision edges (kind 30055, the directional story-change links).
@@ -7092,7 +7052,7 @@ async function publish(link) {
                     console.warn('[X-Ray Reader] revision-edge publish failed:', sel.link.id, err);
                 }
                 setProgress(fBase + fStep, totalEvents);
-                await sleep(BATCH_PUBLISH_DELAY_MS);
+                await pauseBatch();
             }
             refreshFindingsBar().catch(() => {});
         }
@@ -7143,7 +7103,7 @@ async function publish(link) {
 
             const sendTruth = async (unsigned, ledger = null) => {
                 unsigned.pubkey = userPubkey;
-                return await browserApi.runtime.sendMessage({
+                return await sendReviewed({
                     type: 'xray:capture:publish', reviewed, id: state.id, event: unsigned,
                     articleUrl: publishArticleUrl(), ledger
                 });
@@ -7208,7 +7168,7 @@ async function publish(link) {
                 }
                 if (!landed) failed30063.add(sel.verdict.id);
                 setProgress(tBase + tStep, totalEvents);
-                await sleep(BATCH_PUBLISH_DELAY_MS);
+                await pauseBatch();
             }
 
             // Verdict mirrors (kind 1985 — labels the claim coordinate,
@@ -7218,7 +7178,7 @@ async function publish(link) {
                 btn.textContent = `Publishing (${tBase + (++tStep)}/${totalEvents})…`;
                 if (failed30063.has(sel.verdict.id)) {
                     setProgress(tBase + tStep, totalEvents);
-                    await sleep(BATCH_PUBLISH_DELAY_MS);
+                    await pauseBatch();
                     continue;
                 }
                 try {
@@ -7245,7 +7205,7 @@ async function publish(link) {
                     vMirrorResults.errors.push(`verdict mirror: ${err.message || String(err)}`);
                 }
                 setProgress(tBase + tStep, totalEvents);
-                await sleep(BATCH_PUBLISH_DELAY_MS);
+                await pauseBatch();
             }
 
             // Integrity findings (kind 30064 — full event only, no mirror).
@@ -7300,197 +7260,41 @@ async function publish(link) {
                     console.warn('[X-Ray Reader] integrity publish failed:', sel.finding.id, err);
                 }
                 setProgress(tBase + tStep, totalEvents);
-                await sleep(BATCH_PUBLISH_DELAY_MS);
+                await pauseBatch();
             }
         }
 
-        // ---- Entity corpus (19.7, flag-gated) --------------------------
-        // Enriched kind-0 profiles, ENTITY-signed. (The kind-30067 fact
-        // sheet retired 2026-07-20 with the fact layer.) For each tagged
-        // entity resolved to canonical: assemble the dossier off ONE
-        // preloaded snapshot set, hash-compare against the stored
-        // publish stamp, and republish only what changed — kind 0 is
-        // replaceable, so retries are idempotent. Foreign/keyless
-        // entities skip (we can't sign for them).
+        // Explicit, per-release opt-in. Never turn a legacy preference
+        // into permission to post on the researcher's personal feed.
         const corpusResults = { ok: 0, fail: 0, errors: [] };
-        let corpusSel = [];
-        if (releaseFlags.entityCorpusPublishing) {
+        if (approval.postMention && mention && articleConfirmed) {
             try {
-                const entitiesAllForCorpus = await EntityModel.getAll();
-                // Roots from BOTH the article-tagged refs and the entity
-                // batch's selection (tagged + claim-referenced) — the
-                // corpus batch owns every keyed root's kind-0 when the
-                // flag is on (the legacy batch skips them), so it must
-                // see everything the legacy batch would have.
-                const roots = new Set();
-                for (const ref of entityRefs) {
-                    if (ref && ref.entity_id) roots.add(canonicalIdOf(ref.entity_id, entitiesAllForCorpus));
-                }
-                for (const e of entitiesToPublish) {
-                    roots.add(canonicalIdOf(e.id, entitiesAllForCorpus));
-                }
-                // One snapshot set shared across every dossier assembly.
-                const snapshots = {
-                    entities: entitiesAllForCorpus,
-                    claims: await ClaimModel.getAll()
-                };
-                for (const rootId of [...roots].sort()) {
-                    const entity = entitiesAllForCorpus[rootId];
-                    if (!entity || !entity.keypair || !entity.keypair.privateKey) continue;
-                    const dossier = await assembleEntityDossier(rootId, {
-                        ...snapshots, generatedAt: Math.floor(Date.now() / 1000)
+                const url = article.url;
+                const hash = publishedXTag?.[1] || captureHashForLedger;
+                const key = mentionKey('article:' + userPubkey, url, hash);
+                if (!await MentionLedger.has(key)) {
+                    const d = unsignedArticle.tags.find(t => t[0] === 'd')?.[1];
+                    const event = buildMentionNoteEvent({
+                        ...mention, publisherPubkey: userPubkey, articleTitle: article.title,
+                        articleUrl: url, articleHash: hash, articleCoord: '30023:' + userPubkey + ':' + d
                     });
-                    // 24.3 — the honest self-description line names the
-                    // maintainer, so generic clients render an honestly
-                    // labeled record (ENTITY_IDENTITY_DESIGN §5).
-                    const about = buildProfileAbout(dossier, {
-                        maintainerNpub: userPubkey ? Crypto.hexToNpub(userPubkey) : null
+                    const resp = await sendReviewed({
+                        type: 'xray:capture:publish', reviewed, id: state.id, event,
+                        ledger: { model: 'mention', localId: key }, articleUrl: url
                     });
-                    // The profile gate hashes the FULL kind-0 content
-                    // (name + about + nip05) — a rename must republish
-                    // the enriched profile even when the about text is
-                    // unchanged (19.8 review fix).
-                    const contentHash = await profileContentHash(entity, about);
-                    if (contentHash !== entity.publishedProfileHash) {
-                        corpusSel.push({ entity, about, aboutHash: contentHash });
-                    }
+                    if (!resp?.ok) throw new Error(resp?.error || 'No response');
+                    recordRelayResults(resp.results);
+                    if (!await publishOk(resp)) throw new Error('No relay confirmed');
+                    await MentionLedger.record(key, { eventId: resp.signedEvent.id });
+                    corpusResults.ok++;
                 }
             } catch (err) {
-                console.warn('[X-Ray Reader] corpus selection failed:', err);
-            }
-        }
-        if (corpusSel.length > 0) {
-            const corpusBase = totalEvents;
-            totalEvents += corpusSel.length;
-            let cStep = 0;
-            for (const sel of corpusSel) {
-                const { entity } = sel;
-                try {
-                    btn.textContent = `Publishing (${corpusBase + (++cStep)}/${totalEvents})…`;
-                    const { signed, resp } = await sendEntityRecord({
-                        entity, canonicalNpub: null, about: sel.about,
-                        targetRelays: relays,
-                        ledger: { model: 'entity-profile', localId: entity.id, extra: { profileHash: sel.aboutHash } }
-                    });
-                    if (resp && resp.ok && resp.results) recordRelayResults(resp.results);
-                    if (resp && resp.ok && await publishOk({ ...resp, signedEvent: signed })) {
-                        corpusResults.ok++;
-                        try {
-                            await EntityModel.markProfilePublished(entity.id, {
-                                profileEventId: signed.id, profileHash: sel.aboutHash
-                            });
-                        } catch (_) { /* best-effort */ }
-                    } else {
-                        corpusResults.fail++;
-                        corpusResults.errors.push(`${entity.name} profile: ${(resp && resp.error) || 'no relays accepted'}`);
-                    }
-                    setProgress(corpusBase + cStep, totalEvents);
-                    await sleep(BATCH_PUBLISH_DELAY_MS);
-                } catch (err) {
-                    corpusResults.fail++;
-                    corpusResults.errors.push(`${entity.name}: ${err.message || String(err)}`);
-                    console.warn('[X-Ray Reader] corpus publish failed:', entity.id, err);
-                }
-            }
-
-            // Phase 24.2 — the OwnedKeys manifest accompanies entity
-            // publishes: one replaceable kind-30069 (primary-signed)
-            // listing every owned entity pubkey. Fingerprint-gated —
-            // republishes only when the owned set changed. Best-effort:
-            // a manifest failure never fails the batch.
-            try { await publishOwnedKeysManifest(relays, entityPrimary); }
-            catch (err) { console.warn('[X-Ray Reader] manifest publish failed:', err); }
-        }
-
-        // E4 — mention notes (ENTITY_CORPUS_DESIGN §4.2): one kind-1
-        // note per tagged entity, signed by the ENTITY's key, so
-        // following its npub in ANY client surfaces the corpus. Only
-        // when the article itself landed (referenced-before-referencer),
-        // capped per article; the local ledger keys (entity, url, hash)
-        // so re-publishing the SAME article version never re-sends and
-        // a changed hash deliberately mints a new note (edition
-        // provenance). Case-typed roots are EXCLUDED — the custody rule
-        // (TEAM_CASE_DESIGN §2.1): a case key signs only its kind-0 and
-        // 32125s, and the builder refuses too.
-        if (releaseFlags.entityCorpusPublishing && articleResults.successful > 0) {
-            try {
-                const entitiesForMentions = await EntityModel.getAll();
-                const mentionDTag = (unsignedArticle.tags.find((t) => t[0] === 'd') || [])[1];
-                const mentionCoord = mentionDTag ? `30023:${userPubkey}:${mentionDTag}` : null;
-                const articleClaims = await ClaimModel.getBySourceUrl(state.article.url).catch(() => []);
-                const seenRoots = new Set();
-                const mentionTargets = [];
-                for (const ref of entityRefs) {
-                    if (!ref || !ref.entity_id) continue;
-                    const rootId = canonicalIdOf(ref.entity_id, entitiesForMentions);
-                    if (seenRoots.has(rootId)) continue;
-                    seenRoots.add(rootId);
-                    const entity = entitiesForMentions[rootId];
-                    if (!entity || !entity.keypair || !entity.keypair.privateKey) continue;   // keyless/foreign
-                    if (entity.type === 'case') continue;   // custody rule
-                    if (mentionTargets.length >= MENTION_NOTE_CAP_PER_ARTICLE) break;
-                    const key = mentionKey(rootId, state.article.url, captureHashForLedger);
-                    if (await MentionLedger.has(key)) continue;
-                    mentionTargets.push({ entity, ref, key });
-                }
-                if (mentionTargets.length > 0) {
-                    const mBase = totalEvents;
-                    totalEvents += mentionTargets.length;
-                    let mStep = 0;
-                    for (const t of mentionTargets) {
-                        btn.textContent = `Publishing (${mBase + (++mStep)}/${totalEvents})…`;
-                        try {
-                            const unsignedNote = buildMentionNoteEvent({
-                                entityPubkey: t.entity.keypair.pubkey,
-                                entityType: t.entity.type,
-                                publisherPubkey: userPubkey,
-                                articleTitle: state.article.title,
-                                articleUrl: state.article.url,
-                                articleCoord: mentionCoord,
-                                articleHash: captureHashForLedger || null,
-                                quote: selectMentionQuote({
-                                    ref: t.ref, entityId: t.entity.id,
-                                    articleUrl: state.article.url, claims: articleClaims
-                                })
-                            });
-                            await attachCreatorBinding(unsignedNote, t.entity.keypair.pubkey);
-                            const signedNote = await LocalKeyManager.signEvent(unsignedNote, t.entity.keyName);
-                            // Locally-signed → the gate runs HERE (29.1).
-                            let resp;
-                            try {
-                                const gated = await gatePublish({
-                                    signedEvent: signedNote,
-                                    relays,
-                                    publish: relayPublishTransport(),
-                                    ledger: { model: 'mention', localId: t.key, extra: null },
-                                    articleUrl: publishArticleUrl(),
-                                    legacyJournalOnSuccess: false   // flag-off journaling stays in publishOk
-                                });
-                                resp = { ok: true, results: gated.results, journaled: gated.journaled };
-                            } catch (err) {
-                                resp = { ok: false, error: (err && err.message) || null };
-                            }
-                            if (resp && resp.ok && resp.results) recordRelayResults(resp.results);
-                            if (resp && resp.ok && await publishOk({ ...resp, signedEvent: signedNote })) {
-                                corpusResults.ok++;
-                                await MentionLedger.record(t.key, { eventId: signedNote.id });
-                            } else {
-                                corpusResults.fail++;
-                                corpusResults.errors.push(`${t.entity.name} mention note: ${(resp && resp.error) || 'no relays accepted'}`);
-                            }
-                        } catch (err) {
-                            corpusResults.fail++;
-                            corpusResults.errors.push(`${t.entity.name} mention note: ${err.message || String(err)}`);
-                        }
-                        setProgress(mBase + mStep, totalEvents);
-                        await sleep(BATCH_PUBLISH_DELAY_MS);
-                    }
-                }
-            } catch (err) {
-                console.warn('[X-Ray Reader] mention notes failed:', err);
+                corpusResults.fail++;
+                corpusResults.errors.push(err.message);
             }
         }
 
+        if (stopped) throw stopped;
         // Build + surface the end-of-batch summary.
         showPublishSummary({
             includeComments,
@@ -7526,7 +7330,7 @@ async function publish(link) {
             integrityResults,
             integrityCount: integritySel.length,
             corpusResults,
-            corpusCount: corpusSel.length,
+            corpusCount: corpusResults.ok + corpusResults.fail,
             relayStats
         });
 
@@ -7534,7 +7338,7 @@ async function publish(link) {
         refreshClaimsBar().catch(() => {});
     } catch (err) {
         console.error('[X-Ray Reader] publish failed:', err);
-        toast('Publish failed: ' + (err.message || err), 'error', 7000);
+        toast('Release stopped. Earlier confirmed events remain published. ' + (err.message || err), 'error', 7000);
         notify('X-Ray: Publish failed', err.message || String(err), 'error');
     } finally {
         btn.textContent = originalLabel;
@@ -7545,81 +7349,6 @@ async function publish(link) {
 }
 
 function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
-
-// ------------------------------------------------------------------
-// Creator binding (Phase 24.2 — docs/ENTITY_IDENTITY_DESIGN.md §4)
-// ------------------------------------------------------------------
-
-// The NIP-26 window on minted tokens: generous because entity events
-// are replaceable and re-minted on every republish; the manifest is
-// the revocation lever, not the window.
-const DELEGATION_WINDOW_S = 365 * 24 * 3600;
-
-// Attach the creator binding to an unsigned ENTITY-signed event:
-// the creator p-tag always (when a primary exists); the NIP-26
-// delegation tag only when the primary PRIVATE key is locally
-// available (Local signing mode — NIP-07/bunker keep the secret in the
-// signer, so those publishes bind via the manifest alone). Binding is
-// enrichment: failures never block the publish itself.
-async function attachCreatorBinding(unsigned, entityPubkey) {
-    try {
-        const primary = await Storage.primaryIdentity.get();
-        if (!primary || !primary.pubkey) return unsigned;
-        unsigned.tags = unsigned.tags || [];
-        if (!unsigned.tags.some((t) => t[0] === 'p' && t[3] === 'creator')) {
-            unsigned.tags.push(['p', primary.pubkey, '', 'creator']);
-        }
-        if (primary.privateKey && entityPubkey
-                && !unsigned.tags.some((t) => t[0] === 'delegation')) {
-            const now = Math.floor(Date.now() / 1000);
-            const conditions = entityDelegationConditions({
-                kinds: [0], from: now - 86400, until: now + DELEGATION_WINDOW_S
-            });
-            unsigned.tags.push(await mintDelegationTag(primary.privateKey, entityPubkey, conditions));
-        }
-    } catch (err) {
-        console.warn('[X-Ray Reader] creator binding skipped:', err);
-    }
-    return unsigned;
-}
-
-// Publish the kind-30069 OwnedKeys manifest — one replaceable event,
-// PRIMARY-signed, listing every owned entity pubkey. Republished only
-// when the owned set changed (fingerprint gate). Local signing mode
-// only in v1: the manifest needs the primary key, and the reader has
-// no NIP-07 bridge of its own.
-async function publishOwnedKeysManifest(relays, primary) {
-    if (!primary || !primary.privateKey) return;
-    const owned = LocalKeyManager.listKeys()
-        .filter((k) => k.name && k.name.startsWith('entity:') && k.metadata && k.metadata.entityId)
-        .map((k) => ({ pubkey: k.pubkey, id: k.metadata.entityId, name: k.metadata.entityName || '' }));
-    if (!owned.length) return;
-    const fingerprint = await Crypto.sha256(JSON.stringify(owned.map((o) => o.pubkey).sort()));
-    const prior = await Storage.get('owned_keys_manifest_hash', null);
-    if (prior === fingerprint) return;   // replaceable event already current
-
-    const unsigned = { ...buildOwnedKeysManifest({ entities: owned }), pubkey: primary.pubkey };
-    const signed = await Crypto.signEvent(unsigned, primary.privateKey);
-    if (!signed || !signed.sig) return;
-    // Locally-signed → the gate runs HERE (29.1).
-    let resp;
-    try {
-        const gated = await gatePublish({
-            signedEvent: signed,
-            relays,
-            publish: relayPublishTransport(),
-            ledger: { model: 'owned-keys', localId: 'manifest', extra: { fingerprint } },
-            articleUrl: publishArticleUrl(),
-            legacyJournalOnSuccess: false   // flag-off journaling stays in publishOk
-        });
-        resp = { ok: true, results: gated.results, journaled: gated.journaled };
-    } catch (err) {
-        resp = { ok: false, error: (err && err.message) || null };
-    }
-    if (resp && resp.ok && await publishOk({ ...resp, signedEvent: signed })) {
-        await Storage.set('owned_keys_manifest_hash', fingerprint);
-    }
-}
 
 /**
  * Every canonical hash this article has carried, current first — the
@@ -7648,57 +7377,9 @@ async function auditHashCandidates(currentHash, url) {
 }
 
 /**
- * Given the article's raw entity refs, produce the de-duplicated list
- * of entities whose kind-0 profile event still needs to be published.
- *
- * De-dup key = entity_id (the same entity may be tagged N times in one
- * article; we only publish one kind-0 per unique entity per publish
- * session). An entity with `publishedAt` set is skipped — its kind-0
- * already exists on the network.
- *
- * Missing entities (refs pointing at entities we no longer have
- * locally) are dropped silently: the p-tag on the article event still
- * carries their pubkey via the event-builder path, so the reference
- * doesn't disappear, but we obviously can't sign a kind-0 without the
- * private key.
- */
-async function resolveEntitiesToPublish(entityIds) {
-    if (!entityIds || entityIds.length === 0) return [];
-    const allEntities = await EntityModel.getAll().catch(() => ({}));
-    const seen = new Set();
-    const out = [];
-
-    const enqueue = (id) => {
-        if (!id || seen.has(id)) return;
-        seen.add(id);
-        const entity = allEntities[id];
-        if (!entity)           return;        // dangling ref
-        if (!entity.keypair || !entity.keypair.privateKey) return; // keyless/foreign — can't sign
-        if (entity.publishedAt && entity.updated <= entity.publishedAt) return;
-        if (entity.canonical_id) enqueue(entity.canonical_id);
-        out.push(entity);
-    };
-
-    for (const id of entityIds) enqueue(id);
-    return out;
-}
-
-/**
- * Claims on the current article that still need their kind-30040
- * event published. Mirrors `resolveEntitiesToPublish`'s semantics
- * with the same `updated > publishedAt` gate so edits to a claim's
- * fields re-emit the event (NIP-01 replaceable on the `d` tag).
- */
-async function resolveClaimsToPublish(articleUrl) {
-    if (!articleUrl) return [];
-    const all = await ClaimModel.getBySourceUrl(articleUrl);
-    return all.filter((c) => !c.publishedAt || c.updated > c.publishedAt);
-}
-
-/**
  * Collect every entity id a claim references — its `about` set plus an
  * entity `source`. Used to ensure claim-referenced entities have their
- * kind-0 on the network before the claim's kind-30040 lands (claim
+ * kind-30071 on the network before the claim's kind-30040 lands (claim
  * events p-tag these pubkeys; dangling references are rude).
  */
 function collectClaimEntityIds(claims) {
@@ -7718,8 +7399,7 @@ function collectClaimEntityIds(claims) {
  * `d`-tag addressable-event-coordinate means only one should land on
  * the network per publish session.
  *
- * Entities without a local keypair (rare — someone deleted the
- * entity after tagging) are dropped silently.
+ * Skip unresolved references. Local and foreign public references work alike.
  */
 async function resolveRelationshipsToPublish(claims, articleUrl) {
     const seen = new Set();
@@ -7745,14 +7425,6 @@ async function resolveRelationshipsToPublish(claims, articleUrl) {
     return out;
 }
 
-/**
- * Read the user's configured relays from preferences. Mirrors the
- * logic in `handleCapturePublish` on the SW side; we need it
- * reader-side too because locally-signed events (entity kind-0s,
- * mention notes, the OwnedKeys manifest) publish through the gate's
- * relay transport (publish-gate.js), which takes a relay list from
- * the caller.
- */
 async function getConfiguredRelays() {
     return new Promise((resolve) => {
         try {
@@ -7780,7 +7452,7 @@ async function getConfiguredRelays() {
 function buildPublishStartMessage(commentCount, entityCount, claimCount = 0, relationshipCount = 0) {
     const parts = ['article'];
     if (commentCount > 0)      parts.push(`${commentCount} comment${commentCount === 1 ? '' : 's'}`);
-    if (entityCount > 0)       parts.push(`${entityCount} entity profile${entityCount === 1 ? '' : 's'}`);
+    if (entityCount > 0)       parts.push(`${entityCount} entity record${entityCount === 1 ? '' : 's'}`);
     if (claimCount > 0)        parts.push(`${claimCount} claim${claimCount === 1 ? '' : 's'}`);
     if (relationshipCount > 0) parts.push(`${relationshipCount} relationship${relationshipCount === 1 ? '' : 's'}`);
     const total = 1 + commentCount + entityCount + claimCount + relationshipCount;
@@ -7861,7 +7533,7 @@ function showPublishSummary({
         segments.push(`${commentResults.ok}/${commentResults.ok + commentResults.fail} comments`);
     }
     if (entityCount > 0) {
-        segments.push(`${entityResults.ok}/${entityResults.ok + entityResults.fail} entity profile${entityCount === 1 ? '' : 's'}`);
+        segments.push(`${entityResults.ok}/${entityResults.ok + entityResults.fail} entity record${entityCount === 1 ? '' : 's'}`);
     }
     if (claimCount > 0) {
         segments.push(`${claimResults.ok}/${claimResults.ok + claimResults.fail} claim${claimCount === 1 ? '' : 's'}`);
@@ -7904,7 +7576,7 @@ function showPublishSummary({
         segments.push(`${integrityResults.ok}/${integrityCount} integrity finding${integrityCount === 1 ? '' : 's'}`);
     }
     if (corpusCount > 0 || corpusResults.ok + corpusResults.fail > 0) {
-        segments.push(`${corpusResults.ok}/${corpusResults.ok + corpusResults.fail} corpus event${(corpusResults.ok + corpusResults.fail) === 1 ? '' : 's'} (profiles & mention notes)`);
+        segments.push(`${corpusResults.ok}/${corpusResults.ok + corpusResults.fail} feed notes`);
     }
     let line = 'Published: ' + segments.join(', ') + '.';
 
@@ -8045,7 +7717,7 @@ async function init() {
     $('#xr-publish').addEventListener('click', () => {
         publish().catch((err) => {
             console.error('[X-Ray Reader] publish failed:', err);
-            toast('Publish failed: ' + (err.message || err), 'error', 6000);
+            toast('Release stopped. Earlier confirmed events remain published. ' + (err.message || err), 'error', 6000);
             notify('X-Ray: Publish failed', err.message || String(err), 'error');
         });
     });

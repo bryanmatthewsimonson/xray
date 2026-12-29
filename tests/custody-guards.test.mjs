@@ -1,15 +1,4 @@
-// CW.5 — the custody rule, machine-checked (TEAM_CASE_DESIGN §2.1,
-// normative): a case entity's key signs EXACTLY two things — its own
-// kind-0 profile and its 32125 entity↔article relations. It NEVER
-// signs judgment kinds (30054, 30056–30061, 30062, 30063, 30064).
-// These guards mirror the Phase-16 "30066 stays free" idiom:
-// functional refusals at the pure builders + source-grep pins over
-// the signing call sites. (The 30067 fact sheet this file once also
-// guarded retired 2026-07-20 with the fact layer — the retirement
-// itself is pinned in tests/fact-retirement.test.mjs.)
-//
-// Provenance: INTERPRETATION (2026-09-26) — expires 2026-12-25
-
+// Entity and case references have no signing role. Only the configured researcher signs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
@@ -32,9 +21,7 @@ function caseDossier() {
     };
 }
 
-test('custody: the kind-0 profile REMAINS allowed for a case (one of the two permitted kinds)', () => {
-    // buildProfileAbout is the kind-0 content assembler — a case must
-    // keep publishing its profile; only judgment/index kinds are barred.
+test('custody: cases still support descriptions for researcher-signed records', () => {
     const about = buildProfileAbout(caseDossier(), {});
     assert.equal(typeof about, 'string');
     assert.ok(about.length > 0);
@@ -53,23 +40,7 @@ test('custody: buildMentionNoteEvent REFUSES a case-typed entity (E4 — a case 
     assert.equal(ok.kind, 1);
 });
 
-test('custody: entity-key signing sites in src/ are pinned — a new one must confront this rule', async () => {
-    // Every LocalKeyManager.signEvent call site signs with an ENTITY
-    // key. A new call site fails this pin so its author must check
-    // TEAM_CASE_DESIGN §2.1 before widening what entity keys sign.
-    // The allowlist, with per-file counts. Reader: 2× kind-0 profile +
-    // 1× E4 mention note (buildMentionNoteEvent throws /custody rule/
-    // on a case-typed entity — guarded above — and the reader's target
-    // loop skips case roots besides). Portal entity-dossier view: 1×
-    // (the kind-0 republish).
-    const ALLOWED = {
-        // Reader: 1× shared optional kind-0 profile helper + 1× E4 mention note.
-        'src/reader/index.js': 2,
-        'src/portal/entity-dossier-view.js': 1,
-        // Relay Sync (push): optional kind-0 entity profile publish only —
-        // guarded inline (`unsigned.kind !== 0` throws).
-        'src/shared/relay-sync-push.js': 1
-    };
+test('custody: no publication path signs with entity keys', async () => {
     async function walk(dir) {
         const out = [];
         for (const e of await readdir(join(ROOT, dir), { withFileTypes: true })) {
@@ -83,8 +54,10 @@ test('custody: entity-key signing sites in src/ are pinned — a new one must co
         if (file === 'src/shared/local-key-manager.js') continue;   // the definition itself
         const body = await readFile(join(ROOT, file), 'utf8');
         const count = (body.match(/LocalKeyManager\.signEvent\(/g) || []).length;
-        assert.equal(count, ALLOWED[file] || 0,
-            `${file}: ${count} entity-key signing site(s), expected ${ALLOWED[file] || 0} — a new site must confront the custody rule (TEAM_CASE_DESIGN §2.1) before joining this allowlist`);
+        assert.equal(count, 0, file);
+        if (/\/(reader\/index|portal\/entity-dossier-view|shared\/relay-sync-push)\.js$/.test(file)) {
+            assert.doesNotMatch(body, /Crypto\.signEvent\(/, file);
+        }
     }
 });
 

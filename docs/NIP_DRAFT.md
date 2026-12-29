@@ -15,12 +15,11 @@ The [registry](../wire/kinds.json) supplies this index and the [Article 10 sched
 The [appendix](#appendix) separates unshipped designs from historical records.
 
 <!-- BEGIN wire-index (npm run docs:wire) -->
-28 relay event kinds and 2 authentication kinds have production paths. Gated kinds identify the option for interactive publishing. Other kinds can still require a user action or a per-feature opt-in.
+26 relay event kinds and 2 authentication kinds have production paths. Gated kinds identify the option for interactive publishing. Other kinds can still require a user action or a per-feature opt-in.
 
 | Kind | Record | Status | Scope |
 |---|---|---|---|
-| [0](#kind-0) | Profile | active | Entity metadata and creator binding |
-| [1](#kind-1) | MentionNote | gated by `entityCorpusPublishing` | Entity-signed article mention |
+| [1](#kind-1) | MentionNote | gated by `entityCorpusPublishing` | Optional researcher-signed article note |
 | [3](#kind-3) | ContactList | gated by `followListPublishing` | Opt-in mirror of global follows |
 | [5](#kind-5) | DeletionRequest | active | Best-effort removal of the signer’s own entity-sync records |
 | [1985](#kind-1985) | Label | active | Assessment, forensic and verdict mirrors, review requests and attributed identity links |
@@ -41,7 +40,6 @@ The [appendix](#appendix) separates unshipped designs from historical records.
 | [30063](#kind-30063) | AdjudicatedVerdict | gated by `truthAdjudicationPublishing` | Verdict on a proposition |
 | [30064](#kind-30064) | IntegrityFinding | gated by `truthAdjudicationPublishing` | Documented words and actions |
 | [30068](#kind-30068) | CaseBrief | active | Structured case brief |
-| [30069](#kind-30069) | OwnedKeys | active | Creator-binding manifest |
 | [30070](#kind-30070) | ExtractionAnalysis | gated by `extractionAnalysisPublishing` | User-signed whole-unit disclosure |
 | [30071](#kind-30071) | EntityRecord | active | Primary-signed addressable entity record, including on single-pubkey private relays |
 | [30072](#kind-30072) | CapturedQuestion | active | Verbatim question and canonical FAQ form with asker provenance |
@@ -149,9 +147,9 @@ Send a signed event with empty content and `relay` and `challenge` tags in the N
 A request-scoped signed authorization for a Blossom server. Include `t` for the action and `expiration` in Unix seconds. Uploads and deletions require an `x` tag with the blob hash. Content describes the operation. Send the authorization to the server with the request only.
 
 <a id="kind-1"></a>
-## Kind 1 — Mention note (entity-signed)
+## Kind 1 — Optional article note
 
-When an X-Ray archive publishes an article with entity-corpus publishing enabled, each entity tagged on the article receives one **kind-1 text note signed by the entity's own key**. Deliberately kind 1, not a custom kind: following the entity's npub in ANY NOSTR client surfaces its corpus with no prior knowledge of the publisher.
+With corpus publishing enabled, the researcher can approve one note on their own feed after the article is confirmed. Review starts unchecked. A note references one non-case subject. Older entity-signed notes carry the publisher in a `p` tag marked `publisher`. Preserve their signatures and follow them by their original author.
 
 ```
 content:
@@ -165,7 +163,7 @@ tags:
   ['r',      <article url>]
   ['a',      '30023:<publisher pubkey>:<dTag>', '', 'mention']   (when the article landed)
   ['x',      <canonical article hash>]
-  ['p',      <publisher pubkey>, '', 'publisher']
+  ['p',      <subject reference>, '', 'about']
   ['quote',  <verbatim mention>]                                  (omitted when nothing verbatim is stored — never a paraphrase)
   ['client', 'xray']
 ```
@@ -173,8 +171,7 @@ tags:
 Consumer notes:
 
 - The `a` ref joins the note to the article event; the `x` hash joins the audit family's `#x` queries; `quote` is a verbatim span of the article, machine-grounded at capture time. The user-signed kind-32125 remains the structured entity↔article edge — the note is the human-readable, follow-anywhere layer.
-- Idempotence is the **publisher's** (local ledger keyed on entity + url + article hash); a *changed* article hash deliberately produces a new note — edition provenance, not a duplicate.
-- Publishers cap notes per article (default 10) and never emit them for case-typed entities (an X-Ray case key signs only its kind-0 profile and its 32125 relations).
+- The ledger distinguishes publishers, normalized article URLs and article hashes. Case subjects are excluded.
 
 <a id="kind-30040"></a>
 ## Kind 30040 — Claim
@@ -646,28 +643,6 @@ Addressable. The structured form of X-Ray's Phase-20 corpus synthesis for one ca
 - **The two artifacts cross-link by coordinate** (`d` = `xray-brief:<caseId>` on both), not by event id, so neither has to be signed before the other. The 30023 sibling carries the same `t xray-case-brief` recognizer and the same member `a`/`x` references.
 - Replaceable per case: re-running the synthesis and re-publishing replaces the prior brief for that `d`.
 
-<a id="kind-30069"></a>
-## Kind 30069 — OwnedKeys (creator-binding manifest)
-
-Addressable. A creator's signed list of the entity pubkeys their archive operates — the revocable half of X-Ray's creator binding (`docs/ENTITY_IDENTITY_DESIGN.md` §4). Signed by the **creator's primary key**; one per creator (`d` fixed):
-
-```jsonc
-{
-  "kind": 30069,
-  "tags": [
-    ["d", "xray-owned-keys"],
-    ["p", "<entity pubkey>", "", "owned"],                       // one per owned entity
-    ["owned", "<entity pubkey>", "<entity id>", "<entity name>"], // greppable detail row
-    ["client", "xray"]
-  ],
-  "content": ""
-}
-```
-
-- **Revocation is republish-without-the-key** — the manifest is replaceable, so disowning an entity key takes effect immediately for any consumer that checks. This is deliberately the property NIP-26 lacks.
-- **Rotation-survivable**: a new primary republishes the manifest under its own key (dual-listing old + new entity pubkeys during a migration window).
-- Rows are sorted by pubkey (deterministic republish comparison). Consumers MUST take the newest manifest per creator.
-
 <a id="kind-30070"></a>
 ## Kind 30070 — ExtractionAnalysis
 
@@ -741,9 +716,9 @@ A publisher's `status` is *their* attributed judgment. A consumer folding an ana
 An analysis whose article hash is not a content hash MUST NOT be published: the reference implementation refuses records keyed by a URL fallback rather than mint an `x` tag that pins nothing.
 
 <a id="kind-30071"></a>
-## Kind 30071 — EntityRecord (primary-signed addressable entity record)
+## Kind 30071 — EntityRecord
 
-Addressable. A creator's primary-signed record describing one subject entity in their archive (`d = entity_<16hex>`). Replaces mandatory per-entity `kind 0` profiles for single-pubkey private-relay compatibility while keeping deterministic entity reference pubkeys joinable across claims, articles, findings, and accounts (`docs/ENTITY_IDENTITY_DESIGN.md`). Signed by the **creator's primary key**:
+The identity selected under Signing describes a subject at the address `30071:<author>:<entity id>`. The `d` value stays fixed across edits. Claims, articles, relationships, findings and accounts can join on the subject reference. A signature establishes who made the assertion. It provides no evidence of endorsement or key custody by the subject.
 
 ```jsonc
 {
@@ -767,31 +742,14 @@ For Wikidata, query `{"kinds":[30071],"#i":["wikidata:Q42"],"limit":50}`. Match 
 
 The side panel verifies signatures through the relay client, keeps the latest returned record per author and `d`, and requires a matching entity type and a single unambiguous Wikidata ID. It uses the `p` tag marked `entity` for a subsequent `#p` query only when selected. That key must agree with `content.entity_pubkey` when supplied. The signer asserts the link and can be wrong. A relay may return stale records. Consumers should preserve attribution and avoid following additional identifiers transitively. Claim `i` tags continue to describe the source URL.
 
-- **Single-pubkey compatible:** 100% of an operator's entity registry publishes under one `npub` and fetches in the same `REQ { authors: [pubkey] }` as articles and claims.
-- **Deterministic custody recovery:** When a consumer holds the creator's primary secret and `HKDF(primary, "xray-entity-v1", d)` matches `entity_pubkey`, full owned entity custody recovers from `kind 30071` without requiring a separate `kind 30078` backup.
-- **Legacy `kind 0` coexistence:** Consumers read both `kind 30071` and legacy `kind 0` profiles; per-entity `kind 0` publishing is opt-in for open public relays.
-
-<a id="kind-0"></a>
-## Kind 0 — creator binding on entity-signed events (extension)
-
-Entity-signed events (the kind-0 profile; historically also the retired kind-30067 fact sheet) additionally carry:
-
-```
-["p", "<creator primary pubkey>", "", "creator"]
-["delegation", "<creator pubkey>", "<conditions>", "<64-byte Schnorr token, hex>"]   // NIP-26 format
-```
-
-- The `creator` p-tag is the honest, human-legible backlink (it complements — does not replace — the 30067 `publisher` tag).
-- The `delegation` tag follows **NIP-26 verbatim**: the token is a BIP-340 signature by the creator over `sha256("nostr:delegation:<entity pubkey>:<conditions>")`, with conditions restricted to `kind=0&kind=30067` plus a bounded `created_at` window. NIP-26 is officially *unrecommended* for general use — X-Ray adopts only the token FORMAT and **verifies it itself**: no relay is expected to honor delegator-as-author filters, and no other client is expected to check it. It is present because it is the strongest *self-contained* proof that the creator authorized this entity key, verifiable from the event alone.
-- **Verification rule (reference implementation):** an entity is *creator-bound* when its pubkey is listed in the creator's newest 30069 **and** at least one of its events carries a valid token from that creator; exactly one of the two ⇒ *partially bound*; neither ⇒ unbound. Verifiers MUST check the token's conditions against the event that carries it (kind whitelist, `created_at` window) and MUST fail closed on unknown condition grammar.
-- The binding tags are enrichment: absence means "unbound", never "invalid".
+Legacy subject keys retain their original references. Restore a derived key only with a matching public reference or a known derivation root. New subjects retain a public reference without a signing secret. Readers can still use historical profiles and delegation evidence.
 
 <a id="kind-30078"></a>
 ## Kind 30078 — Encrypted application data
 
 Use the author's public key, the NIP-78 `d` identifier and the label namespace to distinguish two encrypted formats. Both include `["client", "xray"]`, `["L", "<namespace>"]` and `["l", "v1", "<namespace>"]`. The ciphertext is NIP-44 encrypted to the owner. Tags are public.
 
-- **Entity sync** uses `xray/entity-sync`, the entity ID as `d`, and `["entity-type", "<type>"]`. Readers also accept the historical `nac/entity-sync` namespace. See [entity sync](../src/shared/entity-sync.js).
+- **Entity sync** uses `xray/entity-sync`, the entity ID as `d` for legacy keyed records or `xray-subject-v2:<entity id>` for public references, and `["entity-type", "<type>"]`. Encrypted schema 2 carries `subject_pubkey` without a keypair. The separate address protects older encrypted key backups. Readers also accept the historical `nac/entity-sync` namespace. See [entity sync](../src/shared/entity-sync.js).
 - **Personal vault** uses `xray/vault` and an opaque `xray-vault:` slot. Part zero keeps the base slot. Further parts append `:p1`, `:p2`, and so on. The encrypted wrapper contains version, encoding, payload hash, zero-based part, total parts and data (`v`, `enc`, `hash`, `p`, `n`, `d`). Reassemble and verify the whole payload before applying it. See the [vault codec](../src/shared/vault-sync.js).
 
 <a id="kind-32125"></a>
@@ -1219,6 +1177,8 @@ Reserved numbers have no production emitter. The examples below preserve the des
 <!-- BEGIN wire-appendix (npm run docs:wire) -->
 | Kind | Record | Status | Scope |
 |---|---|---|---|
+| [0](#kind-0) | Profile | retired | Historical entity metadata and creator binding |
+| [30069](#kind-30069) | OwnedKeys | retired | Historical creator-binding manifest |
 | [9803](#kind-9803) | HelpfulnessVote | reserved | Phase 9a scaffold, never emitted |
 | [30050](#kind-30050) | Annotation | reserved | Phase 9a scaffold, never emitted |
 | [30051](#kind-30051) | FactCheck | reserved | Phase 9a scaffold, never emitted |
@@ -1231,6 +1191,47 @@ Reserved numbers have no production emitter. The examples below preserve the des
 | [30043](#kind-30043) | Evidence | retired | Historical evidence, never reuse |
 | [30067](#kind-30067) | EntityFactSheet | retired | Historical fact sheets, never reuse |
 <!-- END wire-appendix -->
+
+<a id="kind-30069"></a>
+## Kind 30069 — OwnedKeys (creator-binding manifest)
+
+> Historical format. X-Ray still reads existing records. New publications use kind 30071.
+
+Addressable. A creator's signed list of the entity pubkeys their archive operates — the revocable half of X-Ray's creator binding (`docs/ENTITY_IDENTITY_DESIGN.md` §4). Signed by the **creator's primary key**; one per creator (`d` fixed):
+
+```jsonc
+{
+  "kind": 30069,
+  "tags": [
+    ["d", "xray-owned-keys"],
+    ["p", "<entity pubkey>", "", "owned"],                       // one per owned entity
+    ["owned", "<entity pubkey>", "<entity id>", "<entity name>"], // greppable detail row
+    ["client", "xray"]
+  ],
+  "content": ""
+}
+```
+
+- **Revocation is republish-without-the-key** — the manifest is replaceable, so disowning an entity key takes effect immediately for any consumer that checks. This is deliberately the property NIP-26 lacks.
+- **Rotation-survivable**: a new primary republishes the manifest under its own key (dual-listing old + new entity pubkeys during a migration window).
+- Rows are sorted by pubkey (deterministic republish comparison). Consumers MUST take the newest manifest per creator.
+
+<a id="kind-0"></a>
+## Kind 0 — creator binding on entity-signed events (extension)
+
+> Historical format. X-Ray still reads existing records. New publications use kind 30071.
+
+Entity-signed events (the kind-0 profile; historically also the retired kind-30067 fact sheet) additionally carry:
+
+```
+["p", "<creator primary pubkey>", "", "creator"]
+["delegation", "<creator pubkey>", "<conditions>", "<64-byte Schnorr token, hex>"]   // NIP-26 format
+```
+
+- The `creator` p-tag is the honest, human-legible backlink (it complements — does not replace — the 30067 `publisher` tag).
+- The `delegation` tag follows **NIP-26 verbatim**: the token is a BIP-340 signature by the creator over `sha256("nostr:delegation:<entity pubkey>:<conditions>")`, with conditions restricted to `kind=0&kind=30067` plus a bounded `created_at` window. NIP-26 is officially *unrecommended* for general use — X-Ray adopts only the token FORMAT and **verifies it itself**: no relay is expected to honor delegator-as-author filters, and no other client is expected to check it. It is present because it is the strongest *self-contained* proof that the creator authorized this entity key, verifiable from the event alone.
+- **Verification rule (reference implementation):** an entity is *creator-bound* when its pubkey is listed in the creator's newest 30069 **and** at least one of its events carries a valid token from that creator; exactly one of the two ⇒ *partially bound*; neither ⇒ unbound. Verifiers MUST check the token's conditions against the event that carries it (kind whitelist, `created_at` window) and MUST fail closed on unknown condition grammar.
+- The binding tags are enrichment: absence means "unbound", never "invalid".
 
 <a id="kind-30050"></a>
 ## Kind 30050 — Annotation

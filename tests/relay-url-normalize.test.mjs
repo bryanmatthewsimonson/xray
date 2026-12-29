@@ -29,6 +29,7 @@ globalThis.chrome = {
     }
 };
 
+const { Crypto } = await import('../src/shared/crypto.js');
 const { normalizeRelayUrl, deserializeEntityFromSync } = await import('../src/shared/entity-sync.js');
 
 test('normalizeRelayUrl strips a trailing slash', () => {
@@ -71,7 +72,7 @@ test('deserializeEntityFromSync accepts X-Ray-shaped payload (16-char id, privat
         type: 'person',
         keypair: {
             privateKey: 'a'.repeat(64),
-            pubkey:     'b'.repeat(64)
+            pubkey:     Crypto.getPublicKey('a'.repeat(64))
         }
     });
     const out = deserializeEntityFromSync(payload);
@@ -86,7 +87,7 @@ test('deserializeEntityFromSync accepts userscript-shaped payload (64-char id, p
         type: 'person',
         keypair: {
             privkey: 'd'.repeat(64),
-            pubkey:  'e'.repeat(64)
+            pubkey:  Crypto.getPublicKey('d'.repeat(64))
         }
     });
     const out = deserializeEntityFromSync(payload);

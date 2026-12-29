@@ -1,16 +1,5 @@
-// Entity corpus view — Phase 17 E5 (ENTITY_CORPUS_DESIGN.md §4.4).
-// Given ANY entity pubkey — yours or a stranger's — two relay queries:
-//
-//   { authors: [P], kinds: [0, 1] }                 the entity's own voice
-//   { '#p': [P], kinds: [30023, 30040, 30054,       what the network says
-//               30062, 30063, 32125] }              about it
-//
-// merged into one timeline: mentioned in… / quoted saying… / claim
-// about… / verdict on… Everything renders from WIRE data (the 30040
-// quote tag shipped for exactly this), so the view works identically
-// for entities you didn't create; the local registry only enriches
-// names when present. Read-only — nothing here writes or publishes.
-
+// Read both legacy author feeds and researcher-signed subject references.
+import { recordForSubject } from '../shared/identity-builders.js';
 import { shortNpub } from '../shared/researcher.js';
 import { el, clear, truncate } from './dom.js';
 import { Utils } from '../shared/utils.js';
@@ -20,10 +9,10 @@ import { dedupeReplaceable } from '../shared/nostr-events.js';
 // (kind 30067 fact sheets retired 2026-07-20 — no longer requested;
 // foreign sheets still on relays are simply never fetched.)
 export const AUTHORED_FILTER = (pk) => ({ authors: [pk], kinds: [0, 1], limit: 200 });
-export const ABOUT_FILTER = (pk) => ({ '#p': [pk], kinds: [30023, 30040, 30054, 30062, 30063, 32125], limit: 300 });
+export const ABOUT_FILTER = (pk) => ({ '#p': [pk], kinds: [1, 30023, 30040, 30054, 30062, 30063, 30071, 32125], limit: 300 });
 
 const KIND_LABELS = {
-    1: 'mention note',
+    1: 'feed note',
     30023: 'article',
     30040: 'claim about',
     30054: 'assessment',
@@ -78,10 +67,7 @@ export function renderEntityCorpusView(host, { pubkey, relays, entityIndex = {},
     host.appendChild(head);
 
     host.appendChild(el('div', 'xr-case__explainer',
-        'The entity\'s corpus as the NETWORK sees it: its own profile, mention notes, and fact '
-        + 'sheet (signed by the entity key), plus every article, claim, assessment, finding, and '
-        + 'verdict that p-tags it. Rendered from relay data — this view works the same for an '
-        + 'entity you did not create.'));
+        'Researcher descriptions, historical profiles and public records about this subject. Each description belongs to its author.'));
 
     const body = el('div', 'xr-ecorpus');
     host.appendChild(body);
@@ -109,13 +95,23 @@ export function renderEntityCorpusView(host, { pubkey, relays, entityIndex = {},
             ...((about && about.events) || [])
         ].filter((ev) => ev && ev.id));
 
-        // The entity's own kind-0 heads the view.
+        const descriptions = events.map(ev => recordForSubject(ev, pubkey)).filter(Boolean);
+        for (const record of descriptions) {
+            const card = el('div', 'xr-ecorpus__profile');
+            card.appendChild(el('div', 'xr-view__title', record.name));
+            const by = el('div', 'xr-view__counts', 'Signed by ' + shortNpub(record.creatorPubkey));
+            by.title = record.creatorPubkey;
+            card.appendChild(by);
+            card.appendChild(el('div', 'xr-view__dossier-line', record.about));
+            if (record.externalIds.length) card.appendChild(el('div', 'xr-view__dossier-line', record.externalIds.join(' · ')));
+            body.appendChild(card);
+        }
         const profile = events.find((ev) => ev.kind === 0 && ev.pubkey === pubkey);
         if (profile) {
             let meta = {};
             try { meta = JSON.parse(profile.content) || {}; } catch (_) { /* raw */ }
             const card = el('div', 'xr-ecorpus__profile');
-            card.appendChild(el('div', 'xr-view__title', meta.name || '(unnamed)'));
+            card.appendChild(el('div', 'xr-view__title', 'Historical profile · ' + (meta.name || '(unnamed)')));
             if (meta.about) card.appendChild(el('div', 'xr-view__dossier-line', meta.about));
             const ids = (profile.tags || []).filter((t) => t[0] === 'i').map((t) => t[1]);
             if (ids.length) {
@@ -124,13 +120,13 @@ export function renderEntityCorpusView(host, { pubkey, relays, entityIndex = {},
             const refersTo = firstTag(profile, 'refers_to');
             if (refersTo) card.appendChild(el('div', 'xr-view__dossier-line', `Alias of ${refersTo}`));
             body.appendChild(card);
-        } else {
-            body.appendChild(el('div', 'xr-view__dossier-line',
-                'No kind-0 profile found on these relays — the timeline below is what p-tags this key.'));
+        } else if (!descriptions.length) {
+            body.appendChild(el('div', 'xr-view__dossier-line', 'No subject description found on these relays.'));
         }
 
         const rows = events
-            .filter((ev) => ev.kind !== 0)
+            .filter(ev => ev.kind !== 0 && ev.kind !== 30071 && (ev.kind !== 1 || ev.pubkey === pubkey ||
+                ev.tags.some(t => t[0] === 'p' && t[1] === pubkey && t[3] === 'about')))
             .sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
         const counts = new Map();
         for (const ev of rows) counts.set(ev.kind, (counts.get(ev.kind) || 0) + 1);
@@ -146,7 +142,7 @@ export function renderEntityCorpusView(host, { pubkey, relays, entityIndex = {},
             const headRow = el('div', 'xr-row__head');
             const own = ev.pubkey === pubkey;
             headRow.appendChild(el('span', 'xr-row__kind',
-                (KIND_LABELS[ev.kind] || `kind ${ev.kind}`) + (own ? ' · entity-signed' : '')));
+                (KIND_LABELS[ev.kind] || `kind ${ev.kind}`) + (own ? ' · historical' : ' · ' + shortNpub(ev.pubkey))));
             headRow.appendChild(el('span', 'xr-row__title', truncate(rowText(ev), 160)));
             if (ev.created_at) {
                 headRow.appendChild(el('span', 'xr-row__date', new Date(ev.created_at * 1000).toLocaleString()));

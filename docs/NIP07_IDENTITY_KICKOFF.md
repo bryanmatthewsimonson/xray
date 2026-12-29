@@ -1,5 +1,7 @@
 # NIP-07 vs. case-bound entity identity — DECIDED: Option C
 
+> **Update 2026-12-29.** New subjects no longer require a local primary. NIP-07 releases use the source tab for every signature. A missing source tab stops publication. A Local primary remains necessary for encrypted sync writes. See [current entity identity](ENTITY_IDENTITY_DESIGN.md). Earlier signing and creation rules below are historical.
+
 **Status:** **DECIDED — Option C ratified by the maintainer 2026-08-11**
 ("Merge both PRs and go with Option C" — Art. 11; the instruction is
 the ratifying act). Implemented the same day (§6). The §3 load-bearing

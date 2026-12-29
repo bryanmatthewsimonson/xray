@@ -426,8 +426,7 @@ The project's obligations to strangers consuming its events:
 <!-- BEGIN wire-schedule (npm run docs:wire) -->
 | Kind | Record | Status | Scope |
 |---|---|---|---|
-| [0](NIP_DRAFT.md#kind-0) | Profile | active | Entity metadata and creator binding |
-| [1](NIP_DRAFT.md#kind-1) | MentionNote | gated by `entityCorpusPublishing` | Entity-signed article mention |
+| [1](NIP_DRAFT.md#kind-1) | MentionNote | gated by `entityCorpusPublishing` | Optional researcher-signed article note |
 | [3](NIP_DRAFT.md#kind-3) | ContactList | gated by `followListPublishing` | Opt-in mirror of global follows |
 | [5](NIP_DRAFT.md#kind-5) | DeletionRequest | active | Best-effort removal of the signer’s own entity-sync records |
 | [1985](NIP_DRAFT.md#kind-1985) | Label | active | Assessment, forensic and verdict mirrors, review requests and attributed identity links |
@@ -448,7 +447,6 @@ The project's obligations to strangers consuming its events:
 | [30063](NIP_DRAFT.md#kind-30063) | AdjudicatedVerdict | gated by `truthAdjudicationPublishing` | Verdict on a proposition |
 | [30064](NIP_DRAFT.md#kind-30064) | IntegrityFinding | gated by `truthAdjudicationPublishing` | Documented words and actions |
 | [30068](NIP_DRAFT.md#kind-30068) | CaseBrief | active | Structured case brief |
-| [30069](NIP_DRAFT.md#kind-30069) | OwnedKeys | active | Creator-binding manifest |
 | [30070](NIP_DRAFT.md#kind-30070) | ExtractionAnalysis | gated by `extractionAnalysisPublishing` | User-signed whole-unit disclosure |
 | [30071](NIP_DRAFT.md#kind-30071) | EntityRecord | active | Primary-signed addressable entity record, including on single-pubkey private relays |
 | [30072](NIP_DRAFT.md#kind-30072) | CapturedQuestion | active | Verbatim question and canonical FAQ form with asker provenance |
@@ -456,6 +454,8 @@ The project's obligations to strangers consuming its events:
 | [30078](NIP_DRAFT.md#kind-30078) | ApplicationData | active | Encrypted entity sync and personal vault |
 | [32125](NIP_DRAFT.md#kind-32125) | EntityArticleRelationship | active | Entity and article link |
 | [32126](NIP_DRAFT.md#kind-32126) | PlatformAccount | gated by `platformAccountPublishing` | Captured account and optional entity link |
+| [0](NIP_DRAFT.md#kind-0) | Profile | retired | Historical entity metadata and creator binding |
+| [30069](NIP_DRAFT.md#kind-30069) | OwnedKeys | retired | Historical creator-binding manifest |
 | [9803](NIP_DRAFT.md#kind-9803) | HelpfulnessVote | reserved | Phase 9a scaffold, never emitted |
 | [30050](NIP_DRAFT.md#kind-30050) | Annotation | reserved | Phase 9a scaffold, never emitted |
 | [30051](NIP_DRAFT.md#kind-30051) | FactCheck | reserved | Phase 9a scaffold, never emitted |

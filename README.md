@@ -62,9 +62,9 @@ Highlights beyond capture parity:
 - **Cases (Phase 20).** Group captures into an investigation workspace,
   see the corpus as a dossier and graph, and run an optional LLM
   **corpus synthesis** brief over all member articles.
-- **Durable entity identity (Phase 24).** Entity keys are
-  deterministically derived from your primary key (recoverable across a
-  keystore loss), with a `kind 30069` creator-binding manifest.
+- **One signing identity per release.** The researcher selected under
+  Settings → Signing signs every new event. Existing subject references
+  and earlier signed work keep their original keys.
 - **The Network client (Phase 25).** A standalone "truth-seeker" surface:
   follow researchers by npub, pull their published work newest-first, and
   incorporate others' claims **as proposals** on your own terms — plus an
@@ -135,11 +135,10 @@ manual checklist that exercises every shipped surface.
   transcript (URL-first, or paste / upload), an entire EPUB (one capture
   per chapter, grouped under a book entity), or a whole pasted URL list
   in one pass. All become markdown-canonical captures.
-- **Entity system** — per-entity keypairs for people, organizations,
-  places, things, and cases; keys are deterministically derived from your
-  primary key (Phase 24) and recoverable across a keystore loss.
-  Text-selection tagger in the reader, side-panel entity browser, alias
-  resolution, provenance-pinned dossiers, and kind-0 profile publishing.
+- **Entity system** — tag people, organizations, places, things and cases.
+  Each has a stable public reference. Researchers describe them with
+  `kind 30071` records. Aliases and identifiers connect dossiers, articles,
+  claims and evidence. New entities need no private keys.
 - **Claims, assessments & relationships** — structured claim events
   (`kind 30040`), entity↔article relationships (`kind 32125`), and typed
   claim↔claim links + personal assessments (`kind 30055` / `30054`). The
@@ -197,8 +196,7 @@ manual checklist that exercises every shipped surface.
     in-browser via BIP-340 Schnorr. *(Default for new users.)*
   - **NIP-07** — sign through an installed browser extension (nos2x,
     Alby, nostr-connect, …).
-  - **NSecBunker** — remote signer over WebSocket; supports
-    per-publication keys for shared-identity publishing.
+  - **NSecBunker** — remote signing over WebSocket with the selected identity.
 - **Background service-worker relay pool** — WebSockets survive tab
   navigation and aren't subject to page CSP.
 - **Real NOSTR crypto** — secp256k1 / BIP-340 / bech32 / NIP-44 v2,

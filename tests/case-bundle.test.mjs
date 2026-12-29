@@ -37,11 +37,9 @@ const { EntityModel } = await import('../src/shared/entity-model.js');
 const { ClaimModel } = await import('../src/shared/claim-model.js');
 const { LocalKeyManager } = await import('../src/shared/local-key-manager.js');
 const { Storage } = await import('../src/shared/storage.js');
-const { seedPrimary } = await import('./seed-primary.mjs');
+const { seedPrimary, createLegacyEntity } = await import('./seed-primary.mjs');
 
-// Option C (NIP07_IDENTITY_KICKOFF, ratified 2026-08-11) makes
-// EntityModel.create refuse without a local primary identity to derive
-// entity keys from, so every reset seeds one.
+// Legacy fixtures require a primary for child derivation.
 function resetState() {
     _stateStore.clear();
     LocalKeyManager.keys.clear();
@@ -49,9 +47,9 @@ function resetState() {
 }
 
 async function seedCase() {
-    const kase   = await EntityModel.create({ name: 'Bricks & Minifigs scandal', type: 'case' });
-    const person = await EntityModel.create({ name: 'Ben Schneider', type: 'person' });
-    const org    = await EntityModel.create({ name: 'Bricks & Minifigs', type: 'organization' });
+    const kase   = await createLegacyEntity({ name: 'Bricks & Minifigs scandal', type: 'case' });
+    const person = await createLegacyEntity({ name: 'Ben Schneider', type: 'person' });
+    const org    = await createLegacyEntity({ name: 'Bricks & Minifigs', type: 'organization' });
     await ClaimModel.create({
         text: 'The collection was illegally retained.',
         source_url: 'https://example.com/v1',
@@ -145,7 +143,7 @@ test('bundle: key conflicts keep local keys and are reported', async () => {
     // key and the conflict this test exists to exercise would vanish.
     resetState();
     await Storage.primaryIdentity.set('22'.repeat(32));
-    const local = await EntityModel.create({ name: 'Bricks & Minifigs scandal', type: 'case' });
+    const local = await createLegacyEntity({ name: 'Bricks & Minifigs scandal', type: 'case' });
     assert.equal(local.id, kase.id, 'deterministic ids collide on purpose');
     const localPubkey = local.keypair.pubkey;
 
@@ -247,8 +245,8 @@ test('bundle round-trips a foreign keyless entity', async () => {
 
 test('bundle keyed rows are unchanged by the foreign field', async () => {
     resetState();
-    const kase = await EntityModel.create({ name: 'Keyed Case', type: 'case' });
-    const person = await EntityModel.create({ name: 'Keyed Kai', type: 'person' });
+    const kase = await createLegacyEntity({ name: 'Keyed Case', type: 'case' });
+    const person = await createLegacyEntity({ name: 'Keyed Kai', type: 'person' });
     await ClaimModel.create({
         text: 'Kai did a thing.',
         source_url: 'https://example.com/k',
@@ -306,4 +304,23 @@ test('CW.3: the BUNDLE keeps the narrow orbit — tag-only entities never ride t
     const bundledIds = bundle.entities.map((e) => e.id);
     assert.ok(bundledIds.includes(person.id), 'claim-orbit entity bundled');
     assert.ok(!bundledIds.includes(tagOnly.id), 'tag-only entity’s PRIVATE KEY never exported by the bundle');
+});
+
+test('new case and subject references survive bundle export and import without keys', async () => {
+    resetState();
+    const project = await EntityModel.create({ name: 'Shared research', type: 'case' });
+    const person = await EntityModel.create({ name: 'Example person', type: 'person', wikidata: 'Q42' });
+    await ClaimModel.create({ text: 'A statement.', source_url: 'https://example.org/', about: [project.id, person.id] });
+    const bundle = await collectCaseBundle(project.id);
+    assert.equal(bundle.entities.length, 2);
+    assert.ok(bundle.entities.every(e => e.subject_pubkey && !e.privkey));
+    resetState();
+    const result = await importCaseBundle(bundle);
+    assert.equal(result.keysInstalled, 0);
+    for (const e of [project, person]) {
+        const imported = await EntityModel.get(e.id);
+        assert.equal(imported.subject_pubkey, e.subject_pubkey);
+        assert.deepEqual(imported.external_ids, e.external_ids);
+        assert.equal(imported.keypair.privateKey, null);
+    }
 });

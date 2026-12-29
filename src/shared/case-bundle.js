@@ -115,7 +115,9 @@ export async function collectCaseBundle(caseEntityId) {
             description:  e.description || '',
             nip05:        e.nip05 || '',
             canonical_id: e.canonical_id || null,
-            keyName:      e.keyName || `entity:${e.id}`,
+            keyName:      e.keyName || null,
+            ...(e.subject_pubkey ? { subject_pubkey: e.subject_pubkey } : {}),
+            ...(e.external_ids ? { external_ids: e.external_ids } : {}),
             // The collaboration payload. Reference-only entities (no
             // local key) export without one — the importer gets the
             // record but can't sign for it.
@@ -185,6 +187,10 @@ export async function importCaseBundle(parsed) {
         }
 
         let keyOk = true;
+        if (row.privkey && (existingAll[row.id]?.subject_pubkey || existingAll[row.id]?.foreign_pubkey || row.subject_pubkey)) {
+            conflicts.push(row.name + ': conflicting legacy key and public reference');
+            continue;
+        }
         if (row.privkey) {
             try {
                 const before = LocalKeyManager.getKey(keyName);

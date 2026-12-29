@@ -1,5 +1,7 @@
 # Team Cases — collaboration design
 
+> **Update 2026-12-29.** The selected researcher signs case descriptions, relationships and judgments. Collaborators can share the same subject references and keep their own authorship. Legacy bundles may contain private keys. See [current entity identity](ENTITY_IDENTITY_DESIGN.md). Earlier signing and creation rules below are historical.
+
 > **Status:** design draft (2026-07-03), **amended same day**: the v1
 > model is now **follow-feed** — a case pubkey plus local, unpublished
 > per-case follow lists and an incorporation queue — and the original

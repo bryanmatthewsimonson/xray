@@ -1,5 +1,7 @@
 # Entity Corpus & Smart Entity Management — Design
 
+> **Update 2026-12-29.** Current releases use researcher-authored 30071 descriptions. An optional, individually reviewed kind 1 note links one article edition from the researcher’s own feed. Old entity feeds remain readable. See [current entity identity](ENTITY_IDENTITY_DESIGN.md). Earlier signing and creation rules below are historical.
+
 **Status: COMPLETE — E1–E6 shipped** (v0.1, 2026-07-03; Part A
 (E1+E3) landed 2026-07-13, pulled forward as Phase 19.7's hard
 prerequisite; the `entityCorpusPublishing` flag and enriched kind-0

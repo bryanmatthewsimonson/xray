@@ -1,3 +1,4 @@
+import { createLegacyEntity } from './seed-primary.mjs';
 // Deterministic child-key derivation — Phase 24.1
 // (docs/ENTITY_IDENTITY_DESIGN.md). The durability layer: same primary
 // + same entity id ⇒ the same key, forever. The pinned vector is the
@@ -76,10 +77,10 @@ async function reset() {
     LocalKeyManager.keys.clear();
 }
 
-test('EntityModel.create derives the key from the primary; keystore loss is recoverable', async () => {
+test('legacy child keys recover after keystore loss', async () => {
     await reset();
     await Storage.primaryIdentity.set(PARENT);
-    const e = await EntityModel.create({ name: 'Test Person', type: 'person' });
+    const e = await createLegacyEntity({ name: 'Test Person', type: 'person' });
     const key = LocalKeyManager.getKey(e.keyName);
     assert.ok(key, 'key installed');
     assert.equal(key.metadata.derived, true, 'stamped derived');
@@ -100,25 +101,22 @@ test('EntityModel.create derives the key from the primary; keystore loss is reco
     assert.equal(LocalKeyManager.getKey(e.keyName).pubkey, originalPubkey);
 });
 
-test('EntityModel.create REFUSES without a primary identity (Option C — no more random keys)', async () => {
+test('new subjects have a stable reference without requiring a primary or installing a key', async () => {
     await reset();
-    // The legacy behavior minted a random, unrecoverable key here —
-    // the silent Phase-24 promise-void NIP07_IDENTITY_KICKOFF traced.
-    // Ratified 2026-08-11: refuse with a pointer instead.
-    await assert.rejects(
-        () => EntityModel.create({ name: 'Keyless Era', type: 'person' }),
-        /local primary identity[\s\S]*Settings/,
-        'creation without a primary must refuse, naming the fix');
-    // Nothing half-created: no key installed, no record persisted.
-    const all = await EntityModel.getAll();
-    assert.equal(Object.keys(all).length, 0, 'no entity record was persisted by the refused create');
-    assert.equal(LocalKeyManager.keys.size, 0, 'no key was installed by the refused create');
+    const e = await EntityModel.create({ name: 'Keyless Era', type: 'person' });
+    assert.equal(e.keyName, null);
+    assert.equal(e.subject_pubkey, e.keypair.pubkey);
+    assert.equal(LocalKeyManager.keys.size, 0);
+    await Storage.primaryIdentity.set(PARENT);
+    assert.deepEqual((await EntityModel.restoreDerivedKeys()).restored, []);
+    assert.equal((await EntityModel.get(e.id)).keypair.pubkey, e.subject_pubkey);
+    assert.equal(LocalKeyManager.keys.size, 0);
 });
 
 test('restoreDerivedKeys never clobbers a present key and requires a primary', async () => {
     await reset();
     await Storage.primaryIdentity.set(PARENT);
-    const e = await EntityModel.create({ name: 'Present Key', type: 'person' });
+    const e = await createLegacyEntity({ name: 'Present Key', type: 'person' });
     const before = LocalKeyManager.getKey(e.keyName).privateKey;
     const { restored } = await EntityModel.restoreDerivedKeys();
     assert.equal(restored.length, 0, 'present keys are left alone');
@@ -132,10 +130,10 @@ test('restoreDerivedKeys never clobbers a present key and requires a primary', a
 
 const PARENT_B = '22'.repeat(32);
 
-test('CW.4: create stamps the derivation root; restore under a DIFFERENT primary refuses instead of minting a wrong pubkey', async () => {
+test('CW.4: legacy derivation root survives; restore under a DIFFERENT primary refuses instead of minting a wrong pubkey', async () => {
     await reset();
     await Storage.primaryIdentity.set(PARENT);
-    const e = await EntityModel.create({ name: 'Rooted Person', type: 'person' });
+    const e = await createLegacyEntity({ name: 'Rooted Person', type: 'person' });
     const originalPubkey = LocalKeyManager.getKey(e.keyName).pubkey;
     assert.equal(e.derived_from, Crypto.getPublicKey(PARENT), 'create records WHICH primary derived the key');
 
@@ -158,10 +156,10 @@ test('CW.4: create stamps the derivation root; restore under a DIFFERENT primary
     assert.equal(right.restored[0].pubkey, originalPubkey, 'original pubkey back under the right root');
 });
 
-test('CW.4: a pre-guard record (no derived_from) restores unverified and is stamped so the NEXT restore is guarded', async () => {
+test('CW.4: an unstamped entity never receives a replacement key', async () => {
     await reset();
     await Storage.primaryIdentity.set(PARENT);
-    const e = await EntityModel.create({ name: 'Legacy Rootless', type: 'person' });
+    const e = await createLegacyEntity({ name: 'Legacy Rootless', type: 'person' });
     // Simulate a pre-CW.4 record: strip the stamp (the shim stores
     // Storage's JSON-serialized value — handle both encodings).
     const raw = _store.get('entities');
@@ -171,20 +169,14 @@ test('CW.4: a pre-guard record (no derived_from) restores unverified and is stam
     LocalKeyManager.keys.clear();
     _store.delete('local_keys');
 
-    // Restore under a different primary: allowed (pre-guard contract),
-    // but reported unverified — and the stamp is written.
-    await Storage.primaryIdentity.set(PARENT_B);
-    const first = await EntityModel.restoreDerivedKeys();
-    assert.equal(first.restored.length, 1);
-    assert.equal(first.restored[0].verified, false, 'no recorded origin ⇒ unverified');
-
-    // Second loss: the guard is now armed — the original root refuses.
-    LocalKeyManager.keys.clear();
-    _store.delete('local_keys');
-    await Storage.primaryIdentity.set(PARENT);
-    const second = await EntityModel.restoreDerivedKeys();
-    assert.equal(second.skipped.length, 1, 'stamped at restore ⇒ guarded thereafter');
-    assert.equal(second.skipped[0].derived_from, Crypto.getPublicKey(PARENT_B));
+    for (const primary of [PARENT_B, PARENT]) {
+        await Storage.primaryIdentity.set(primary);
+        const result = await EntityModel.restoreDerivedKeys();
+        assert.equal(result.restored.length, 0);
+        assert.equal(result.skipped[0].id, e.id);
+        assert.equal(LocalKeyManager.getKey(e.keyName), null);
+        assert.equal((await EntityModel.get(e.id)).derived_from, undefined);
+    }
 });
 
 test('installDerivedKey: idempotent on the same key, CONFLICT on a different one', async () => {

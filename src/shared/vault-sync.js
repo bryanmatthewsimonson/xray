@@ -1,3 +1,4 @@
+import { Signer, requireLocalSigner } from './signer.js';
 // Cloud Vault — encrypted, seamless, Nostr-native full-library sync.
 //
 // Syncs the user's entire local X-Ray workspace (unpublished & published
@@ -535,6 +536,7 @@ export async function encodeVaultRecordEvents({
     pubkey,
     privateKey,
     convKey,
+    sign = unsigned => Crypto.signEvent(unsigned, privateKey),
     createdAt
 }) {
     const ts = Number.isFinite(createdAt) ? Math.floor(createdAt) : Math.floor(Date.now() / 1000);
@@ -561,7 +563,7 @@ export async function encodeVaultRecordEvents({
         });
         const encrypted = await Crypto.nip44Encrypt(inner, ck);
         const unsigned = EventBuilder.buildVaultEvent(partDTag, encrypted, pubkey, { createdAt: ts });
-        const signed = await Crypto.signEvent(unsigned, privateKey);
+        const signed = await sign(unsigned);
         events.push(signed);
     }
 
@@ -1147,6 +1149,14 @@ function mergeStorageEntry(key, localRaw, remoteRaw, warn) {
                 continue;
             }
             const lRec = out[id];
+            if (key === 'entities' && lRec && rRec &&
+                (lRec.subject_pubkey !== rRec.subject_pubkey ||
+                 (lRec.foreign_pubkey || null) !== (rRec.foreign_pubkey || null) ||
+                 (lRec.keyName || null) !== (rRec.keyName || null) ||
+                 (lRec.derived_from && rRec.derived_from && lRec.derived_from !== rRec.derived_from))) {
+                warn(`[vault] conflicting subject reference on ${id}. Kept the local entity and its relationships.`);
+                continue;
+            }
             if (key === 'local_keys') {
                 // Never clobber an existing local entity private key with a
                 // different key material; keep local and warn.
@@ -1705,6 +1715,7 @@ export async function pushVaultChanges({
     if (typeof publish !== 'function') throw new Error('pushVaultChanges requires a publish callback');
 
     const id = await requireLocalIdentity();
+    await requireLocalSigner(id.pubkey);
     const cfg = await getVaultConfig();
     const state = await getVaultState();
 
@@ -1757,12 +1768,13 @@ export async function pushVaultChanges({
             dTag,
             envelope,
             pubkey: id.pubkey,
-            privateKey: id.privateKey,
+            sign: unsigned => Signer.signEvent(unsigned, 'local'),
             convKey,
             createdAt: nowSec
         });
         let allAccepted = true;
         for (const ev of events) {
+            await requireLocalSigner(ev.pubkey);
             const res = await publish(targetRelays, ev);
             const okCount = Number(res && (res.successCount ?? res.confirmedCount ?? (res.ok ? 1 : 0))) || 0;
             if (okCount <= 0) {
@@ -2024,11 +2036,12 @@ export async function pushVaultChanges({
             dTag: VAULT_MANIFEST_DTAG,
             envelope: manifestEnvelope,
             pubkey: id.pubkey,
-            privateKey: id.privateKey,
+            sign: unsigned => Signer.signEvent(unsigned, 'local'),
             convKey,
             createdAt: nowSec
         });
         for (const ev of events) {
+            await requireLocalSigner(ev.pubkey);
             const res = await publish(targetRelays, ev);
             const okCount = Number(res && (res.successCount ?? res.confirmedCount ?? (res.ok ? 1 : 0))) || 0;
             if (okCount <= 0) {
