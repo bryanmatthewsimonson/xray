@@ -102,7 +102,7 @@ import { renderRecaptureBanner } from './recapture-diff.js';
 import { scanPodcastSignals } from '../shared/podcast-identity.js';
 import { openSpeakersModal, speakerEntityId, decorateSpeakerLabels } from './speakers-modal.js';
 import { runDraftPass } from '../shared/transcriber-client.js';
-import { localBlockedByHealth } from '../shared/companion-status.js';
+import { localBlockReason } from '../shared/companion-status.js';
 import { Storage } from '../shared/storage.js';
 import { Crypto } from '../shared/crypto.js';
 import { gatherCorpusSources, corpusSourcesChars } from '../shared/audit/corpus-sources.js';
@@ -1980,7 +1980,7 @@ function renderTranscribeBanner(text, tone = 'info', { docsHint = false } = {}) 
     }
     const icon = tone === 'error' ? '⚠️' : tone === 'success' ? '✅' : '🎙';
     const hint = docsHint
-        ? '<div class="xr-hash-banner__metric">Setup guide: companion/transcriber/README.md in the X-Ray repo — install the companion, then <code>uv run xray-transcriber</code>.</div>'
+        ? '<div class="xr-hash-banner__metric">Set up the companion in Settings → Advanced → Transcription. See companion/transcriber/README.md for manual mode.</div>'
         : '';
     banner.innerHTML = `
       <div class="xr-hash-banner__body">
@@ -2600,7 +2600,7 @@ async function openEnginePicker() {
     // exactly as before (never wrongly block a working setup).
     const companionEnabled = !!_transcribeCfg.enabled;
     const directEnabled = !!_transcribeCfg.directEnabled;
-    let localBlocked = false;
+    let localBlocked = '';
     // ...but ONLY when a companion engine is actually on the menu. In a
     // direct-only configuration there is no companion to ask and no
     // local item to mark, so the probe is a round trip to a socket
@@ -2612,7 +2612,7 @@ async function openEnginePicker() {
                 browserApi.runtime.sendMessage({ type: 'xray:transcribe:ping' }),
                 new Promise((resolve) => setTimeout(() => resolve(null), 1500))
             ]);
-            if (probe && probe.ok) localBlocked = localBlockedByHealth(probe.health);
+            if (probe && probe.ok) localBlocked = localBlockReason(probe.health);
         } catch (_) { /* best-effort only — local stays available */ }
     }
     const anchor = $('#xr-transcribe');
@@ -2665,7 +2665,7 @@ async function openEnginePicker() {
             : blockedDirect
                 ? blockedDirect.short
                 : blockedLocal
-                    ? 'Needs HF_TOKEN on the companion service — see companion/transcriber/README.md.'
+                    ? localBlocked
                     : 'No API key saved — click to add one in Settings.';
         item.appendChild(sub);
 
@@ -2676,7 +2676,7 @@ async function openEnginePicker() {
                 return;
             }
             if (blockedLocal) {
-                toast('Local transcription needs HF_TOKEN set on the companion service — see companion/transcriber/README.md, then restart the service.', 'error', 6000);
+                toast(localBlocked, 'error', 6000);
                 return;
             }
             if (!keyed) {
@@ -6110,12 +6110,15 @@ async function publish(link) {
         const entityPrimary = await Storage.primaryIdentity.get().catch(() => null);
         const relays = await Storage.relays.getWriteUrls();
         const reviewed = { pubkey: userPubkey, relays };
-        if (!await reviewCapture({
+        const blossom = releaseFlags.blossomArchiving ? _blossomCtrl : null;
+        const approval = await reviewCapture({
             ...reviewed, link, releaseFlags, primary: entityPrimary, article: state.article,
+            mediaType: await blossom?.publishMediaType(),
             comments: commentList.length, claims: claimsToPublish.length,
             entities: entitiesToPublish, relations: relationshipsToPublish.length
-        })) return;
-        if (_blossomCtrl && !await _blossomCtrl.maybeArchiveBeforePublish()) return;
+        });
+        if (!approval) return;
+        if (blossom && !await blossom.maybeArchiveBeforePublish(approval)) return;
 
         btn.textContent = 'Signing…';
         toast(totalEvents > 1

@@ -2,7 +2,7 @@
 // implicit publishing. The operator chooses which HTTPS Lens serves links.
 import { lensBase, addressPath } from '../shared/context/lens-links.js';
 
-function sheet(title, lines, label, field) {
+function sheet(title, lines, label, field, option) {
     return new Promise(resolve => {
         const dialog = document.createElement('dialog');
         dialog.style.cssText = 'width:min(470px,92vw);max-height:90vh;overflow:auto;box-sizing:border-box;padding:20px;border:1px solid #83948e;border-radius:14px;background:#fafbf8;color:#172e29;font:14px/1.5 system-ui;text-align:left;overflow-wrap:anywhere;box-shadow:0 8px 60px #0004';
@@ -16,6 +16,7 @@ function sheet(title, lines, label, field) {
         heading.style.fontSize = '18px';
         dialog.setAttribute('aria-label', title);
         for (const line of lines) put('p', line).style.whiteSpace = 'pre-line';
+        if (option) dialog.append(option);
         if (field) {
             field.style.cssText = 'width:100%;box-sizing:border-box;margin:8px 0;padding:8px;color:#172e29;background:white;border:1px solid #83948e';
             field.setAttribute('aria-label', title);
@@ -93,11 +94,18 @@ export async function openForShare(open) {
     }
 }
 
-export function reviewPublish({ lines, pubkey, relays, link }) {
+export function reviewPublish({ lines, pubkey, relays, link, option }) {
     if (!relays.length) throw new Error('Enable a write relay in Settings before publishing.');
     return sheet('Review public release', [
         ...lines, 'Signing key\n' + pubkey, 'Write relays\n' + relays.join('\n'),
         'Public records can be copied permanently. Deletion cannot recall other copies.',
         ...(link ? ['Copy after relay confirmation only. Availability depends on the viewer’s relays.\n' + link] : [])
-    ], link ? 'Publish & copy link' : 'Publish');
+    ], link ? 'Publish & copy link' : 'Publish', null, option);
+}
+
+export function confirmPublishWithoutMedia(error) {
+    return sheet('Could not archive the media file', [
+        error,
+        'You can still publish the capture with its text, any existing transcript and previously archived assets.'
+    ], 'Publish without the media file');
 }

@@ -169,7 +169,7 @@ function describeEngineAvailability(engineId, txInfo) {
         if (txInfo && txInfo.localBlocked) {
             return {
                 ready: false,
-                message: 'Local WhisperX needs HF_TOKEN set on the companion service — pick AssemblyAI/Deepgram or set HF_TOKEN and restart companion.'
+                message: txInfo.localBlocked
             };
         }
         return { ready: true, message: TX_ENGINES[0].disclosure };
@@ -244,7 +244,7 @@ export function openBlossomStartModal({
         card.appendChild(el('h3', 'xr-blossom__title', titleText));
         card.appendChild(el('p', 'xr-blossom__hint',
             mode === 'publish'
-                ? 'This capture does not have an archived media binary yet. Archive it now (with a one-off quality override if needed) so the published kind-30023 event carries its verified SHA-256 imeta tag, or publish text/transcript only.'
+                ? 'The X-Ray companion downloads the file and uploads it to Blossom. This keeps your existing transcript and requires no local transcription models.'
                 : (hasStreamable
                     ? 'Video/audio streams via your local companion (faststart MP4 for HTTP range-seeking); page assets (screenshots, PDFs/EPUBs, figures, images, WebVTT transcripts, local files) upload directly from X-Ray. Your Nostr key stays in X-Ray.'
                     : 'Uploads selected assets directly from X-Ray to your Blossom server and attaches verified SHA-256 imeta tags on publish. No companion service needed.')));
@@ -416,13 +416,14 @@ export function openBlossomStartModal({
             if (mediaCb) {
                 const syncMediaControls = () => {
                     qSel.disabled = !mediaCb.checked;
-                    if (alsoTxCb) {
-                        alsoTxCb.disabled = !mediaCb.checked;
-                        alsoTxCb.dispatchEvent(new Event('change'));
-                    }
+                    if (alsoTxCb) alsoTxCb.disabled = !mediaCb.checked;
                 };
-                mediaCb.addEventListener('change', syncMediaControls);
                 syncMediaControls();
+                // Only notify listeners after the submit button and asset controls exist.
+                mediaCb.addEventListener('change', () => {
+                    syncMediaControls();
+                    alsoTxCb?.dispatchEvent(new Event('change'));
+                });
             }
 
             card.appendChild(mediaBox);
@@ -515,14 +516,14 @@ export function openBlossomStartModal({
 
         let skipBtn = null;
         if (mode === 'publish') {
-            skipBtn = el('button', 'xr-blossom__btn', 'Publish without archiving');
+            skipBtn = el('button', 'xr-blossom__btn', 'Publish without the media file');
             skipBtn.type = 'button';
             foot.appendChild(skipBtn);
         }
 
         const goBtn = el('button', 'xr-blossom__btn xr-blossom__btn--primary',
             mode === 'publish'
-                ? 'Archive & publish'
+                ? 'Archive file & publish'
                 : (hasStreamable ? 'Archive selected' : 'Upload assets'));
         goBtn.type = 'button';
         foot.appendChild(goBtn);

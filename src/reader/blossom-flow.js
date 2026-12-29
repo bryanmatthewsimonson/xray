@@ -7,7 +7,7 @@
 //     before Publish) whenever `blossomArchiving` is enabled and a Blossom
 //     server is configured — zero modal nagging on text articles like Substack.
 //   - Large streamable video/audio binaries are ONLY offered (in the toolbar
-//     modal and pre-publish prompt) when the capture itself IS a primary
+//     modal and publish review) when the capture itself IS a primary
 //     video/audio capture (YouTube, TikTok, dedicated video hosts, direct
 //     media files, or explicitly declared video/podcast captures) — never on
 //     normal text articles that merely contain an embedded clip or audio player.
@@ -26,7 +26,8 @@ import {
 import { mediaKeyForUrl, youtubeVideoId } from '../shared/media-key.js';
 import { collectArticleImages } from '../shared/vision-notes.js';
 import { bytesToBase64 } from '../shared/vision-image.js';
-import { localBlockedByHealth } from '../shared/companion-status.js';
+import { localBlockReason } from '../shared/companion-status.js';
+import { confirmPublishWithoutMedia } from '../share/controls.js';
 import { cleanProviderError, providerPhrase, isFetchableMediaUrl, transcribeSourceUrl } from './transcribe-flow.js';
 import { openBlossomStartModal, openBlossomConfirmModal } from './blossom-modal.js';
 import { renderBlossomPlayer } from './blossom-player.js';
@@ -533,6 +534,8 @@ export function createReaderBlossomController({
     setTranscribeBanner = null,
     clearTranscribeBanner = null,
     onTranscribeAdopted = null,
+    openStartModal = openBlossomStartModal,
+    confirmWithoutMedia = confirmPublishWithoutMedia,
     toast,
     buttonEl
 }) {
@@ -589,7 +592,7 @@ export function createReaderBlossomController({
 
     const loadTranscribeInfo = async (art) => {
         const txCfg = await sendMsg({ type: 'xray:transcribe:config' });
-        let localBlocked = false;
+        let localBlocked = '';
         let envProviders = {};
         try {
             const probe = await Promise.race([
@@ -597,7 +600,7 @@ export function createReaderBlossomController({
                 new Promise((resolve) => setTimeout(() => resolve(null), 1500))
             ]);
             if (probe && probe.ok && probe.health) {
-                localBlocked = localBlockedByHealth(probe.health);
+                localBlocked = localBlockReason(probe.health);
                 envProviders = probe.health.providers || {};
             }
         } catch (_) { /* best-effort only */ }
@@ -675,7 +678,7 @@ export function createReaderBlossomController({
         return _autoArchivePromise;
     };
 
-    const executeArchive = async (choice) => {
+    const executeArchive = async (choice, { publishing = false } = {}) => {
         const st = getState();
         if (!st || !st.article) return { ok: false, error: 'No article loaded' };
         const {
@@ -753,7 +756,7 @@ export function createReaderBlossomController({
                     st.article.mediaArchive = upsertMediaArchiveEntry(st.article.mediaArchive, mediaRes.entry);
                 }
 
-                if (mediaRes && mediaRes.transcription && typeof adoptTranscript === 'function') {
+                if (alsoTranscribe && mediaRes && mediaRes.transcription && typeof adoptTranscript === 'function') {
                     try {
                         await adoptTranscript(mediaRes.transcription);
                         if (typeof onTranscribeAdopted === 'function') onTranscribeAdopted();
@@ -764,7 +767,7 @@ export function createReaderBlossomController({
                     } catch (err) {
                         toast(`Transcript ready, but could not auto-adopt: ${(err && err.message) || err}`, 'info', 7000);
                     }
-                } else if (mediaRes && mediaRes.transcriptionError) {
+                } else if (alsoTranscribe && mediaRes && mediaRes.transcriptionError) {
                     toast(`Combined transcription skipped: ${cleanProviderError(mediaRes.transcriptionError)}`, 'info', 7000);
                 }
 
@@ -773,8 +776,8 @@ export function createReaderBlossomController({
                         toast(adoptedTxSummary
                             ? `Upload cancelled (temp file cleaned up); transcript adopted${adoptedTxSummary.slice(2)}.`
                             : 'Blossom archive cancelled (temp file cleaned up).', 'info', 5000);
-                    } else {
-                        toast(`Blossom archive failed: ${mediaRes.error}`, 'error', 7000);
+                    } else if (!publishing) {
+                        toast(`Could not archive the media file. ${mediaRes.error}`, 'error', 7000);
                     }
                     if (adoptedTxSummary) await persistSessionArticle(chromeApi, st.id, st.article);
                     return mediaRes;
@@ -890,7 +893,7 @@ export function createReaderBlossomController({
             const hasStreamable = isBlossomArchivableArticle(art);
             const transcribeInfo = hasStreamable ? await loadTranscribeInfo(art) : null;
             const archive = art && Array.isArray(art.mediaArchive) ? art.mediaArchive.filter((e) => e && e.sha256) : [];
-            const choice = await openBlossomStartModal({
+            const choice = await openStartModal({
                 article: art,
                 servers: latest.servers,
                 defaultQuality: isAudioPrimaryCapture(art) ? 'audio' : latest.quality,
@@ -908,29 +911,33 @@ export function createReaderBlossomController({
         };
     };
 
-    /**
-     * Pre-publish hook:
-     *   1. Always finish auto-archiving any pending images / small page assets
-     *      silently (no modal!) when Blossom archiving is enabled.
-     *   2. ONLY prompt with the video/audio archive modal when this capture is
-     *      genuinely a primary video or audio capture (YouTube, TikTok, podcast,
-     *      direct media file) whose primary binary has not been archived yet.
-     */
-    const maybeArchiveBeforePublish = async () => {
+    // Offer an optional file download in the release review. Checking the
+    // configuration reads storage only, even when the companion is offline.
+    const publishMediaType = async () => {
+        const st = getState();
+        if (!st || st.readOnlyOpen || !isBlossomArchivableArticle(st.article)
+                || primaryMediaArchiveOf(st.article)) return null;
+        const cfg = await loadConfig();
+        if (!cfg.enabled || !cfg.servers.some(s => s && s.url && s.enabled !== false)) return null;
+        return isAudioPrimaryCapture(st.article) ? 'audio' : 'video';
+    };
+
+    const maybeArchiveBeforePublish = async ({ archiveMedia = false } = {}) => {
         const st = getState();
         if (!st || st.readOnlyOpen || !st.article) return true;
-        const cfg = await loadConfig();
-        const activeServers = cfg.servers.filter((s) => s && s.enabled !== false);
-        if (!cfg.enabled || activeServers.length === 0) return true;
 
-        // 1. Silently archive any remaining images / small media assets first.
+        // Captions and small assets go straight to Blossom. A missing video
+        // file is never a request to download it or regenerate a transcript.
         try { await autoArchiveSmallAssets(); } catch (_) { /* best-effort; never block publish */ }
+        if (!archiveMedia || !isBlossomArchivableArticle(st.article) || primaryMediaArchiveOf(st.article)) return true;
 
-        // 2. Prompt ONLY for genuine primary video/audio captures not yet archived.
-        if (!isBlossomArchivableArticle(st.article)) return true;
-        if (primaryMediaArchiveOf(st.article)) return true;
+        const cfg = await loadConfig();
+        const activeServers = cfg.servers.filter(s => s && s.url && s.enabled !== false);
+        if (!cfg.enabled || activeServers.length === 0) {
+            return confirmWithoutMedia('No Blossom server is enabled.');
+        }
 
-        const choice = await openBlossomStartModal({
+        const choice = await openStartModal({
             article: st.article,
             servers: activeServers,
             defaultQuality: isAudioPrimaryCapture(st.article) ? 'audio' : cfg.quality,
@@ -940,9 +947,10 @@ export function createReaderBlossomController({
         });
         if (!choice) return false;
         if (choice.action === 'skip') return true;
-        const res = await executeArchive(choice);
-        return !!res.ok;
+        const res = await executeArchive(choice, { publishing: true });
+        if (res.cancelled) return false;
+        return res.ok || confirmWithoutMedia(res.error);
     };
 
-    return { setup, maybeArchiveBeforePublish, refreshButtonLabel, renderPlayer, autoArchiveSmallAssets };
+    return { setup, publishMediaType, maybeArchiveBeforePublish, refreshButtonLabel, renderPlayer, autoArchiveSmallAssets };
 }

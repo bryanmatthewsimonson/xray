@@ -307,7 +307,10 @@ class ProviderRegistry(unittest.TestCase):
         from transcriber import config, providers
 
         self.assertIn("unknown provider", providers.validate_job("nope", False))
-        self.assertIsNone(providers.validate_job("local", False))
+        with mock.patch.object(providers, "local_available", return_value=True):
+            self.assertIsNone(providers.validate_job("local", False))
+        with mock.patch.object(providers, "local_available", return_value=False):
+            self.assertIn("--local", providers.validate_job("local", False))
         with mock.patch.object(config, "ASSEMBLYAI_API_KEY", ""):
             # Cloud + no key anywhere -> a 400-shaped message naming the fix.
             err = providers.validate_job("assemblyai", has_request_key=False)

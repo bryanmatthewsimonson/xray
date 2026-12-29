@@ -16,6 +16,8 @@ environment inside the child (inherited from the server process) —
 never from the spec, which is written to disk.
 """
 
+from importlib.util import find_spec
+
 from .. import config
 
 PROVIDERS = ("local", "assemblyai", "deepgram")
@@ -24,6 +26,11 @@ CLOUD_PROVIDERS = ("assemblyai", "deepgram")
 
 def is_cloud(name: str) -> bool:
     return name in CLOUD_PROVIDERS
+
+
+def local_available() -> bool:
+    """Check the optional extra without importing models or probing the GPU."""
+    return all(find_spec(name) is not None for name in ("whisperx", "torch", "torchaudio"))
 
 
 def key_ready(name: str) -> bool:
@@ -79,6 +86,12 @@ def validate_job(provider: str, has_request_key: bool) -> "str | None":
     if provider not in PROVIDERS:
         return (
             f"unknown provider {provider!r}; expected one of: {', '.join(PROVIDERS)}"
+        )
+    if provider == "local" and not local_available():
+        return (
+            "Local transcription is optional. Reinstall the X-Ray companion with --local "
+            "or run uv run --extra local xray-transcriber in manual mode. "
+            "Media archiving and cloud transcription work without it."
         )
     if provider in CLOUD_PROVIDERS and not has_request_key and not key_ready(provider):
         label = "AssemblyAI" if provider == "assemblyai" else "Deepgram"

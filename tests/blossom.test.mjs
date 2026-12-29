@@ -330,6 +330,37 @@ test('blossom-client enforces blossomArchiving flag, HEAD dedupe, probe, and dir
     await resetOverrides();
 });
 
+test('an offline media companion stops at the health check without blaming transcription', async () => {
+    const calls = [];
+    const res = await prepareMediaArchive('https://www.youtube.com/watch?v=abc123DEF45', {
+        port: 8765,
+        fetchFn: async url => { calls.push(url); throw new Error('offline'); }
+    });
+    assert.deepEqual(calls, ['http://127.0.0.1:8765/health']);
+    assert.equal(res.unreachable, true);
+    assert.match(res.error, /companion.*127\.0\.0\.1:8765/i);
+    assert.match(res.error, /on-demand startup/);
+    assert.doesNotMatch(res.error, /transcription service/i);
+});
+
+test('base companion accepts full video and explains the optional local install for combined local jobs', async () => {
+    const url = 'https://www.youtube.com/watch?v=abc123DEF45';
+    const posts = [];
+    const fetchFn = async (path, init) => {
+        if (path.endsWith('/health')) {
+            return Response.json({ media_archive: true, media_archive_v2: true, local_available: false });
+        }
+        posts.push(JSON.parse(init.body));
+        return Response.json({ job_id: 'media-1' });
+    };
+    const prep = await prepareMediaArchive(url, { quality: 'max', fetchFn });
+    assert.equal(prep.jobId, 'media-1');
+    const tx = await prepareMediaArchive(url, { alsoTranscribe: true, provider: 'local', fetchFn });
+    assert.equal(tx.ok, false);
+    assert.match(tx.error, /--local/);
+    assert.deepEqual(posts, [{ url, quality: 'max' }]);
+});
+
 test('transcriber-client gates prepareMediaArchive on /health media_archive capability', async () => {
     const oldCompanion = async (url) => ({
         ok: true,

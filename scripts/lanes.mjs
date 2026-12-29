@@ -55,6 +55,7 @@ export const LANES = Object.freeze([
             'src/shared/nostr-client.js',
             'src/shared/session-articles.js',
             'src/shared/transcriber-client.js',
+            'src/shared/native-companion.js',
             'src/shared/blossom-client.js',
             'src/shared/sponsorblock-client.js',
             'src/shared/direct-transcribe*.js',

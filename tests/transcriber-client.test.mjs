@@ -208,7 +208,11 @@ test("startTranscription: an unresolved 'ask' preference sends no engine (compan
     let body = null;
     const res = await startTranscription('https://y', {
         port: 8756,
-        fetchFn: async (_url, init) => { body = JSON.parse(init.body); return okJson({ job_id: 'j-4' }, 202); }
+        fetchFn: async (url, init) => {
+            if (url.endsWith('/health')) return okJson({ generic_urls: true });
+            body = JSON.parse(init.body);
+            return okJson({ job_id: 'j-4' }, 202);
+        }
     });
     assert.equal(res.ok, true);
     assert.ok(!('provider' in body), "unresolved 'ask' must not invent a choice");
@@ -492,12 +496,14 @@ test('startTranscription: a YouTube URL never pays the generic capability probe'
     assert.ok(!calls.some((u) => u.endsWith('/health')), 'no health probe for the YouTube path with no engine chosen');
 });
 
-test('startTranscription: an unreachable companion falls through to the normal error', async () => {
-    const fetchFn = async () => { throw new Error('ECONNREFUSED'); };
+test('startTranscription: a failed capability check stops before any submission', async () => {
+    const calls = [];
+    const fetchFn = async url => { calls.push(url); throw new Error('ECONNREFUSED'); };
     const out = await startTranscription('https://mormonstories.org/podcast/ep-1/', { port: 8756, fetchFn });
     assert.equal(out.ok, false);
     assert.equal(out.unreachable, true);
     assert.match(out.error, /not reachable/i);
+    assert.deepEqual(calls, ['http://127.0.0.1:8756/health']);
 });
 
 test('startTranscription: generic URL with stored engine is refused on old companion', async () => {
