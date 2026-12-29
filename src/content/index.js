@@ -13,7 +13,7 @@ import { installBufferListener, configureInterceptor } from '../shared/api-hook-
 import { loadFlags, isEnabled } from '../shared/metadata/feature-flags.js';
 import { recordSigningState } from './signing-state.js';
 import { bootOverlay, capturePage, overlayAddNote } from './overlay-boot.js';
-import { documentDoi } from '../shared/platforms/scholar-meta.js';
+import { documentIdentifiers } from '../shared/platforms/scholar-meta.js';
 
 async function init() {
     // Read preferences ONCE per tab (Storage.initialize() runs in the
@@ -192,8 +192,8 @@ if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage)
                     capturePage({ transcribe: true });
                     sendResponse({ ok: true });
                     break;
-                case 'xray:overlay:pageDoi':
-                    sendResponse({ ok: true, url: location.href, doi: documentDoi(document) });
+                case 'xray:overlay:pageIdentifiers':
+                    sendResponse({ ok: true, url: location.href, hints: documentIdentifiers(document) });
                     break;
                 case 'xray:overlay:addNote':
                     overlayAddNote();

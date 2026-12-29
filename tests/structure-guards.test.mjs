@@ -312,7 +312,7 @@ const HANDLERS_BACKGROUND = [
     'xray:overlay:incorporate', 'xray:overlay:note:save', 'xray:overlay:note:delete',
     'xray:overlay:openInSidePanel', 'xray:overlay:openReader', 'xray:overlay:syncCircle'
 ];
-const HANDLERS_CONTENT = ['xray:capture', 'xray:capture:transcribe', 'xray:overlay:addNote', 'xray:overlay:pageDoi', 'xray:getPubkey', 'xray:sign'];
+const HANDLERS_CONTENT = ['xray:capture', 'xray:capture:transcribe', 'xray:overlay:addNote', 'xray:overlay:pageIdentifiers', 'xray:getPubkey', 'xray:sign'];
 const FORWARD_PREFIX = 'xray:forward:';   // background/index.js:479 wildcard; ROAD_TO_1_0 K4 open, single sender options/index.js:1863
 const ORPHAN_HANDLERS = ['xray:scholar:crossref'];   // background/index.js:1207 — no send site (crossref.js:10 says "see the wiring notes")
 // Trailing [.:-] trimmed, like the census. Non-message classes: storage keys/prefixes, menu ids, the KDF domain, the command id.

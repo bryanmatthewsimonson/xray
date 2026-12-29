@@ -596,32 +596,38 @@ export function renderCardsView(items, opts = {}) {
     return body || '<div class="xr-ov-banner">No matching notes found.</div>';
 }
 
-// DOI matches describe other records. Never attach their notes to this text.
-function renderDoiEditions(opts) {
-    const doi = opts.pageContext?.doi;
-    if (!doi || !opts.networkEnabled || opts.ring === 'mine') return '';
-    const search = doi.search?.ring === opts.ring ? doi.search : null;
-    const button = (ring, label) => '<button type="button" class="xr-ov-btn" data-xr-ov-action="check-doi"'
-        + ' data-ring="' + ring + '"' + (doi.search?.busy ? ' disabled' : '') + '>' + label + '</button>';
+// Matching identifiers do not attach another edition's notes to this text.
+function renderEditions(opts) {
+    if (!opts.networkEnabled || opts.ring === 'mine') return '';
+    return list(opts.pageContext?.editionGroups).map((group, index) => renderEditionGroup(opts, group, index)).join('');
+}
+
+function renderEditionGroup(opts, group, index) {
+    const search = group.search?.ring === opts.ring ? group.search : null;
+    const button = (ring, label) => '<button type="button" class="xr-ov-btn" data-xr-ov-action="check-edition" data-group="' + index + '"'
+        + ' data-ring="' + ring + '"' + (group.search?.busy ? ' disabled' : '') + '>' + label + '</button>';
     const rows = (entries, scope) => list(entries).map(e => {
         const href = safeHref(e.url);
         if (!href) return '';
         return '<li><a class="xr-ov-link" target="_blank" rel="noopener noreferrer" href="' + esc(href) + '">'
             + esc(e.title || href) + ' ↗</a><br><span class="xr-ov-muted">' + esc(new URL(href).host)
             + ' · ' + scope + ' · <span title="' + esc(e.pubkey) + '">' + esc(e.pubkey.slice(0, 12)) + '…</span>'
+            + (e.version ? ' · arXiv v' + esc(e.version) : '')
             + (e.hash ? ' · <span title="' + esc(e.hash) + '">Text ' + esc(e.hash.slice(0, 10)) + '…</span>' : '')
             + '</span></li>';
     }).join('');
-    const local = rows(doi.editions, 'Circle');
-    const seen = new Set(doi.editions.map(e => e.id).filter(Boolean));
+    const local = rows(group.editions, 'Circle');
+    const seen = new Set(group.editions.map(e => e.id).filter(Boolean));
     const additional = list(search?.editions).filter(e => !seen.has(e.id));
     const remote = rows(additional, RING_LABELS[opts.ring]);
-    const status = search?.busy ? 'Checking DOI…' : search?.error ? search.error
+    const status = search?.busy ? 'Checking ' + group.label + '…' : search?.error ? search.error
         : search && !remote ? 'No other editions returned by responding relays.' : '';
-    return '<section class="xr-ov-banner" style="overflow-wrap:anywhere"><strong>Related editions</strong>'
-        + '<div>' + esc(doi.key) + '</div><p>These sources share a DOI. Text and annotations may differ.</p>'
+    return '<section class="xr-ov-banner" style="overflow-wrap:anywhere"><strong>Related editions · ' + esc(group.label) + '</strong>'
+        + '<div style="white-space:pre-wrap"><bdi>' + esc(group.key) + '</bdi></div>'
+        + (group.version ? '<div>This page · arXiv v' + esc(group.version) + '</div>' : '')
+        + '<p>Text and annotations may differ between sources.</p>'
         + (local ? '<ul>' + local + '</ul>' : '')
-        + '<p>Search relays using this DOI. Relays can see which paper you’re checking.</p>'
+        + '<p>Relays will see the full ' + esc(group.label) + ' shown above when you search.</p>'
         + (opts.absence?.hasFollows ? button('network', 'Check people I follow') + ' ' : '')
         + button('everyone', 'Check all authors')
         + '<div role="status">' + esc(status) + (search?.failed ? ' Some relays didn’t answer.' : '') + '</div>'
@@ -685,7 +691,7 @@ export function renderList(items, opts = {}) {
     else main = corpusHtml + chipHtml + cardsHtml;
 
     return renderScopeRings(opts)
-        + renderDoiEditions(opts)
+        + renderEditions(opts)
         + renderStealthEditBanner(opts.stealthEdit, opts.liveTextSample)
         + renderAbsenceBanner(opts)
         + tabsHtml

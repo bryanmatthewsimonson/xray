@@ -44,7 +44,39 @@ export function documentDoi(doc) {
 // the earliest pattern demanded eight and never matched a pre-2007
 // paper's URL; subject classes are 2–12 letters and may themselves be
 // hyphenated, so a two-letter class assumption missed mes-hall etc.).
-const ARXIV_ABS_RE = /arxiv\.org\/(?:abs|pdf)\/((?:[a-z-]+(?:\.[a-z-]{2,12})?\/\d{7})|\d{4}\.\d{4,5})(v\d+)?/i;
+const ARXIV_ID = /^(?:arxiv:)?((?:[a-z][a-z-]*(?:\.[a-z-]{2,12})?\/\d{2}(?:0[1-9]|1[0-2])\d{3})|\d{2}(?:0[1-9]|1[0-2])\.\d{4,5})(?:v([1-9]\d{0,5}))?$/i;
+
+// A bare identifier can coexist with one explicit revision. Two different
+// revisions on the same record are ambiguous, even when the paper agrees.
+export function arxivIdentity(values) {
+    let id, version;
+    for (const value of values) {
+        if (value === undefined) continue;
+        const match = typeof value === 'string' && value.length <= 96 && ARXIV_ID.exec(value);
+        if (!match || (id && id.toLowerCase() !== match[1].toLowerCase())
+            || (version && match[2] && version !== Number(match[2]))) return null;
+        id ||= match[1];
+        if (match[2]) version = Number(match[2]);
+    }
+    return id ? { id, version, key: 'arxiv:' + id.toLowerCase() } : undefined;
+}
+
+export function arxivUrlId(url) {
+    let u;
+    try { u = new URL(url); } catch { return undefined; }
+    if (!/^https?:$/.test(u.protocol) || u.username || u.password) return undefined;
+    const paper = /^(?:(?:www|export)\.)?arxiv\.org$/.test(u.hostname);
+    const rendition = ['ar5iv.labs.arxiv.org', 'ar5iv.org'].includes(u.hostname);
+    const path = /^\/(abs|pdf|html)\/(.+?)\/?$/.exec(u.pathname);
+    if (!path || !(paper || (rendition && path[1] === 'html'))) return undefined;
+    return path[1] === 'pdf' ? path[2].replace(/\.pdf$/i, '') : path[2];
+}
+
+export function documentIdentifiers(doc) {
+    const paper = arxivIdentity(metaContents(doc, 'citation_arxiv_id'));
+    const arxiv = paper ? paper.key + (paper.version ? 'v' + paper.version : '') : paper;
+    return { doi: documentDoi(doc), arxiv };
+}
 
 function metaContent(doc, names) {
     const metas = doc.querySelectorAll ? doc.querySelectorAll('meta') : [];
@@ -98,15 +130,10 @@ export function extractScholarlyMeta(doc, url = '') {
     );
     if (doi) out.doi = doi;
 
-    const arxivMeta = metaContent(doc, ['citation_arxiv_id']);
-    const arxivFromUrl = ARXIV_ABS_RE.exec(String(url || ''));
-    if (arxivMeta) {
-        out.arxiv_id = arxivMeta.replace(/v\d+$/, '');
-        const v = /v(\d+)$/.exec(arxivMeta);
-        if (v) out.arxiv_version = Number(v[1]);
-    } else if (arxivFromUrl) {
-        out.arxiv_id = arxivFromUrl[1].replace(/\.pdf$/i, '');
-        if (arxivFromUrl[2]) out.arxiv_version = Number(arxivFromUrl[2].slice(1));
+    const paper = arxivIdentity([...metaContents(doc, 'citation_arxiv_id'), arxivUrlId(url)]);
+    if (paper) {
+        out.arxiv_id = paper.id;
+        if (paper.version) out.arxiv_version = paper.version;
     }
 
     const journal = metaContent(doc, ['citation_journal_title', 'prism.publicationname']);

@@ -985,8 +985,8 @@ test('PR #2b P0/P1 (B1 + B4 + outage + sender-auth): Tier 2 lookup blocks unsafe
 
 const doiKey = 'doi:10.1234/example';
 const doiCard = { type: 'xray:overlay:card', url: PAGE_URL };
-const doiLookup = { type: 'xray:overlay:lookup', url: PAGE_URL, doiHint: doiKey };
-const doiPull = { type: 'xray:overlay:pull', url: PAGE_URL, doi: doiKey, ring: 'network' };
+const doiLookup = { type: 'xray:overlay:lookup', url: PAGE_URL, hints: { doi: doiKey } };
+const doiPull = { type: 'xray:overlay:pull', url: PAGE_URL, editionKey: doiKey, ring: 'network' };
 const edition = (pubkey, key = doiKey) => ({
     kind: 30023, id: pubkey, pubkey, content: 'Different text', created_at: 12,
     tags: [['r', OTHER_URL], ['d', 'another-source'], ['i', key], ['title', 'Another edition'], ['x', 'd'.repeat(64)]]
@@ -995,20 +995,20 @@ const edition = (pubkey, key = doiKey) => ({
 test('DOI discovery is local by default and related hashes never seed passage or archive joins', async () => {
     const calls = [];
     const io = makeMockIo({ queryRelays: async f => { calls.push(f); return { events: [], relaysAnswered: 1 }; } });
-    io.readDoi = async () => doiKey;
-    io.circle.queryForDoi = async key => {
+    io.readPageHints = async () => ({ doi: doiKey });
+    io.circle.queryForEdition = async key => {
         assert.equal(key, doiKey);
         return [edition(PK_ALICE), edition(PK_STRANGER)];
     };
     const lookup = await handleOverlayMessage(doiLookup, contentSender(), io);
-    assert.equal(lookup.summary.doiEditions, 1);
+    assert.equal(lookup.summary.hasRelatedEditions, true);
     assert.deepEqual(lookup.items, []);
     for (const privateValue of [doiKey, PK_ALICE, OTHER_URL, 'Another edition', 'Different text']) {
         assert.ok(!JSON.stringify(lookup).includes(privateValue));
     }
     const card = await handleOverlayMessage(doiCard, cardSender(), io);
-    assert.deepEqual(card.pageContext.doi.editions.map(e => e.url), [OTHER_URL]);
-    assert.equal(card.pageContext.doi.key, doiKey);
+    assert.deepEqual(card.pageContext.editionGroups[0].editions.map(e => e.url), [OTHER_URL]);
+    assert.equal(card.pageContext.editionGroups[0].key, doiKey);
     assert.ok(!card.stealthEdit?.snapshotHash);
     assert.deepEqual(card.allItems, []);
     assert.deepEqual(calls, []);
@@ -1057,11 +1057,68 @@ test('site data, stale tabs, disabled settings and conflicting identifiers canno
         assert.equal((await handleOverlayMessage(doiPull, cardSender(), makeMockIo({ article, queryRelays, ...overrides }))).ok, false);
     }
     for (const doi of ['doi:10.1234/other', '', ['x'], 'doi:10.1234/example?secret']) {
-        assert.equal((await handleOverlayMessage({ ...doiPull, doi }, cardSender(), io)).ok, false);
+        assert.equal((await handleOverlayMessage({ ...doiPull, editionKey: doi }, cardSender(), io)).ok, false);
     }
-    io.readDoi = async () => 'doi:10.1234/conflict';
-    await handleOverlayMessage({ ...doiLookup, doiHint: 'doi:10.1234/conflict' }, contentSender(), io);
-    assert.equal((await handleOverlayMessage(doiCard, cardSender(), io)).pageContext.doi, undefined);
+    io.readPageHints = async () => ({ doi: 'doi:10.1234/conflict' });
+    await handleOverlayMessage({ ...doiLookup, hints: { doi: 'doi:10.1234/conflict' } }, contentSender(), io);
+    assert.equal((await handleOverlayMessage(doiCard, cardSender(), io)).pageContext.editionGroups, undefined);
     assert.equal((await handleOverlayMessage(doiPull, cardSender(), io)).ok, false);
     assert.deepEqual(calls, []);
+});
+
+test('a saved episode GUID stays local until clicked, then uses one exact author-scoped filter', async () => {
+    const guid = 'Vendor:Ep-A', key = 'podcast:item:guid:' + guid;
+    const article = { url: PAGE_URL, podcast: { feed_guid: 'Show-A', episode_guid: guid } };
+    const calls = [];
+    const io = makeMockIo({ article, queryRelays: async f => {
+        calls.push(f);
+        return { relaysAnswered: 1, events: [edition(PK_ALICE, key), edition(PK_STRANGER, key)] };
+    } });
+    io.circle.queryForEdition = async k => [edition(PK_ALICE, k), edition(PK_STRANGER, k)];
+    const lookup = await handleOverlayMessage({ type: doiLookup.type, url: PAGE_URL }, contentSender(), io);
+    assert.equal(lookup.summary.hasRelatedEditions, true);
+    assert.deepEqual(lookup.items, []);
+    for (const value of [guid, 'Show-A', PK_ALICE, OTHER_URL]) assert.ok(!JSON.stringify(lookup).includes(value));
+    const card = await handleOverlayMessage(doiCard, cardSender(), io);
+    assert.deepEqual(card.pageContext.editionGroups[0].editions.map(e => e.pubkey), [PK_ALICE]);
+    assert.deepEqual(card.allItems, []);
+    const pull = { ...doiPull, editionKey: key };
+    for (const editionKey of ['podcast:guid:show-a', key.toLowerCase(), '', null]) {
+        assert.equal((await handleOverlayMessage({ ...pull, editionKey }, cardSender(), io)).ok, false);
+    }
+    assert.deepEqual(calls, []);
+    const result = await handleOverlayMessage(pull, cardSender(), io);
+    assert.deepEqual(result.editions.map(e => e.pubkey), [PK_ALICE]);
+    article.podcast.episode_guid = 'Changed';
+    assert.equal((await handleOverlayMessage(pull, cardSender(), io)).ok, false);
+    assert.deepEqual(calls, [{ kinds: [30023], '#i': [key], authors: [PK_ALICE], limit: 50 }]);
+});
+
+test('DOI plus arXiv counts a shared record once and pulls only the selected key from a current tab', async () => {
+    const key = 'arxiv:2406.01234';
+    const both = edition(PK_ALICE, key);
+    both.tags.push(['arxiv', '2406.01234v1'], ['i', doiKey]);
+    const legacy = edition(PK_STRANGER, doiKey);
+    legacy.tags.push(['arxiv', '2406.01234v2']);
+    const calls = [];
+    const io = makeMockIo({ queryRelays: async f => {
+        calls.push(f);
+        return { relaysAnswered: 1, events: [both, legacy] };
+    } });
+    io.circle.queryForEdition = async () => [both];
+    io.readPageHints = async () => ({ doi: doiKey, arxiv: key + 'v3' });
+    const card = await handleOverlayMessage(doiCard, sidepanelSender(), io);
+    assert.equal(card.counts.pageContextCount, 1);
+    assert.deepEqual(card.pageContext.editionGroups.map(g => g.key), [doiKey, key]);
+    assert.equal(card.pageContext.editionGroups[1].editions[0].version, 1);
+    assert.deepEqual(calls, []);
+    const pull = { ...doiPull, editionKey: key, ring: 'everyone' };
+    const result = await handleOverlayMessage(pull, sidepanelSender(), io);
+    assert.deepEqual(result.editions.map(e => e.version), [1]);
+    for (const hints of [null, {}, { arxiv: '2406.00111' }]) {
+        io.readPageHints = async () => hints;
+        assert.equal((await handleOverlayMessage(pull, sidepanelSender(), io)).ok, false);
+    }
+    assert.deepEqual(calls, [{ kinds: [30023], '#i': [key], limit: 50 }]);
+    assert.deepEqual(io._state.upsertedCircle, []);
 });

@@ -709,7 +709,7 @@ test('PR #517 Round 4 regressions (F1-F4): combined/multi-directive fragments, u
 });
 
 test('PR #2b P0/P1 (B4 + v2 rebuild + B2 + B5): v1->v2 upgrade with open v1 handle preserves profiles, offline/partial first sync keeps cursor at 0, and Circle isolates conflicting r/i & outbound citations', async () => {
-    assert.equal(CONTEXT_INDEX_DB_VERSION, 3);
+    assert.equal(CONTEXT_INDEX_DB_VERSION, 4);
     _resetCircleIndexForTests();
 
     // 1. Delete DB and seed a populated v1 database while keeping a live v1 handle open

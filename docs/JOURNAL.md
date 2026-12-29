@@ -36,6 +36,7 @@ the entry's heading anchor in its monthly file.
 
 ## 2026-12
 
+- **2026-12-28** — [Find related podcast episodes and arXiv revisions](journal/2026-12.md#2026-12-28--find-related-podcast-episodes-and-arxiv-revisions) · discovery, overlay, privacy, wire
 - **2026-12-28** — [Find related editions by DOI](journal/2026-12.md#2026-12-28--find-related-editions-by-doi) · discovery, overlay, privacy
 - **2026-12-28** — [Case Trash and recovery](journal/2026-12.md#2026-12-28--case-trash-and-recovery) · implementation, cases, library, sidepanel
 - **2026-12-23** — [Research Library, claim comparison and case briefs](journal/2026-12.md#2026-12-23--research-library-claim-comparison-and-case-briefs) · implementation, library, reader, claims, cases, research
