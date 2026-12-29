@@ -21,6 +21,7 @@
 // Phase 1 (real crypto) and Phase 2 (capture parity) add more shared
 // imports. Phase 3+ moves query subscriptions here alongside publish.
 
+import { requirePublicSharing } from '../shared/sharing-profile.js';
 import { Utils } from '../shared/utils.js';
 import { Storage } from '../shared/storage.js';
 import { NostrClient } from '../shared/nostr-client.js';
@@ -380,7 +381,12 @@ async function sniffPdfUrl(url) {
 }
 
 function onLifecycleBoot() { Storage.initialize().catch((err) => Utils.error('Storage.initialize failed:', err)); registerContextMenus(); }
-chrome.runtime.onInstalled.addListener(onLifecycleBoot);
+chrome.runtime.onInstalled.addListener(({ reason }) => {
+    onLifecycleBoot();
+    if (reason === 'install') {
+        chrome.tabs.create({ url: chrome.runtime.getURL('src/options/options.html#setup') });
+    }
+});
 chrome.runtime.onStartup?.addListener(onLifecycleBoot);
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
@@ -1327,7 +1333,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             sendResponse({ ok: false, error: 'no relays configured' });
             return false;
         }
-        NostrClient.publishToRelays(relays, event)
+        // Includes replay and rebroadcast, which skip the normal signing gate.
+        requirePublicSharing().then(() => NostrClient.publishToRelays(relays, event))
             .then((results) => sendResponse({ ok: true, results }))
             .catch((err) => sendResponse({ ok: false, error: err && err.message }));
         return true; // async
@@ -1744,6 +1751,7 @@ function tablessSignError(err) {
 }
 
 async function handleCapturePublish(id, unsignedEvent, { ledger = null, articleUrl = null, reviewed } = {}) {
+    await requirePublicSharing();
     // 1. Pull the source-tab id from the session-storage record the
     //    capture saved. That's where the content script + NIP-07 bridge
     //    live — and it is the ONLY thing this path reads from the

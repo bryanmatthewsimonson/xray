@@ -321,6 +321,7 @@ const NON_MESSAGE_LITERALS = [
     'xray:audit:draft',                  // local prefix — shared/audit/corpus-audit.js:24 (dup. reader/index.js:4384)
     'xray:diagnostics',                  // shared/diagnostics.js:25; backup.js:121,125
     'xray:flags',                        // shared/metadata/feature-flags.js:11,21 + readers
+    'xray:sharing-profile',              // Setup profile kept separate from synced flags
     'xray:lensread',                     // session prefix — shared/lens-engine.js:339
     'xray:llm:key', 'xray:llm:openai_key', 'xray:llm:gemini_key',
     'xray:llm:model', 'xray:llm:suggest_kinds',   // shared/llm-prompts.js

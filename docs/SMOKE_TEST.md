@@ -108,11 +108,17 @@ npm test                # must exit 0 — a hardcoded count here rots silently
 
 ### Test prereqs
 
+Run `npm run smoke:setup` for a disposable install check. For manual
+publishing tests use a dedicated test profile. In Setup choose Research
+& Publish and Custom (Advanced) so the individual controls are available.
+For the disabled header rules, capture a captioned YouTube video, open
+its transcript and confirm the text matches the video.
+
 Have these set up in the test browser:
 
 - A signing identity. Pick one method up front to drive the smoke
   test from a known-good baseline:
-  - **Local** (default) — Settings → Signing → **Generate new key**.
+  - **Local** (default) — Settings → Signing → **New identity…** → enter a label → **Generate & switch**.
     No external dependency. Fastest path for first-time setup.
   - **NIP-07** — install [nos2x](https://github.com/fiatjaf/nos2x)
     or [Alby](https://getalby.com/) with at least one identity, then
@@ -1211,8 +1217,8 @@ Plain prose round-trips cleanly and will pass against the bug.
 
 | # | Test | Pass criteria |
 |---|---|---|
-| S.1 | Fresh profile → first time opening Settings → Signing tab | ✅ first-run banner asks the user to pick a method |
-| S.2 | Pick **Local** → Generate new key → **Save** | ✅ npub appears in the Active method line at the top of the tab |
+| S.1 | Fresh install → Setup opens with Read & Verify selected → Signing tab | ✅ first-run banner asks the user to pick a method |
+| S.2 | Pick **Local** → **New identity…** → enter a label → **Generate & switch** → **Save** | ✅ npub appears in the Active method line at the top of the tab |
 | S.3 | Switch to **NIP-07** (with nos2x or Alby installed) → Save | ✅ Active method line shows "NIP-07"; on a tabbed reload the init log says `NIP-07 extension detected` |
 | S.4 | Switch to **NSecBunker** with a running bunker URL → click **Test connection** | ✅ "Connected." status; Active method line shows "Bunker" |
 | S.5 | With **Local** active, capture and publish an article | ✅ no signer-extension prompt; published event's `pubkey` matches the local npub |

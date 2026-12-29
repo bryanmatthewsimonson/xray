@@ -263,18 +263,21 @@ whether it is running and what to do when it isn't.
 
 ## First-run setup
 
-X-Ray defaults to local signing but doesn't generate a key for you
-silently. The first time you open the Settings page (or click the
-toolbar icon on a non-injectable page), the **Signing** tab shows a
-welcome banner asking you to pick a method:
+A new install opens **Settings → Setup**. Updates keep existing settings.
 
-- **Local** (recommended) → click **Generate new key**, or **Import
-  nsec…** to bring an existing key over.
-- **NIP-07** → install nos2x / Alby first, then pick this option.
-- **NSecBunker** → enter the bunker URL, click **Test connection**.
+- **Read & Verify** is selected first. Choose **Use Reader mode** for
+  highlights and local page matching. No signing key is needed. Paste a
+  trusted Follow Pack and choose **Follow & sync** to see those authors’
+  work. **Check network** sends the page address to relays on request.
+- **Research & Publish** starts with **Private Local / Cloud Vault Only**.
+  Capture pages with the toolbar button and organize them in Research
+  Library. To publish, choose **Share Research Publicly** or **Custom
+  (Advanced)** and save. [Review the disclosure scope](docs/USER_GUIDE.md#21-install-and-load)
+  before enabling a public profile.
 
-Until you pick, capturing opens the **Settings → Signing** tab with a
-"Set up signing" prompt instead of the reader.
+For local signing, open **Settings → Signing → New identity…**, enter a
+label and choose **Generate & switch**. You can also use **Import nsec…**,
+NIP-07 or NSecBunker. You can capture and read without a signing key.
 
 ## Usage
 
@@ -304,15 +307,16 @@ Open via the toolbar icon's right-click → **Settings…**, the reader's
 header, or `chrome://extensions` → X-Ray → **Details** →
 **Extension options**.
 
-The Options page is the single home for configuration. Tabs:
+Settings has four tabs.
 
+- **Setup** — choose Reader or Investigator and set the sharing profile.
 - **Relays** — per-relay rows (URL, read, write, enabled). Disabled
   relays are skipped entirely; the reader's publish-time picker shows
   only enabled+writable relays. The structured shape is persisted as
   `preferences.relays`; `preferences.default_relays` (URL list) is
   auto-synced for back-compat.
 - **Signing** — choose Local / NIP-07 / NSecBunker. Local panel:
-  Generate / Import nsec / Show nsec / Reset. NIP-07 panel: detection
+  New identity… / Import nsec… / Show nsec… / Restore entity keys. NIP-07 panel: detection
   status. NSecBunker panel: URL + Test connection. An always-visible
   *Active method* line shows the chosen method and current npub.
 - **Advanced** — a **Reader** group (archive banner sensitivity) and a
@@ -336,8 +340,7 @@ runtime assets (cmaps / standard fonts / wasm) into `dist/`.
 ├── manifest.json                  MV3 manifest (Chrome + Firefox)
 ├── icons/                         16 / 48 / 128 px
 ├── rules/
-│   └── csp-strip.json             declarativeNetRequest: strip CSP so the
-│                                  YouTube /api/timedtext fetch succeeds
+│   └── csp-strip.json             disabled YouTube-only header rules
 ├── esbuild.config.mjs             bundle entry points → dist/
 ├── src/
 │   ├── background/index.js        SW: context menus, action click,
@@ -399,7 +402,8 @@ runtime assets (cmaps / standard fonts / wasm) into `dist/`.
   main world.
 - `contextMenus` — shortcuts on the toolbar icon's right-click menu.
 - `sidePanel` — entity-browser side panel.
-- `declarativeNetRequest` — strip CSP for the YouTube transcript fetch.
+- `declarativeNetRequest` — the legacy YouTube header rules are disabled.
+  X-Ray leaves page CSP in place.
 - `<all_urls>` host permission — read the current page, query NOSTR
   relays over WebSocket, fetch titles for related-link submissions, and
   batch-import a pasted URL list.

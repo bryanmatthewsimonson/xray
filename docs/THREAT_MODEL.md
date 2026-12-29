@@ -7,7 +7,7 @@ Standard 1).
 service, and the data they hold.
 
 X-Ray holds NOSTR private keys in browser storage, injects scripts into
-the MAIN world of every page, strips CSP via `declarativeNetRequest`,
+the MAIN world of every page,
 hooks `fetch`/XHR on hostile platforms, and ships prompts and audio to
 cloud providers — on behalf of an operator running adversarial
 casework. This document says what is worth stealing, which boundaries
@@ -81,6 +81,7 @@ installed. Both already hold the assets.
 | B17 | **extension SW → NOSTR relays (overlay context discovery: Tier 0 Circle Sync, Tier 1 explicit pull, Tier 2 opt-in live discovery)** | Tier 0: `authors`-axis filter for followed investigators only (zero visited URLs sent); Tier 1: user-clicked per-page two-hop URL + graph-join filters (`#r`, `#i`, `#x`, `#a`, `#d`, `kind: 0`); Tier 2: automatic public-HTTPS URL lookup when opted in | Default-off behind `networkOverlay` (Tiers 0–1) and `liveUrlDiscovery` (Tier 2, default `false`). Tier 0 (`shared/context/circle-index.js`) downloads events strictly by `authors` (followed Circle + NIP-65 outbox relays via `widenRelays`) into local derived IndexedDB `xray-context-index` (excluded from backups; wiped on reset/erase), so passive browsing leaks ZERO browsing history to relays. Tier 1 (`shared/context/relay-pull.js`) fires only on explicit user click inside the authenticated overlay card/drawer. Tier 2 additionally passes `isSafeForLiveDiscovery` before any relay query: public `https://` only, refuses embedded credentials, non-global/LAN/loopback/link-local hosts, `.local`/`.internal` TLDs, default sensitive-site blocklist (banks, webmail, auth/admin hosts), and user-configured domain blocklist. All pulled events pass standard BIP-340 verification at `nostr-client.js` (B5) and remain outside the local corpus until explicit human acceptance across the Membrane (`incorporation.js`, R-015). |
 | B18 | **Reader or entity side panel → Wikidata** | Entity name and subsequent edits during an explicit search. The service also sees the request IP. | The [picker](../src/shared/identity/wikidata-picker.js) sends a bounded query to the fixed [Wikibase search API](https://www.mediawiki.org/wiki/Wikibase/API) with an [application identifier](https://www.mediawiki.org/wiki/API:Etiquette). It omits credentials and referrer, rejects redirects, and sends no article URL, additional context or keys. Results are text only. It validates QIDs, builds links locally and caches up to 32 searches in page memory for 15 minutes. Closing the page discards the cache. |
 | B19 | **Extension → clipboard → Web Lens host and public relays** | Source URL or public coordinate. The viewer operator and read relays see the request and client IP. | The user selects an HTTPS viewer. Source sharing strips fragments and rejects private hosts and common credential parameters. Sharing never embeds signing material, relay configuration or drafts. New publications require an explicit review and relay confirmation before automatic copy. The viewer accepts only supported routes, ignores relay hints, bounds untrusted frames and checks filter, ID and signature. It separates audits. Its Markdown renderer escapes embedded HTML, suppresses image loads and limits links to public HTTPS sources or generated member article paths. Trust the serving host to deliver the reviewed code. |
+| B20 | **Settings → local profile → public publish gate** | Local mode choice, disclosure flags and optional Follow Pack input | Setup writes the profile and flags together. The profile stays outside Vault settings sync. Reader and Private stop the public outbox and relay rebroadcasts. Cloud Vault has its own encrypted transport. Changing profiles cannot recall in-flight or published data. The Reader uses the same optional families for review and publication. |
 
 **Development and CI surfaces (2026-09-07).** The `browser-smoke` CI
 job (`.github/workflows/ci.yml`, `tools/smoke/`) runs the built
@@ -168,11 +169,10 @@ accepted with its consequence stated.
   tab, serving a surface removed in 2026-06. It is the single hole that
   makes "exactly one handler in exactly one context" unenforceable.
   *Scheduled for replacement with a typed message, T3 kill list.*
-- **G3 — CSP is stripped globally.** `rules/csp-strip.json` rule 1
-  removes `Content-Security-Policy` on **every page on every site**,
-  while three documents describe it as YouTube-scoped. Whether it is
-  still needed at all must be re-derived empirically before it is
-  scoped or retired — not argued. *Scheduled, T2.*
+- **G3 — global CSP removal addressed.** The manifest disables the
+  legacy header ruleset. Even if enabled, the response-header rule in
+  `rules/csp-strip.json` is limited to youtube.com. Verify transcript
+  capture on live YouTube before retiring the permission.
 - **G4 — full backups contain the operator's `nsec` in cleartext.** A
   recorded, deliberate decision (a recovery artifact that omits your
   identity is not a recovery artifact), but it means the routine
@@ -285,3 +285,4 @@ accepted with its consequence stated.
 | 2026-12-28 | B16 and B17 extend the same boundary to arXiv and podcast episodes. Circle v4 indexes the three identifiers offline. The page summary exposes availability and match booleans alongside aggregate counts. Only a saved capture supplies an episode GUID. Each explicit search discloses one visible key, including the full case-sensitive GUID even if it is a URL. A paper search sends the base arXiv ID without the revision. Stale tabs and conflicting declarations cannot authorize that search. |
 | 2026-12-28 | B18 covers optional Wikidata search. Publishing a linked subject discloses its QID. A separate manual lookup sends that ID to enabled read relays. Under B5 a signed match is still an untrusted assertion. The panel checks the ID, type and subject key and shows who signed the record. Including a key discloses its association with the local set in the feed query. The choice stays in the view and creates no alias or adoption. |
 | 2026-12-28 | B19 covers the standalone Web Lens and extension share actions. A signature authenticates the record's signer. External source and media destinations are untrusted. Following a link can disclose the reader's interest. The viewer never signs or sends publication events. Browser checks use synthetic relay traffic. |
+| 2026-12-28 | Setup presets and Reader onboarding use B17 and B20. No identity or relay is required to select Reader. Header rules disabled and CSP rule scoped under G3. |

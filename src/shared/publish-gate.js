@@ -40,6 +40,7 @@
 // NostrClient.publishToRelays or sends xray:relay:publish /
 // xray:capture:publish.
 
+import { requirePublicSharing } from './sharing-profile.js';
 import { Utils } from './utils.js';
 import { loadFlags, isEnabled } from './metadata/feature-flags.js';
 import { recordSigned, recordFlushAttempt, recordPublished } from './event-journal.js';
@@ -98,6 +99,8 @@ export async function gatePublish({
     if (typeof publish !== 'function') {
         throw new Error('publish-gate: an injected publish(relays, signedEvent) transport is required');
     }
+    // Refuse before journaling. A private attempt must never enter the outbox.
+    await requirePublicSharing();
     await loadFlags();
     if (isEnabled('storeFirstPublish')) {
         // Store-first (§3.2): sign → journal ('pending') → inline

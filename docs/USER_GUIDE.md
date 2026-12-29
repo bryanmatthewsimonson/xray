@@ -102,6 +102,39 @@ Everything in this guide works with the extension alone, with one
 exception: transcribing audio needs a companion service you run
 yourself — see [2.7](#27-the-transcription-companion-optional).
 
+#### Choose a mode
+
+On a fresh install, **Settings → Setup** opens with **Read & Verify**
+selected. Nothing changes until you save. Existing installs can open
+Setup at any time. The **User guide** button in Settings opens this guide.
+
+Choose **Use Reader mode** to turn on highlights and Circle Sync without
+a signing key. Reload any articles already open. Paste a Follow Pack
+from a source you trust and choose **Follow & sync**. You can paste the
+keys from Web Lens, one researcher per line, or a NIP-51 follow set
+(kind 30000 JSON). The pack adds to existing follows. Relays see which
+authors you request. Page matching runs locally. Automatic page lookup
+is off. **Check network** sends the current page address to relays.
+
+For casework, select **Research & Publish**, choose a profile and click
+**Save sharing profile**. The toolbar captures an article without signing.
+Use Research Library to organize it. The Signing, Relays and Advanced tabs
+cover identity, Vault and optional tools such as AI, Jev and the companion.
+
+| Profile | What changes |
+|---|---|
+| **Private Local / Cloud Vault Only** | Blocks public releases and rebroadcasts, as does Reader mode. Encrypted Cloud Vault sync remains a separate choice. |
+| **Share Research Publicly** | Allows core releases and enables assessments, claim links, forensic findings, verdicts, integrity findings, labels, entity profiles, mentions and account links. Disables public audit, extraction and follow-list switches. |
+| **Custom (Advanced)** | Allows core releases and keeps current switches. Adjust the optional families in Advanced and save there. Follow-list publication has a separate consent prompt. |
+
+Saving a profile publishes nothing. Core releases include full articles,
+claims, entity records and case briefs. Check the Reader or case brief
+release sheet for the scope, signing key and destinations. Some later
+batches depend on earlier results. Anyone with relay access can retain
+copies. Changing profiles cannot retract them. Private sharing does not
+disable separate AI, media, lookup or encrypted sync services. Reload
+open X-Ray tabs after changing modes.
+
 ### 2.2 Signing identity
 
 X-Ray signs your published events. It defaults to **local signing** but
@@ -109,7 +142,8 @@ never generates a key behind your back — the first time you open
 **Settings → Signing** you pick a method. `[SCREENSHOT-02]`
 
 - **Local (recommended).** X-Ray holds a NOSTR private key (`nsec`) in
-  the browser and signs on-device. Click **Generate new key**, or
+  the browser and signs on-device. Choose **New identity…**, enter a label,
+  then **Generate & switch**, or
   **Import nsec…** to bring an existing identity. **Show nsec** reveals
   it for backup; **Reset** discards it. Your primary signing key lives
   under its own storage slot, deliberately *outside* the per-entity key
@@ -178,8 +212,10 @@ own Anthropic bill; X-Ray never proxies.
 
 ### 2.5 Feature flags
 
-Most advanced features are **off by default** and are turned on with
-feature flags. UI-surfaced flags live under **Settings → Advanced**;
+The table shows the base defaults before Setup applies a profile.
+Most advanced features are **off by default**. To edit individual
+publishing switches, choose **Custom (Advanced)** in Setup. Controls
+for other features live under **Settings → Advanced** and
 the rest are flipped in DevTools via the `chrome.storage.local` key
 `xray:flags` (a plain object of `{ flagName: true }`). Importantly, the
 service worker always **accepts incoming** events of every kind — flags
@@ -200,6 +236,10 @@ gate your **publish** paths and some panel tabs, not what you can read.
 | `networkPage` | off | The whole Network client surface (Feed / Queue / Follows page + its menu item and links) |
 | `reviewCoordination` | off | The portal "Request review" label + the Network "re-broadcast follows" button |
 | `followListPublishing` | off | Publishing a NIP-02 kind-3 mirror of who you follow (global scope only; consent dialog on first enable) |
+| `inlineOverlay` | off | Highlights on pages and videos. Reader mode enables this. |
+| `networkOverlay` | off | Author sync and on-demand lookups. Reader mode enables this. |
+| `liveUrlDiscovery` | off | Automatic relay lookups of visited page addresses. Reader mode switches this off. |
+| `extractionAnalysisPublishing` | off | Complete extraction units, including rejected or unreviewed passages and model prose. |
 | `captureAutomation` | off | The `#xray:capture` URL marker a driving agent can navigate to (capture only) |
 | `localTranscription` | off | The "Transcribe" surfaces: a "Capture & transcribe" right-click item on https pages, the reader's 🎙 button on captures with media, and the portal's "Transcribe a URL" panel. All of them talk to the loopback companion service (`companion/transcriber/`), which downloads audio with yt-dlp and transcribes it locally (WhisperX) or — only if you pick a cloud engine and save its key — by uploading the audio to AssemblyAI or Deepgram. |
 | `transcriptClaimDrafts` | off | The optional LM Studio pass over a finished transcript: drafts claim candidates through a loopback endpoint (localhost:1234). Local-only and free; every suggestion still needs your Accept. |
@@ -1032,7 +1072,7 @@ are retrievable before it sends the relationship. It never publishes an
 article from Compare. If one step fails, choose **Review again** to check
 what was confirmed before retrying.
 
-Enable **Settings → Advanced → Publish assessments & claim links to
+With **Custom (Advanced)**, enable **Settings → Advanced → Publish assessments & claim links to
 relays**. That switch also enables the Reader’s batch publication of
 judgments. Compare uses Local or NSecBunker signing. NIP-07 requires a
 captured browser tab. Enable read and write relays so X-Ray can check

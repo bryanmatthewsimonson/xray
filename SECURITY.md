@@ -70,10 +70,6 @@ This is a volunteer project with no bounty program.
 
 - Findings that require a browser already compromised at the OS level, or
   physical access to an unlocked machine.
-- The `declarativeNetRequest` CSP-strip rule (`rules/csp-strip.json`) as
-  such. It is a deliberate, documented trade-off for the YouTube
-  transcript fetch — but a way to *abuse* it beyond that purpose is very
-  much in scope.
 - Relay operators seeing what you publish to them. NOSTR events are
   public by design; that is the protocol, not a defect.
 - Third-party platform changes that merely break capture.

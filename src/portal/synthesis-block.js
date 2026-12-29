@@ -13,6 +13,7 @@
 // disclosed. No fused score, no verdict — the brief renders BESIDE the
 // deterministic dossier, never above it.
 
+import { requirePublicSharing } from '../shared/sharing-profile.js';
 import { el, truncate } from './dom.js';
 import { Utils } from '../shared/utils.js';
 import { AssessmentModel } from '../shared/assessment-model.js';
@@ -567,6 +568,7 @@ export function renderSynthesisBlock(host, { data, dossier, callbacks = {} }) {
                 if (shareClick && confirmed.has(record)) {
                     return await copyLink(await prepareLink({ coord: confirmed.get(record) }, shareClick.shiftKey));
                 }
+                await requirePublicSharing();
                 const relays = await Storage.relays.getWriteUrls();
                 if (!relays.length) { pubStatus.textContent = 'No relays configured.'; btn.disabled = false; return; }
                 const userPubkey = await Signer.getPublicKey();

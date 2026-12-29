@@ -21,6 +21,7 @@ npm run watch          # incremental rebuild
 npm test               # node --test tests/*.test.mjs  (~3000 tests, must be green)
 npm run smoke          # browser smoke: loads the built extension in headless Chromium
                        #   (needs `npx playwright install chromium` once); CI runs it too
+npm run smoke:setup    # first install, Reader privacy and public/custom profiles
 npm run lint           # web-ext lint --self-hosted (what CI gates on)
 npm run lint:js        # ESLint (no-undef, no-unused-vars) vs the SHRINK-ONLY
                        #   scripts/eslint-baseline.json; `-- --update` only lowers it
@@ -343,8 +344,8 @@ without the other is the design's named long-term risk.
   (`world: "MAIN"` content scripts, `scripting.executeScript({world:'MAIN'})`,
   and `declarativeNetRequest` response-header rewriting all land in exactly
   128). Don't lower it; don't bump it without a dependency that requires it.
-  `rules/csp-strip.json` strips CSP so the YouTube transcript fetch reaches
-  `/api/timedtext`.
+  The legacy YouTube header rules in `rules/csp-strip.json` are disabled.
+  The CSP rule is restricted to youtube.com even if re-enabled.
 - **Private keys:** `local_primary_identity` and the per-entity keys in
   `LocalKeyManager` (`local_keys`) hold private keys in
   `chrome.storage.local` — never paste their contents into

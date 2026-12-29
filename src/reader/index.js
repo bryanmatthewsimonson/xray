@@ -10,6 +10,7 @@
 //      with the unsigned event. (Publish wiring lands in the next
 //      commit; for now the button shows an "about to publish" toast.)
 
+import { requirePublicSharing } from '../shared/sharing-profile.js';
 import { authorDirectory } from '../network/author-directory.js';
 import { authorChip } from '../shared/researcher.js';
 import { ContentExtractor } from '../shared/content-extractor.js';
@@ -5983,6 +5984,8 @@ async function publish(link) {
     if (btn.disabled) return;
     const originalLabel = btn.textContent;
     btn.disabled = true;
+    try { await requirePublicSharing(); }
+    catch (err) { btn.disabled = false; toast(err.message, 'error', 8000); return; }
     _publishUnconfirmed.count = 0;
 
     const includeComments = state.comments.includeInPublish && state.comments.tree.length > 0;
@@ -5998,7 +6001,10 @@ async function publish(link) {
     // published before publishedPubkey was recorded that now has a
     // pending judgment — re-emitting backfills its coordinate so the
     // judgment can publish, instead of being silently stuck.
-    const judgmentsOn = await (async () => { await loadFlags(); return isEnabled('assessmentPublishing'); })();
+    // Keep the release sheet and every optional batch on the same snapshot.
+    // A preset change in Settings cannot add a family after review.
+    const releaseFlags = await loadFlags();
+    const judgmentsOn = releaseFlags.assessmentPublishing;
     let needCoordIds = new Set();
     if (judgmentsOn) {
         const pubkeyless = allArticleClaims.filter((c) => c.publishedAt && !c.publishedPubkey);
@@ -6043,8 +6049,7 @@ async function publish(link) {
     // which the corpus batch never emits. Turning the flag OFF returns
     // roots to this loop — reverting to boilerplate is then the
     // user's stated intent.
-    await loadFlags();
-    if (isEnabled('entityCorpusPublishing')) {
+    if (releaseFlags.entityCorpusPublishing) {
         entitiesToPublish = entitiesToPublish.filter((e) =>
             e.canonical_id || !(e.keypair && e.keypair.privateKey));
     }
@@ -6106,7 +6111,7 @@ async function publish(link) {
         const relays = await Storage.relays.getWriteUrls();
         const reviewed = { pubkey: userPubkey, relays };
         if (!await reviewCapture({
-            ...reviewed, link, primary: entityPrimary, article: state.article,
+            ...reviewed, link, releaseFlags, primary: entityPrimary, article: state.article,
             comments: commentList.length, claims: claimsToPublish.length,
             entities: entitiesToPublish, relations: relationshipsToPublish.length
         })) return;
@@ -6529,10 +6534,9 @@ async function publish(link) {
         // rendezvous: publishes this run's touched accounts plus the
         // accounts linked to this run's entities. Addressable (d = the
         // account key), so a re-publish replaces in place — no ledger.
-        await loadFlags();
         const accountResults = { ok: 0, fail: 0, errors: [] };
         let accountSel = [];
-        if (isEnabled('platformAccountPublishing')) {
+        if (releaseFlags.platformAccountPublishing) {
             try {
                 const runEntityIds = [...new Set([
                     ...entityRefs.map((r) => r && r.entity_id).filter(Boolean),
@@ -6593,8 +6597,7 @@ async function publish(link) {
         // wire-ready judgments, not just this article's — judgments are
         // article-agnostic records and cross-article ones would
         // otherwise never publish.
-        await loadFlags();
-        const publishJudgments = isEnabled('assessmentPublishing');
+        const publishJudgments = releaseFlags.assessmentPublishing;
         const assessResults = { ok: 0, fail: 0, errors: [] };
         const mirrorResults = { ok: 0, fail: 0, errors: [] };
         const jLinkResults  = { ok: 0, fail: 0, errors: [] };
@@ -6779,7 +6782,7 @@ async function publish(link) {
         // was audited, not the possibly-edited published text.
         const auditResults = { ok: 0, fail: 0, errors: [], skipped: 0 };
         let auditCount = 0;
-        if (isEnabled('epistemicAuditing') && captureHashForLedger) {
+        if (releaseFlags.epistemicAuditing && captureHashForLedger) {
             let batch = { entries: [], skipped: [] };
             try {
                 // The ledger may be keyed to an EARLIER capture vintage
@@ -6940,7 +6943,7 @@ async function publish(link) {
         const fMirrorResults = { ok: 0, fail: 0, errors: [] };
         const revEdgeResults = { ok: 0, fail: 0, errors: [] };
         let findingSel = [], fMirrorSel = [], revEdgeSel = [];
-        if (isEnabled('forensicPublishing')) {
+        if (releaseFlags.forensicPublishing) {
             const [findingsAll, entitiesF, linksF, claimsF, canonF] = await Promise.all([
                 ForensicModel.getAll(), EntityModel.getAll(), EvidenceLinker.getAll(),
                 ClaimModel.getAll(), makeClaimRefCanonicalizer()
@@ -7104,7 +7107,7 @@ async function publish(link) {
         const integrityResults = { ok: 0, fail: 0, errors: [] };
         let verdictSel = [], vMirrorSel = [], integritySel = [];
         let resolveEvidenceCoord = null;
-        if (isEnabled('truthAdjudicationPublishing')) {
+        if (releaseFlags.truthAdjudicationPublishing) {
             const [verdictList, propList, integrityList, claimsT, entitiesT, canonT] = await Promise.all([
                 VerdictModel.list(), TruthAdjudicationModel.list(), IntegrityModel.list(),
                 ClaimModel.getAll(), EntityModel.getAll(), makeClaimRefCanonicalizer()
@@ -7308,8 +7311,7 @@ async function publish(link) {
         // entities skip (we can't sign for them).
         const corpusResults = { ok: 0, fail: 0, errors: [] };
         let corpusSel = [];
-        await loadFlags();
-        if (isEnabled('entityCorpusPublishing')) {
+        if (releaseFlags.entityCorpusPublishing) {
             try {
                 const entitiesAllForCorpus = await EntityModel.getAll();
                 // Roots from BOTH the article-tagged refs and the entity
@@ -7407,7 +7409,7 @@ async function publish(link) {
         // provenance). Case-typed roots are EXCLUDED — the custody rule
         // (TEAM_CASE_DESIGN §2.1): a case key signs only its kind-0 and
         // 32125s, and the builder refuses too.
-        if (isEnabled('entityCorpusPublishing') && articleResults.successful > 0) {
+        if (releaseFlags.entityCorpusPublishing && articleResults.successful > 0) {
             try {
                 const entitiesForMentions = await EntityModel.getAll();
                 const mentionDTag = (unsignedArticle.tags.find((t) => t[0] === 'd') || [])[1];

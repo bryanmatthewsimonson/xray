@@ -124,7 +124,7 @@ export function bindOverlayOptions({ flash } = {}) {
                 if (resp && resp.ok) {
                     say(`Synced ${resp.stored || 0} event(s) from ${resp.authors || 0} researcher(s) (${resp.relaysAnswered || 0} relays answered).`);
                     // Non-blocking: never stall Options page boot waiting on background IPC.
-        refreshCircleStatus().catch(() => {});
+                    refreshCircleStatus().catch(() => {});
                 } else {
                     say((resp && resp.error) || 'Circle sync failed.');
                 }
@@ -136,14 +136,16 @@ export function bindOverlayOptions({ flash } = {}) {
         });
     }
 
-    const packBtn = $('overlay-follow-pack-import');
-    if (packBtn) {
+    for (const [packBtn, ta, report] of [
+        [$('overlay-follow-pack-import'), $('overlay-follow-pack-input'), say],
+        [$('setup-pack-import'), $('setup-pack-input'), msg => { $('setup-pack-status').textContent = msg; }]
+    ]) {
+        if (!packBtn || !ta) continue;
         packBtn.addEventListener('click', async () => {
-            const ta = $('overlay-follow-pack-input');
             const raw = ta ? ta.value.trim() : '';
-            if (!raw) { say('Paste npub lines or a NIP-51 kind 30000 follow set first.'); return; }
+            if (!raw) { report('Paste a Follow Pack first.'); return; }
             packBtn.disabled = true;
-            say('Importing follow pack and syncing Circle index…');
+            report('Importing follow pack and syncing Circle index…');
             try {
                 const resp = await chrome.runtime.sendMessage({
                     type: 'xray:overlay:syncCircle',
@@ -153,15 +155,14 @@ export function bindOverlayOptions({ flash } = {}) {
                 if (resp && resp.ok) {
                     const inv = Array.isArray(resp.invalid) && resp.invalid.length ? ` (${resp.invalid.length} skipped)` : '';
                     const stored = (resp.sync && resp.sync.stored) || 0;
-                    say(`Followed ${resp.added} researcher(s)${inv}; indexed ${stored} NOSTR event(s).`);
+                    report(`Followed ${resp.added} researcher(s)${inv}; indexed ${stored} record(s).`);
                     if (ta) ta.value = '';
-                    // Non-blocking: never stall Options page boot waiting on background IPC.
-        refreshCircleStatus().catch(() => {});
+                    refreshCircleStatus().catch(() => {});
                 } else {
-                    say((resp && resp.error) || 'Import failed.');
+                    report((resp && resp.error) || 'Import failed.');
                 }
             } catch (err) {
-                say('Import error: ' + ((err && err.message) || err));
+                report('Import error: ' + ((err && err.message) || err));
             } finally {
                 packBtn.disabled = false;
             }

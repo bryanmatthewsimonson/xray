@@ -18,9 +18,11 @@
         <button class="xr-opt__btn" id="qa-open-portal" title="Open My Archive — everything you've published to NOSTR">My Archive</button>
         <button class="xr-opt__btn" id="qa-open-network" title="Open the Network page — follow researchers and read their published work" hidden>Network</button>
         <button class="xr-opt__btn" id="qa-capture-tips" title="Capture guide on GitHub">Capture tips</button>
+        <a class="xr-opt__btn" href="https://github.com/bryanmatthewsimonson/xray/blob/main/docs/USER_GUIDE.md" target="_blank" rel="noreferrer">User guide</a>
       </div>
     </div>
     <nav class="xr-opt__tabs">
+      <button class="xr-opt__tab" data-tab="setup">Setup</button>
       <button class="xr-opt__tab xr-opt__tab--active" data-tab="relays">Relays</button>
       <button class="xr-opt__tab" data-tab="signing">Signing</button>
       <button class="xr-opt__tab" data-tab="advanced">Advanced</button>
@@ -28,6 +30,66 @@
   </header>
 
   <main class="xr-opt__main">
+    <section class="xr-opt__section xr-setup" data-section="setup">
+      <h2 id="setup-title">How do you want to use X-Ray?</h2>
+      <p class="xr-opt__hint" id="setup-current">Choose a starting point. You can change it here anytime.</p>
+      <div class="xr-setup__modes" role="radiogroup" aria-labelledby="setup-title">
+        <label>
+          <input type="radio" name="setup-mode" id="setup-reader" checked />
+          <span><strong>Read &amp; Verify</strong>See notes and evidence alongside articles and videos. No account required.</span>
+        </label>
+        <label>
+          <input type="radio" name="setup-mode" id="setup-research" />
+          <span><strong>Research &amp; Publish</strong>Collect sources in your Library, investigate claims and choose what to share.</span>
+        </label>
+      </div>
+      <div id="setup-reader-info">
+        <h3>Reader mode</h3>
+        <p>Turn on highlights and match pages locally against your notes and the researchers you follow.
+          Sync asks for those researchers’ work by author. Automatic page lookups and public sharing stay off.</p>
+        <p>Choose <strong>Check network</strong> on a page only if you want to send its address to the network.</p>
+      </div>
+      <div id="setup-investigator" hidden>
+        <label class="xr-opt__field">
+          <span class="xr-opt__label">Sharing profile</span>
+          <select id="setup-sharing">
+            <option value="private">Private Local / Cloud Vault Only</option>
+            <option value="public">Share Research Publicly</option>
+            <option value="custom">Custom (Advanced)</option>
+          </select>
+        </label>
+        <p data-summary="private">Block public publishing and rebroadcasts. Your work stays local unless you separately enable encrypted Cloud Vault sync. This does not recall past publications.</p>
+        <p data-summary="public" hidden>Allow public releases of articles, claims, cases, assessments, evidence links, findings, verdicts, entity profiles, mentions and account links.
+          Publishing can connect identities permanently. Review the signing identity and destinations before publishing.
+          Audit, extraction and follow-list sharing stay off.</p>
+        <p data-summary="custom" hidden>Allow public publishing of articles, claims and cases. Keep your existing switches for optional records. Review each in Advanced before publishing.</p>
+      </div>
+      <p class="xr-opt__hint">Saving publishes nothing. Signing keys, AI tools and Vault settings stay as they are.</p>
+      <div class="xr-opt__actions">
+        <button type="button" class="xr-opt__btn xr-opt__btn--primary" id="setup-apply">Use Reader mode</button>
+        <span role="status" id="setup-status"></span>
+      </div>
+      <div id="setup-pack" hidden>
+        <h3>Follow researchers <small>Optional</small></h3>
+        <p>Paste a Follow Pack from someone you trust. Importing asks the network for work by those authors. You can also start with your own notes.</p>
+        <label class="xr-opt__field">
+          <span class="xr-opt__label">Follow Pack</span>
+          <textarea id="setup-pack-input" rows="3" placeholder="Paste the copied pack or a list of researcher keys"></textarea>
+        </label>
+        <button type="button" class="xr-opt__btn" id="setup-pack-import">Follow &amp; sync</button>
+        <span role="status" id="setup-pack-status"></span>
+      </div>
+      <div id="setup-next" hidden>
+        <h3>Start investigating</h3>
+        <p>Click the X-Ray toolbar button on an article to capture it. Open Research Library to organize sources. Set up a signing identity before your first public release.</p>
+        <div class="xr-opt__actions">
+          <button type="button" class="xr-opt__btn" data-setup-tab="signing">Set up signing</button>
+          <button type="button" class="xr-opt__btn" data-setup-tab="relays">Relays &amp; Vault</button>
+          <button type="button" class="xr-opt__btn" data-setup-tab="advanced">Sharing &amp; research tools</button>
+        </div>
+      </div>
+    </section>
+
     <!-- ====== RELAYS ====== -->
     <section class="xr-opt__section xr-opt__section--active" data-section="relays">
       <h2>Relays</h2>
@@ -330,6 +392,7 @@
     <!-- ====== ADVANCED ====== -->
     <section class="xr-opt__section" data-section="advanced">
       <h2>Advanced</h2>
+      <p class="xr-opt__hint" id="setup-locked" hidden>Setup manages public sharing. Choose Custom (Advanced) there to change individual publishing switches.</p>
 
       <h3 class="xr-opt__subhead">Reader</h3>
       <label class="xr-opt__field">
@@ -359,6 +422,7 @@
         phase is in flight.
       </p>
 
+      <div data-custom-sharing>
       <label class="xr-opt__field xr-opt__field--inline">
         <input type="checkbox" id="pref-follow-publish" />
         <span>Allow publishing your follow list (kind 3 mirror)</span>
@@ -373,6 +437,7 @@
         survives. Off by default.
       </p>
 
+      </div>
       <div id="legacy-ws-section" hidden>
         <hr />
         <h3 class="xr-opt__subhead">Legacy workspaces</h3>
@@ -482,6 +547,7 @@
            reader took it as a boundary and concluded the other ten were
            stable — it misinformed rather than merely being vestigial.
            Named for what it actually gates instead. -->
+      <div data-custom-sharing>
       <h3 class="xr-opt__subhead">Assessments &amp; claim links</h3>
 
       <label class="xr-opt__field xr-opt__field--inline">
@@ -514,6 +580,12 @@
         A published low score is a public, attributed, disputable
         record. Local import and rendering never need this switch.
       </p>
+      <label class="xr-opt__field xr-opt__field--inline">
+        <input type="checkbox" id="pref-extraction-publishing" />
+        <span>Allow publishing complete extraction analyses (kind 30070)</span>
+      </label>
+      <p class="xr-opt__hint">Includes model prose and every proposed passage, even rejected or unreviewed ones, with its review status.</p>
+      </div>
       <p class="xr-opt__hint">
         Audits normally run inside X-Ray — open a capture in the reader
         and use <strong>Quick</strong> or <strong>Thorough</strong>; the
@@ -533,6 +605,7 @@
       <input type="file" id="audit-file" accept="application/json" style="display:none" />
 
       <hr />
+      <div data-custom-sharing>
       <h3 class="xr-opt__subhead">Forensic findings</h3>
       <label class="xr-opt__field xr-opt__field--inline">
         <input type="checkbox" id="pref-forensic-publishing" />
@@ -611,6 +684,7 @@
       </p>
 
       <hr />
+      </div>
       <h3 class="xr-opt__subhead">LLM assist</h3>
       <label class="xr-opt__field xr-opt__field--inline">
         <input type="checkbox" id="pref-llm-assist" />
