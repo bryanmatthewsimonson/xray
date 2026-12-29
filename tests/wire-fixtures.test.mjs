@@ -18,9 +18,8 @@
 //      verify-only fixtures pin what their builders cannot reproduce
 //      (the capture article's dated header, the 30078 ciphertext, the
 //      hand-built kind-5 literal);
-//   4. the EMITTED-KIND rule — every kind a builder module emits has a
-//      fixture and every fixture kind is emitted; retired / reserved /
-//      free kinds have none;
+//   4. registry parity by shape, including the two unpublished draft
+//      formats. The source-site check lives in constitution-guards.
 //   5. hygiene over the raw fixture text — only test-vector pubkeys in
 //      pubkey positions, no private key anywhere, only RFC-2606 hosts;
 //   6. determinism — the generator regenerates every fixture in memory
@@ -38,7 +37,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-import { join, relative, sep } from 'node:path';
+import { join } from 'node:path';
+import { registry, live } from '../tools/gen-wire-docs.mjs';
 
 // storage.js (pulled in via event-builder.js / entity-sync.js) probes
 // chrome.storage at module load; stub it first.
@@ -48,7 +48,7 @@ globalThis.chrome = globalThis.chrome || {
 
 const generator = await import('./tools/gen-wire-fixtures.mjs');
 const { PARSERS } = await import('./tools/wire-fixture-parsers.mjs');
-const { REPO_ROOT, sortKeysDeep, stableStringify } = await import('./tools/idb-fixture-harness.mjs');
+const { sortKeysDeep, stableStringify } = await import('./tools/idb-fixture-harness.mjs');
 const { ALLOWED_PUBKEYS, ALLOWED_PRIVATE_KEYS, ALLOWED_NSECS, FIXED_TIME_S, signWith, TEST_KEYS } =
     await import('./tools/fixture-keys.mjs');
 const { Crypto } = await import('../src/shared/crypto.js');
@@ -57,7 +57,6 @@ const { EventBuilder } = await import('../src/shared/event-builder.js');
 const { deriveAccountPubkey, normalizeAuthor } = await import('../src/shared/identity/platform-account.js');
 
 const { FIXTURE_DIR, SPECS, KEYS, ARTICLE_DATE_LINE_RE, DELETION_CONTENT } = generator;
-const rel = (abs) => relative(REPO_ROOT, abs).split(sep).join('/');
 
 // ---------------------------------------------------------------- loading
 
@@ -66,45 +65,9 @@ const RAW = new Map(FILES.map((f) => [f, readFileSync(join(FIXTURE_DIR, f), 'utf
 const FIXTURES = new Map(FILES.map((f) => [f, JSON.parse(RAW.get(f))]));
 const nameOf = (f) => `${f.kind}-${f.shape}`;
 
-// Kinds CONSTITUTION Art. 10 lists as retired / reserved, plus the
-// Phase-9a scaffold numbers — none may have a fixture or an emitter.
+// Reserve test vectors for draft formats separately from production shapes.
 // Provenance: R-018, R-014 (seed row, pending)
-const NEVER_EMITTED = [30043, 30067, 30065, 30066, 30050, 30051, 30052, 30053, 9803];
-
-// The builder modules whose `kind:` literals and KIND constants define
-// the emit set (map-wire: every builder lives in one of these).
-const BUILDER_MODULES = [
-    'src/shared/event-builder.js', 'src/shared/metadata/builders.js', 'src/shared/audit/builders.js',
-    'src/shared/truth-builders.js', 'src/shared/corpus-publish.js', 'src/shared/entity-page-publish.js',
-    'src/shared/extraction-publish.js', 'src/shared/identity-builders.js', 'src/shared/mention-notes.js',
-    'src/shared/entity-sync.js', 'src/shared/blossom.js', 'src/shared/atom-builders.js'
-];
-// `kind: N` literals outside the builder modules that are NOT emissions
-// (file → kinds), so a new emitter elsewhere is a red.
-const NON_EMITTING_LITERALS = {
-    'src/shared/network-trust.js': [3]      // synthesizeContactList — local, never published
-};
-
-// Line comments first (one carries a literal `revision/*`), then block
-// comments; `//` preceded by a quote/colon/backtick (URLs, regexes) is kept.
-const stripComments = (src) => src.replace(/(^|[^:'"`\\])\/\/[^\n]*/g, '$1').replace(/\/\*[\s\S]*?\*\//g, '');
-function emittedKinds(source) {
-    const code = stripComments(source);
-    const kinds = new Set();
-    for (const m of code.matchAll(/\bkind:\s*(\d+)\b/g)) kinds.add(Number(m[1]));
-    for (const m of code.matchAll(/\b((?:KIND_[A-Z_]+)|(?:[A-Z_]+_KIND))\s*=\s*(\d+)\b/g)) {
-        if (!/RESERVED/.test(m[1])) kinds.add(Number(m[2]));
-    }
-    return kinds;
-}
-function walkJs(dir, out = []) {
-    for (const e of readdirSync(dir, { withFileTypes: true })) {
-        const p = join(dir, e.name);
-        if (e.isDirectory()) walkJs(p, out);
-        else if (e.name.endsWith('.js')) out.push(p);
-    }
-    return out;
-}
+const NEVER_EMITTED = registry.filter(r => !live(r));
 
 // The one non-key 64-hex value allowed in a pubkey position: the DERIVED
 // platform-account identifier (deriveAccountPubkey — a hash of
@@ -223,48 +186,20 @@ test('5-deletion (verify-only): the clearRemote literal rebuilds byte-identicall
     assert.deepEqual(f.event.tags[f.event.tags.length - 1], ['k', '30078']);
 });
 
-// ---------------------------------------------------------------- 4. emitted-kind rule
+// ---------------------------------------------------------------- 4. registered shapes
 
-test('emitted-kind rule: every kind a builder module emits has a fixture, and every fixture kind is emitted', () => {
-    const emitted = new Set();
-    for (const m of BUILDER_MODULES) {
-        for (const k of emittedKinds(readFileSync(join(REPO_ROOT, m), 'utf8'))) emitted.add(k);
-    }
-    // Sanity: the scanner sees the literal families and the constant families.
-    assert.ok(emitted.has(30023) && emitted.has(5) && emitted.has(1), 'scanner sees kind: literals (event-builder, entity-sync, mention-notes)');
-    assert.ok(emitted.has(30056) && emitted.has(30063) && emitted.has(30069), 'scanner sees KIND_ / _KIND constants');
-    assert.ok(!emitted.has(30065), 'a *_RESERVED constant is not an emission');
-
-    const fixtureKinds = new Set([...FIXTURES.values()].map((f) => f.kind));
-    const missingFixture = [...emitted].filter((k) => !fixtureKinds.has(k)).sort((a, b) => a - b);
-    const notEmitted = [...fixtureKinds].filter((k) => !emitted.has(k)).sort((a, b) => a - b);
-    assert.deepEqual(missingFixture, [], `emitted kinds with NO fixture (add a spec + regenerate): ${missingFixture}`);
-    assert.deepEqual(notEmitted, [], `fixture kinds no builder emits (retired? delete the fixture): ${notEmitted}`);
-});
-
-test('emitted-kind rule: no fixture and no emitter for retired / reserved / free kinds (Art. 10)', () => {
-    for (const k of NEVER_EMITTED) {
-        assert.ok(![...FIXTURES.values()].some((f) => f.kind === k), `kind ${k} must have no fixture`);
-        for (const m of BUILDER_MODULES) {
-            assert.ok(!emittedKinds(readFileSync(join(REPO_ROOT, m), 'utf8')).has(k), `${m} must not emit ${k}`);
-        }
+test('every registered shape has exactly one signed fixture, including draft-only audit formats', () => {
+    const expected = registry.flatMap(row => Object.keys(row.emitters || row.drafts || {})
+        .map(shape => row.kind + '-' + shape + '.json'));
+    assert.deepEqual(FILES, expected.sort());
+    for (const row of NEVER_EMITTED) {
+        assert.equal(row.emitters, undefined, row.name + ' cannot have production emitters');
+        if (!row.drafts) assert.ok(![...FIXTURES.values()].some(f => f.kind === row.kind));
     }
     const shapes1985 = [...FIXTURES.values()].filter((f) => f.kind === 1985).map((f) => f.shape).sort();
     assert.deepEqual(shapes1985, ['assessment-mirror', 'forensic-mirror', 'review-label', 'verdict-mirror'], 'all four X-Ray label shapes');
     const shapes30023 = [...FIXTURES.values()].filter((f) => f.kind === 30023).map((f) => f.shape).sort();
     assert.deepEqual(shapes30023, ['capture-article', 'case-brief-article', 'entity-page-article'], 'all three 30023 shapes');
-});
-
-test('emitted-kind rule: a `kind: N` literal outside the builder modules is either allowlisted as non-emitting or a new emitter needing a fixture', () => {
-    const found = {};
-    for (const abs of walkJs(join(REPO_ROOT, 'src'))) {
-        const file = rel(abs);
-        if (BUILDER_MODULES.includes(file)) continue;
-        const kinds = [...stripComments(readFileSync(abs, 'utf8')).matchAll(/\bkind:\s*(\d+)\b/g)].map((m) => Number(m[1]));
-        if (kinds.length) found[file] = [...new Set(kinds)].sort((a, b) => a - b);
-    }
-    assert.ok(Object.keys(found).length >= 1, 'scanner sees the allowlisted non-emitting literal');
-    assert.deepEqual(found, NON_EMITTING_LITERALS, 'a new `kind: N` literal outside BUILDER_MODULES: add it to BUILDER_MODULES (+ fixture) or to NON_EMITTING_LITERALS with a reason');
 });
 
 // ---------------------------------------------------------------- 5. hygiene

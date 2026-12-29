@@ -25,6 +25,8 @@ import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkDocs, registry } from '../tools/gen-wire-docs.mjs';
+import { checkSites, scanSites } from './tools/wire-sites.mjs';
 
 // truth-model touches chrome.storage at import time — stub first.
 globalThis.chrome = globalThis.chrome || {
@@ -181,41 +183,23 @@ test('guard: version stamps are consistent across the concord', async () => {
 // The wire covenant (Art. 10): retired/reserved kinds vs code
 // ------------------------------------------------------------------
 
-// Provenance: R-018 (never emitted), R-014 (seed row, pending); the no-constant half: INTERPRETATION (2026-09-26) — expires 2026-12-25
-test('guard: the Art. 10 kind schedule matches the code — retired and reserved kinds unemitted', async () => {
-    const srcRoot = fileURLToPath(new URL('../src', import.meta.url));
-    const emitted = new Set();   // `kind: N` / `.kind = N` sites
-    const constants = new Set(); // KIND_X / X_KIND declarations
-    for await (const file of walkJs(srcRoot)) {
-        const text = await readFile(file, 'utf8');
-        for (const m of text.matchAll(/\bkind\s*[:=]\s*(\d{1,5})\b/g)) emitted.add(Number(m[1]));
-        for (const m of text.matchAll(/\b(?:[A-Z][A-Z0-9_]*_)?KIND(?:_[A-Z0-9][A-Z0-9_]*)?\s*=\s*(\d{1,5})\b/g)) {
-            constants.add(Number(m[1]));
-        }
+// Provenance: R-018 (never emitted), R-014 (seed row, pending).
+test('guard: the Art. 10 kind schedule matches the code — retired and reserved kinds unemitted', () => {
+    checkDocs();
+    const inventory = scanSites();
+    checkSites(registry, inventory);
+    // Independent historical pins. Editing the registry alone must not
+    // reassign a number that a deployed client may have seen.
+    for (const kind of [30043, 30067]) {
+        assert.equal(registry.find(row => row.kind === kind)?.status, 'retired');
     }
-    const anywhere = new Set([...emitted, ...constants]);
-    assert.ok(anywhere.has(30023), 'sanity: the scan sees the article kind');
-    assert.ok(anywhere.has(30063), 'sanity: the scan sees the verdict kind');
-    assert.ok(anywhere.has(30040), 'sanity: the scan sees suffix-style constants (CLAIM_KIND)');
-
-    assert.equal(anywhere.has(30066), false, '30066 stays RESERVED (Art. 10; the lens has no wire kind)');
-    assert.equal(anywhere.has(30067), false, '30067 stays RETIRED (fact sheets — never reuse)');
-    assert.equal(anywhere.has(30043), false, '30043 stays RETIRED (evidence — never reuse)');
-    // 30065 is reserved: pinned as a constant, never at an emission site.
-    assert.ok(constants.has(30065), 'sanity: KIND_PRECEDENT_RESERVED still pins 30065');
-    assert.equal(emitted.has(30065), false, '30065 stays RESERVED — no builder emits it');
-
-    // The Phase-9a scaffold, retired 2026-08-09 (T3, ratified). These
-    // differ from 30043/30067: those were RETIRED after events existed
-    // in the wild, so a consumer must still handle them. These were
-    // never emitted by anything, so they are RESERVED — scaffolded,
-    // never emitted, never reuse. A future re-use would put a new
-    // meaning on a number a stranger may already have scaffolded
-    // against, which the wire covenant forbids either way.
-    for (const k of [30050, 30051, 30052, 30053, 9803]) {
-        assert.equal(emitted.has(k), false,
-            `${k} stays RESERVED — scaffolded in Phase 9a, never emitted, never reuse`);
+    for (const kind of [9803, 30050, 30051, 30052, 30053, 30060, 30061, 30065, 30066]) {
+        assert.equal(registry.find(row => row.kind === kind)?.status, 'reserved');
     }
+    assert.deepEqual(registry.filter(r => r.drafts).map(r => r.kind), [30060, 30061]);
+    const constants = [...inventory.constants].filter(([key]) => /#(?:[A-Z0-9_]+_)?KIND(?:_[A-Z0-9_]+)?$/.test(key));
+    assert.ok(constants.some(([key, k]) => key.endsWith('#KIND_PRECEDENT_RESERVED') && k === 30065));
+    for (const [, k] of constants) assert.ok(![30066, 30067, 30043].includes(k), 'forbidden constant ' + k);
 });
 
 // ------------------------------------------------------------------
