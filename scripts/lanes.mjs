@@ -178,6 +178,7 @@ export const LANES = Object.freeze([
             'src/network/**',
             'src/overlay/**',
             'src/shared/context/**',
+            'src/shared/researcher.js',
             'src/shared/network-feed.js',
             'src/shared/network-trust.js',
             'src/shared/follow-*.js',

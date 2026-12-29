@@ -20,6 +20,8 @@
 // `source_url`, and `ClaimModel.getBySourceUrl(article.url)` is the
 // single source of truth at render and publish time.
 
+import { authorDirectory } from '../network/author-directory.js';
+import { authorChip } from '../shared/researcher.js';
 import {
     ClaimModel,
     CLAIM_TYPE_ICONS,
@@ -759,7 +761,13 @@ export async function renderClaimsBar(claims, { limit = DEFAULT_CLAIMS_LIMIT } =
     }
     const allClaimsMap = needExternalClaims ? await ClaimModel.getAll().catch(() => ({})) : null;
 
+    const suggestedBy = c => /^nostr:([a-f0-9]{64})$/i.exec(c.suggested_by)?.[1];
+    const contributor = await authorDirectory(visible.map(suggestedBy));
     const rows = visible.map((c) => {
+        const from = suggestedBy(c);
+        const attribution = from
+            ? `<div class="xr-claims__triple">From ${authorChip(contributor(from))} · Excluded from your publications</div>`
+            : '';
         const about = describePartySync(c.about, '', entitiesById);
         const source = describeSourceSync(c.source, entitiesById);
         const links = linksByClaim.get(c.id) || [];
@@ -847,6 +855,7 @@ export async function renderClaimsBar(claims, { limit = DEFAULT_CLAIMS_LIMIT } =
             ${quoteLine}
             ${renderAssessmentBadges(assessment, globalThis.document)}
             ${adjudication ? renderAdjudicationBadges(adjudication.propositions, adjudication.activeVerdictByPropId, globalThis.document) : ''}
+            ${attribution}
             ${aboutLine}
             ${sourceLine}
             ${linksBlock}
@@ -1045,9 +1054,10 @@ export function openOthersClaimsModal({ url, relays }) {
  * render their badges.
  */
 async function renderOthersClaims(events, byRelay, { partialFailure, importUrl, refs }) {
-    const [assessMap, canon] = await Promise.all([
+    const [assessMap, canon, author] = await Promise.all([
         assessmentsByCanonicalRef(),
-        makeClaimRefCanonicalizer()
+        makeClaimRefCanonicalizer(),
+        authorDirectory((events || []).map(ev => ev.pubkey))
     ]);
     const relayCount = Object.keys(byRelay || {}).length;
     const eventCount = (events || []).length;
@@ -1076,12 +1086,11 @@ async function renderOthersClaims(events, byRelay, { partialFailure, importUrl, 
 
     const authorCards = [...byAuthor.entries()].map(([pubkey, evs]) => {
         evs.sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
-        const shortNpub = pubkey.slice(0, 12);
         const claims = evs.map((ev) => renderForeignClaim(ev, assessMap, canon, importUrl, refs)).join('');
         return `
           <section class="xr-others-modal__author">
             <header class="xr-others-modal__author-head">
-              <span class="xr-others-modal__author-pub" title="${escapeHtml(pubkey)}">👤 ${escapeHtml(shortNpub)}…</span>
+              <span class="xr-others-modal__author-pub">👤 ${authorChip(author(pubkey))}</span>
               <span class="xr-others-modal__author-count">${evs.length} claim${evs.length === 1 ? '' : 's'}</span>
             </header>
             ${claims}

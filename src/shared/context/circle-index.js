@@ -270,6 +270,14 @@ export async function upsertCircleEvents(events) {
     return { stored, profiles };
 }
 
+/** Read only the requested signing keys from the existing offline profile store. */
+export async function circleProfiles(keys) {
+    const db = await openContextIndexDb();
+    const store = db.transaction(PROFILES_STORE, 'readonly').objectStore(PROFILES_STORE);
+    const rows = await Promise.all(keys.map(key => req(store.get(key))));
+    return Object.fromEntries(rows.filter(Boolean).map(row => [row.pubkey, row]));
+}
+
 /**
  * Save Circle Sync summary metadata.
  */
@@ -465,7 +473,13 @@ export async function syncCircleIndex({
         const isRequired = idx < 2;
         try {
             const res = await queryRelays(filters[idx], relays, timeoutMs);
-            if (res && Array.isArray(res.events)) allEvents.push(...res.events);
+            // The transport verifies signatures. A valid signature alone
+            // does not put an unsolicited author in the reader's Circle.
+            if (Array.isArray(res?.events)) {
+                for (const event of res.events) {
+                    if (authors.includes(event?.pubkey) && filters[idx].kinds.includes(event.kind)) allEvents.push(event);
+                }
+            }
             const ans = (res && typeof res.relaysAnswered === 'number') ? res.relaysAnswered : 0;
             const fail = (res && typeof res.relaysFailed === 'number') ? res.relaysFailed : 0;
             relaysAnswered = Math.max(relaysAnswered, ans);

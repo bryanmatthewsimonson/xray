@@ -25,6 +25,7 @@
 //     (`allowFuzzy: true`); foreign NOSTR records refuse fuzzy
 //     (`allowFuzzy: false`).
 
+import { researcher } from '../researcher.js';
 import { normalize as normalizeUrl } from '../metadata/url-normalizer.js';
 import { dedupeReplaceable } from '../nostr-events.js';
 import { parseClaimEvent } from '../claim-model.js';
@@ -101,11 +102,6 @@ function eventCoord(ev) {
     return d ? `${ev.kind}:${ev.pubkey.toLowerCase()}:${d}` : null;
 }
 
-function shortPubkey(pk) {
-    const s = String(pk || '').toLowerCase();
-    return s.length >= 12 ? `${s.slice(0, 8)}…${s.slice(-4)}` : s;
-}
-
 // Deterministic non-reversible 64-bit FNV-1a digest (16 hex) so foreign
 // item IDs never embed author pubkeys or coordinates when sent to content
 // scripts via `xray:overlay:lookup` (THREAT_MODEL B16).
@@ -126,14 +122,13 @@ function opaqueKey(raw) {
 function authorInfo(pubkey, ring, profiles = {}, followLabels = {}, selfSet = new Set()) {
     const pk = String(pubkey || '').toLowerCase();
     const isMine = ring === 'mine' || (!!pk && selfSet.has(pk));
-    const prof = (pk && profiles && profiles[pk]) || null;
-    const label = (pk && followLabels && followLabels[pk])
-        || (prof && (prof.display_name || prof.name))
-        || null;
+    const identity = researcher(pk, followLabels[pk], profiles[pk]);
     return {
         pubkey: pk || null,
-        shortKey: pk ? shortPubkey(pk) : null,
-        label: isMine ? (label || 'You') : (label || (pk ? shortPubkey(pk) : 'Unknown')),
+        shortKey: pk ? identity.shortKey : null,
+        label: identity.name || (isMine ? 'You' : identity.shortKey),
+        claimed: identity.claimed,
+        title: identity.title,
         isMine,
         ring
     };
@@ -308,10 +303,9 @@ export function buildPageContext(url, {
         const id = ev.id || `${ev.kind}:${pk}:${firstTag(ev, 'd')}:${ev.created_at || 0}`;
         const ring = ringByEventId.get(id) || (selfSet.has(pk) ? 'mine' : followSet.has(pk) ? 'network' : 'everyone');
         if (ring === 'everyone') {
+            const identity = authorInfo(pk, ring, profiles, followLabels, selfSet);
             const cur = unfollowedMap.get(pk) || {
-                pubkey: pk,
-                displayName: (profiles[pk] && (profiles[pk].display_name || profiles[pk].name)) || shortPubkey(pk),
-                shortKey: shortPubkey(pk),
+                ...identity, displayName: identity.label,
                 count: 0,
                 kinds: {},
                 followedByCount: Number(trustFollowedBy[pk]) || 0,

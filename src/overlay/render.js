@@ -1,3 +1,4 @@
+import { authorChip, researcher } from '../shared/researcher.js';
 // Cross-origin overlay card, full context drawer, and YouTube watch-page dock
 // — PURE HTML renderers (no DOM, no chrome.*).
 //
@@ -115,9 +116,11 @@ function authorTag(author, ring) {
     if (!a || a.isMine) {
         return `<span class="xr-ov-author">You</span> <span class="xr-ov-ring-tag">${esc(ringText)}</span>`;
     }
-    const name = str(a.label || a.shortKey || 'Unknown');
-    const keyPart = a.shortKey && a.label && a.label !== a.shortKey ? ` <span class="xr-ov-muted">(${esc(a.shortKey)})</span>` : '';
-    return `<span class="xr-ov-author">${esc(name)}</span>${keyPart} <span class="xr-ov-ring-tag">${esc(ringText)}</span>`;
+    const chip = authorChip({
+        name: a.label !== a.shortKey ? str(a.label) : '', claimed: a.claimed,
+        shortKey: str(a.shortKey || 'Unknown'), title: str(a.title || a.pubkey)
+    });
+    return `<span class="xr-ov-author">${chip}</span> <span class="xr-ov-ring-tag">${esc(ringText)}</span>`;
 }
 
 function renderEvidenceList(label, entries) {
@@ -304,7 +307,7 @@ function renderCardActions(item, opts) {
         btns.push('<span class="xr-ov-muted">✓ In your Library</span>');
     }
     if (item.ring === 'everyone' && item.author && item.author.pubkey) {
-        btns.push(`<button type="button" class="xr-ov-btn" data-xr-ov-action="follow" data-pubkey="${esc(item.author.pubkey)}" data-label="${esc(item.author.label || '')}">Follow author</button>`);
+        btns.push(`<button type="button" class="xr-ov-btn" data-xr-ov-action="follow" data-pubkey="${esc(item.author.pubkey)}">Follow author</button>`);
     }
     if (typeof item.seconds === 'number' && Number.isFinite(item.seconds)) {
         const ts = item.endSeconds != null
@@ -582,10 +585,10 @@ export function renderUnfollowedCollapsed(listAuthors) {
     const rows = arr.map((u) => {
         const trustNote = u.followedByCount > 0 ? ` · followed by ${u.followedByCount} you follow` : '';
         return '<div class="xr-ov-unfollowed-row">'
-            + `<div><strong>${esc(str(u.displayName))}</strong> <span class="xr-ov-muted">${esc(str(u.shortKey))} · ${u.count} record${u.count === 1 ? '' : 's'}${esc(trustNote)}</span></div>`
+            + `<div>${authorTag({ ...u, label: u.label || u.displayName }, 'everyone')} <span class="xr-ov-muted"> · ${u.count} record${u.count === 1 ? '' : 's'}${esc(trustNote)}</span></div>`
             + '<div style="display:flex;gap:4px">'
             + (!u.expanded ? `<button type="button" class="xr-ov-btn" data-xr-ov-action="expand-author" data-pubkey="${esc(u.pubkey)}">Preview</button>` : '<span class="xr-ov-muted">Expanded</span>')
-            + `<button type="button" class="xr-ov-btn" data-xr-ov-action="follow" data-pubkey="${esc(u.pubkey)}" data-label="${esc(u.displayName || '')}">Follow</button>`
+            + `<button type="button" class="xr-ov-btn" data-xr-ov-action="follow" data-pubkey="${esc(u.pubkey)}">Follow</button>`
             + '</div></div>';
     }).join('');
     return `<div class="xr-ov-subblock"><div class="xr-ov-subhead"><span>Unfollowed Authors (collapsed by default)</span></div>${rows}</div>`;
@@ -619,7 +622,7 @@ function renderEditionGroup(opts, group, index) {
         if (!href) return '';
         return '<li><a class="xr-ov-link" target="_blank" rel="noopener noreferrer" href="' + esc(href) + '">'
             + esc(e.title || href) + ' ↗</a><br><span class="xr-ov-muted">' + esc(new URL(href).host)
-            + ' · ' + scope + ' · <span title="' + esc(e.pubkey) + '">' + esc(e.pubkey.slice(0, 12)) + '…</span>'
+            + ' · ' + scope + ' · ' + authorChip(researcher(e.pubkey))
             + (e.version ? ' · arXiv v' + esc(e.version) : '')
             + (e.hash ? ' · <span title="' + esc(e.hash) + '">Text ' + esc(e.hash.slice(0, 10)) + '…</span>' : '')
             + '</span></li>';

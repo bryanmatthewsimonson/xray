@@ -1,3 +1,5 @@
+import { researcher } from '../shared/researcher.js';
+
 // Tiny DOM helpers shared by the portal views (Phase 12.5).
 //
 // Everything is createElement/textContent — the portal builds no
@@ -42,4 +44,12 @@ export function truncate(s, n) {
 
 export function shortKey(pubkey) {
     return pubkey.slice(0, 8) + '…' + pubkey.slice(-4);
+}
+
+export function identityChip(pubkey, viewer = false) {
+    const author = researcher(pubkey);
+    const chip = el('span', viewer ? 'xr-chip xr-chip--viewer' : 'xr-chip');
+    chip.appendChild(el('span', 'xr-chip__key', author.shortKey));
+    chip.title = author.title;
+    return chip;
 }

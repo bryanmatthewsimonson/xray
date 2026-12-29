@@ -1,4 +1,5 @@
-import { el, svgEl, shortKey } from './dom.js';
+import { shortNpub } from '../shared/researcher.js';
+import { el, svgEl } from './dom.js';
 import { Storage } from '../shared/storage.js';
 import { listAll as listJournal } from '../shared/event-journal.js';
 import { deviceRows, filterRows, publications, publishingKeys, webUrl } from './browse-model.js';
@@ -191,7 +192,7 @@ export function mountBrowse() {
         get(name).onchange = e => {
             if (name === 'owner') {
                 identity = e.target.value;
-                get('identity').lastElementChild.textContent = identity ? shortKey(identity) : 'All my identities';
+                get('identity').lastElementChild.textContent = identity ? shortNpub(identity) : 'All my identities';
                 clearFilters();
                 return;
             }
@@ -262,7 +263,7 @@ export function mountBrowse() {
         get('kind').hidden = !all;
         filters.type = all ? fill(get('kind'), values('type'), 'All types', filters.type) : '';
         get('owner').hidden = keys.length < 2 || !mine;
-        if (mine) fill(get('owner'), keys, 'All my identities', identity, shortKey);
+        if (mine) fill(get('owner'), keys, 'All my identities', identity, shortNpub);
         renderList();
     }
 
@@ -600,7 +601,7 @@ export function mountBrowse() {
                 if (reading) switchShelf('published');
             }
             keys = authors;
-            get('identity').replaceChildren(icon('published'), el('span', '', identity ? shortKey(identity)
+            get('identity').replaceChildren(icon('published'), el('span', '', identity ? shortNpub(identity)
                 : keys.length ? 'All my identities' : 'Identity settings'));
             renderProjects();
             if (shelf === 'project' && !project()) switchShelf('local');

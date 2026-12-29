@@ -367,3 +367,5 @@ html, body {
 }
 
 .xr-ov-muted { color: var(--muted); font-size: 11.5px; }
+
+.xr-researcher { overflow-wrap: anywhere; }

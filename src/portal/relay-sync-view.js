@@ -7,7 +7,8 @@
 // through `relay-sync-push.js` (which uses `publish-gate.js`) — never
 // imports `nostr-client.js`.
 
-import { el, clear, shortKey, truncate } from './dom.js';
+import { shortNpub } from '../shared/researcher.js';
+import { el, clear, truncate } from './dom.js';
 import { Storage } from '../shared/storage.js';
 import { Utils } from '../shared/utils.js';
 import {
@@ -462,7 +463,7 @@ export async function renderRelaySyncView(host, {
                 continue;
             }
             const row = makeCheckboxRow(
-                shortKey(k.pubkey),
+                shortNpub(k.pubkey),
                 autoCheckNew ? true : k.checked,
                 k.labels.join(' · ')
             );
@@ -892,7 +893,7 @@ export async function renderRelaySyncView(host, {
             const parts = [];
             if (g.kinds && g.kinds.length) parts.push(`kinds: ${g.kinds.slice(0, 6).join(', ')}${g.kinds.length > 6 ? '…' : ''}`);
             if (g.pubkeys && g.pubkeys.length) {
-                const pks = g.pubkeys.slice(0, 4).map(shortKey).join(', ');
+                const pks = g.pubkeys.slice(0, 4).map(shortNpub).join(', ');
                 parts.push(`authors: ${pks}${g.pubkeys.length > 4 ? ` +${g.pubkeys.length - 4}` : ''}`);
             }
             ul.appendChild(el('li', null, `${g.count}× ${g.error}${parts.length ? ` (${parts.join(' · ')})` : ''}`));
@@ -1108,7 +1109,7 @@ export async function renderRelaySyncView(host, {
                 det.appendChild(el('summary', null, `Failed items (${lastFailedItems.length})`));
                 const ul = el('ul');
                 for (const fi of lastFailedItems.slice(0, 100)) {
-                    const authorSuffix = fi.pubkey ? ` by ${shortKey(fi.pubkey)}` : '';
+                    const authorSuffix = fi.pubkey ? ` by ${shortNpub(fi.pubkey)}` : '';
                     ul.appendChild(el('li', null,
                         `[${fi.bucket} kind ${fi.kind}${authorSuffix}] ${truncate(fi.label || fi.id, 80)} — ${fi.error || 'unknown error'}`));
                 }

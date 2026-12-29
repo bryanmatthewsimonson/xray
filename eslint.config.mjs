@@ -92,7 +92,7 @@ export default [
         languageOptions: { globals: { ...globals.node } }
     },
     {
-        files: ['tools/smoke/**', 'web-lens/walk.mjs'],
+        files: ['tools/smoke/**', 'web-lens/walk.mjs', 'web-lens/group-walk.mjs'],
         languageOptions: {
             globals: { ...globals.node, ...globals.browser, ...globals.webextensions }
         }

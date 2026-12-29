@@ -31,6 +31,7 @@
 // sorted link-id order so the one chain shown per claim is
 // deterministic whatever order the links arrived in.
 
+import { shortNpub } from './researcher.js';
 import { STANDARD_OF_PROOF_LABELS, VERDICT_STATE_LABELS, VERDICT_STATES } from './truth-taxonomy.js';
 
 const byRef = (a, b) => (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0);
@@ -261,14 +262,13 @@ const PREMISE_MARKER_CLOSING =
     'One adjudicator\'s verdict, shown beside the others. No verdict on this claim is recomputed.';
 export const MAX_PREMISE_MARKERS = 4;
 
-const shortPubkey = (pk) => (pk ? `${String(pk).slice(0, 12)}…` : null);
 const standardLabel = (st) => STANDARD_OF_PROOF_LABELS[st] || st || 'no standard stated';
 const stateLabel = (st) => VERDICT_STATE_LABELS[st] || st;
 
 function localAuthor(v) {
     const a = v && v.adjudicator;
     if (a && a.label) return a.label;
-    if (a && a.pubkey) return shortPubkey(a.pubkey);
+    if (a && a.pubkey) return shortNpub(a.pubkey);
     return 'this X-Ray\'s record (no adjudicator named)';
 }
 
@@ -296,7 +296,7 @@ function verdictsInView(data, propositionId) {
     }
     for (const w of liveWireRows(data, propositionId).sort((a, b) => ((a.eventId || '') < (b.eventId || '') ? -1 : 1))) {
         rows.push({ id: w.eventId || `${w.pubkey || ''}:${w.id || ''}`, verdict: w.verdict, standard: w.standardOfProof || w.standard_of_proof || null,
-            author: shortPubkey(w.pubkey) || 'unknown author', author_key: w.pubkey || null, source: 'wire', proposition_id: propositionId });
+            author: w.pubkey ? shortNpub(w.pubkey) : 'unknown author', author_key: w.pubkey || null, source: 'wire', proposition_id: propositionId });
     }
     return rows;
 }

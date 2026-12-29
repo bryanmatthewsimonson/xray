@@ -8,6 +8,7 @@
 // `xray:reader:open` message (the event reconstructs to an article
 // object; nothing is written anywhere).
 
+import { shortNpub } from '../shared/researcher.js';
 import { el, clear, truncate, shortKey } from './dom.js';
 import { kindLabel } from './library.js';
 import { replaceableKey } from '../shared/nostr-events.js';
@@ -91,7 +92,7 @@ function renderAuditSection(host, audit) {
         const disputes = (a.coordinate && disputesByTarget) ? (disputesByTarget.get(a.coordinate) || []) : [];
         for (const d of disputes) {
             row.appendChild(el('div', 'xr-inspector__audit-lineage',
-                `⚠ dispute (${d.status}) filed by ${shortKey(d.pubkey || '')} — ${truncate(d.disputeSummary || '', 80)}`));
+                `⚠ dispute (${d.status}) filed by ${shortNpub(d.pubkey || '')} — ${truncate(d.disputeSummary || '', 80)}`));
         }
         section.appendChild(row);
     }
@@ -363,7 +364,7 @@ export function renderInspector(host, item, { status = 'no-ledger', onClose, aud
     const addr = replaceableKey(item.event);
     field('Event address', addr, true);
     field('Event id', item.event.id, true);
-    field('Author', shortKey(item.event.pubkey || ''), true);
+    field('Author', shortNpub(item.event.pubkey || ''), true);
     if (item.cases.length) field('Cases', item.cases.join(', '));
     host.appendChild(dl);
 

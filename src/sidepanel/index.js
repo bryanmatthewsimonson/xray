@@ -13,6 +13,8 @@
 //     created under the wrong type (CASE_WORKSPACE_KICKOFF §4.6 /
 //     CW.2 — e.g. an LLM-era "case" that is really a paper → thing).
 
+import { authorDirectory } from '../network/author-directory.js';
+import { authorChip, shortNpub } from '../shared/researcher.js';
 import { mountResearcherSearch, queryEntity, showMatch } from './wikidata.js';
 import { mountWikidata } from '../shared/identity/wikidata-picker.js';
 import { EntityModel, ENTITY_TYPES, ENTITY_ICONS, installEntityStorageBridge } from '../shared/entity-model.js';
@@ -560,8 +562,10 @@ async function loadNetworkClaims(entity, selected) {
     // Paint everything hop 1 gives us now; judgments patch in below.
     const events = dedupeReplaceable(claimsResp.events || []);
     let feed = assembleFeed(hop1Events, [], { knownPubkeys: [...knownPubkeys] });
+    const keys = hop1Events.map(e => e.pubkey);
+    const author = await authorDirectory([...keys, eq.breakdown.wikidata?.signer]);
     if (stale()) return;
-    state.networkClaims = { entityId: entity.id, events, byRelay: claimsResp.byRelay, feed, match: eq.breakdown.wikidata };
+    state.networkClaims = { entityId: entity.id, author, events, byRelay: claimsResp.byRelay, feed, match: eq.breakdown.wikidata };
     paintNetworkClaims(entity, events, claimsResp.byRelay).catch((err) => {
         host.innerHTML = `<div class="xr-side__canonical-none">Render failed: ${escapeHtml(err.message || String(err))}</div>`;
     });
@@ -576,7 +580,9 @@ async function loadNetworkClaims(entity, selected) {
     const hop2 = await query(judgmentFilter);
     if (hop2 && hop2.ok && Array.isArray(hop2.events)) {
         feed = assembleFeed(hop1Events, hop2.events, { knownPubkeys: [...knownPubkeys] });
+        const authors = await authorDirectory([...keys, eq.breakdown.wikidata?.signer, ...hop2.events.map(e => e.pubkey)]);
         if (!stale()) {
+            state.networkClaims.author = authors;
             state.networkClaims.feed = feed;
             paintNetworkExtra(entity, feed);
         }
@@ -606,8 +612,8 @@ async function paintNetworkClaims(entity, events, byRelay) {
     ]);
     if (!host.isConnected || state.networkClaims?.events !== events) return;
     netClaimRefs = [];
-    host.innerHTML = renderNetworkClaims(events, byRelay, assessMap, canon);
-    if (state.networkClaims.match) showMatch(state.networkClaims.match, () => loadNetworkClaims(entity));
+    host.innerHTML = renderNetworkClaims(events, byRelay, assessMap, canon, state.networkClaims.author);
+    if (state.networkClaims.match) showMatch(state.networkClaims.match, () => loadNetworkClaims(entity), state.networkClaims.author);
     host.querySelectorAll('[data-action="assess-net"]').forEach((btn) => {
         btn.addEventListener('click', async () => {
             const ref = netClaimRefs[Number(btn.dataset.nidx)];
@@ -626,7 +632,7 @@ async function paintNetworkClaims(entity, events, byRelay) {
 }
 
 /** Group kind-30040 events by author pubkey and render claim cards. */
-function renderNetworkClaims(events, byRelay, assessMap, canon) {
+function renderNetworkClaims(events, byRelay, assessMap, canon, author) {
     const relayCount = Object.keys(byRelay || {}).length;
     const list = Array.isArray(events) ? events : [];
     if (list.length === 0) {
@@ -643,7 +649,7 @@ function renderNetworkClaims(events, byRelay, assessMap, canon) {
         const rows = evs.map((ev) => renderNetworkClaimRow(parseClaimEvent(ev), ev, assessMap, canon)).join('');
         return `
           <section class="xr-side__net-author">
-            <header class="xr-side__net-author-head">👤 ${escapeHtml(pubkey.slice(0, 12))}… <span class="xr-side__net-author-count">${evs.length}</span></header>
+            <header class="xr-side__net-author-head">👤 ${authorChip(author(pubkey))} <span class="xr-side__net-author-count">${evs.length}</span></header>
             ${rows}
           </section>`;
     }).join('');
@@ -706,7 +712,7 @@ function feedRow(main, meta) {
 }
 
 function feedAuthor(ev) {
-    return `👤 ${escapeHtml((ev.pubkey || '').slice(0, 12))}…`;
+    return `👤 ${authorChip(state.networkClaims.author(ev.pubkey))}`;
 }
 
 function paintNetworkExtra(entity, feed, { hop2Failed = false } = {}) {
@@ -727,7 +733,7 @@ function paintNetworkExtra(entity, feed, { hop2Failed = false } = {}) {
     groups.push(feedGroup('🪪 Platform accounts', feed.accounts.map(({ event, parsed }) => feedRow(
         `<code>${escapeHtml(parsed.key)}</code>${parsed.displayName ? ' — ' + escapeHtml(parsed.displayName) : ''}`,
         `${feedAuthor(event)} · ${parsed.linkedEntityPubkey
-            ? `links entity <code>${escapeHtml(parsed.linkedEntityPubkey.slice(0, 12))}…</code>`
+            ? `links entity <code>${escapeHtml(shortNpub(parsed.linkedEntityPubkey))}</code>`
             : 'unlinked'}`
     ))));
 
@@ -766,7 +772,7 @@ function paintNetworkExtra(entity, feed, { hop2Failed = false } = {}) {
     // outside the equivalence set. Adopting is always a prompt (KS.3).
     if (feed.candidates.length) {
         const rows = feed.candidates.map((c) => feedRow(
-            `<code>${escapeHtml(c.pubkey.slice(0, 16))}…</code> <span class="xr-side__feed-meta">${escapeHtml(c.roles.join(', '))} · ${c.count} ref${c.count === 1 ? '' : 's'}</span>
+            `<code>${escapeHtml(shortNpub(c.pubkey))}</code> <span class="xr-side__feed-meta">${escapeHtml(c.roles.join(', '))} · ${c.count} ref${c.count === 1 ? '' : 's'}</span>
              <button type="button" class="xr-side__ghost-btn xr-side__adopt-chip" data-action="adopt-foreign" data-pubkey="${escapeHtml(c.pubkey)}">Adopt…</button>`,
             null
         ));

@@ -22,7 +22,7 @@ import {
     buildItems, applyFilters, typeCounts, facetValues, isOtherClient,
     entitySubjectPubkey, kindLabel, pageWindow, TYPE_DEFS, CORE_TAB_KEYS, EMPTY_FILTERS } from './library.js';
 import { buildBuckets, brushRange } from './timeline.js';
-import { el, svgEl, clear, truncate, shortKey } from './dom.js';
+import { el, svgEl, clear, truncate, identityChip } from './dom.js';
 import { mountTranscriptImport } from './import-transcript.js';
 import { mountMediaTranscribe } from './import-media.js';
 import { mountUrlImport } from './import-urls.js';
@@ -116,9 +116,7 @@ function renderIdentityChips() {
     const host = $('#xr-identity-chips');
     clear(host);
     for (const id of state.identities) {
-        const chip = el('span', 'xr-chip');
-        chip.appendChild(el('span', 'xr-chip__key', shortKey(id.pubkey)));
-        chip.title = id.pubkey;
+        const chip = identityChip(id.pubkey);
         for (const src of id.sources) {
             // Plain label, raw token kept as the tooltip and the CSS hook
             // (docs/PORTAL_UX_REVIEW.md §5 — provenance tokens were
@@ -142,9 +140,8 @@ function renderIdentityChips() {
     // 28.4 — pasted archives render as VIEWER chips: fetched and
     // browsable, never "me" (excluded from reconcile/binding/resolver).
     for (const v of state.viewers) {
-        const chip = el('span', 'xr-chip xr-chip--viewer');
-        chip.appendChild(el('span', 'xr-chip__key', shortKey(v.pubkey)));
-        chip.title = `${v.pubkey}\nRead-only viewer — this archive is browsed, never treated as yours.`;
+        const chip = identityChip(v.pubkey, true);
+        chip.title += `\nRead-only viewer — this archive is browsed, never treated as yours.`;
         chip.appendChild(el('span', 'xr-chip__src xr-chip__src--viewer', 'viewer'));
         const btn = el('button', 'xr-chip__remove', '✕');
         btn.type = 'button';

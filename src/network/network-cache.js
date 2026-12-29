@@ -188,6 +188,14 @@ export async function getProfile(pubkey) {
     return await getMeta(`profile:${String(pubkey || '').toLowerCase()}`);
 }
 
+// One read transaction per surface, independent of the number of authors.
+export async function getProfiles(keys) {
+    const db = await openNetworkDb();
+    const store = db.transaction([META_STORE]).objectStore(META_STORE);
+    const rows = await Promise.all(keys.map(key => req(store.get('profile:' + key))));
+    return rows.map(row => row?.value);
+}
+
 /** Cache a kind-0 profile snapshot `{name?, about?, updatedAt}`. */
 export async function setProfile(pubkey, profile) {
     await setMeta(`profile:${String(pubkey || '').toLowerCase()}`, profile);

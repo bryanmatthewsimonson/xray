@@ -680,6 +680,7 @@ body.xr-side {
 .xr-side__net-author {
   margin-bottom: 10px;
 }
+.xr-side__net-author-head, .xr-side__feed-meta, .xr-wd { overflow-wrap: anywhere; }
 .xr-side__net-author-head {
   font-size: 11px;
   color: var(--xr-text-dim);
