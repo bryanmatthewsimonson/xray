@@ -108,6 +108,8 @@ export type GraphOptions = {
 } & ({
     relays: string[];
     queryRelays: (filter: Filter, relays: string[], timeoutMs: number) => Batch | Promise<Batch>;
+    queryBundle?: (request: { url: string; authors?: string[] }, timeoutMs: number) =>
+        { events: unknown[] } | Promise<{ events: unknown[] }>;
     queryIndex?: never;
 } | {
     queryIndex: (filter: Filter, timeoutMs: number) => Batch | Promise<Batch>;

@@ -369,6 +369,12 @@ claims + `duplicates` counterparts + contradictions + multi-adjudicator verdicts
 + entity `30071` records + `32126` accounts + `kind 0` profiles) takes 2–3
 sequential relay round-trips across multiple WebSockets.
 
+**PR #12** implements the [reference indexer and HTTP API](../packages/indexer/README.md)
+with SQLite, FTS5, a Node single executable and a Docker build. Core can
+verify a URL bundle locally and fall back to caller-selected relays.
+The prefix and GCS routes below stay with Tier 1.5. The latency target
+still needs measurement on representative public mirrors.
+
 Build a tiny, single-binary, self-hostable **X-Ray Graph Relay / Indexer** (e.g.,
 Go/Khatru or Rust `nostr-rs-relay` + SQLite/Postgres + FTS5 + optional vector
 index):
@@ -540,7 +546,7 @@ close the core wire convergence gaps.*
 *Goal: Sub-100ms multi-hop graph discovery across the open web with zero
 browsing-history surveillance.*
 
-- [ ] **Reference Open-Source X-Ray Graph Indexer (Self-Hostable):**
+- [x] **Reference Open-Source X-Ray Graph Indexer (Self-Hostable, #12):**
   - Single-binary relay/indexer (NIP-01 WS + `/v1/url-bundle`,
     `/v1/entity-bundle`, `/v1/claim-similar`) serving **raw signed Nostr event
     bundles** (verified locally by clients, zero authority claims).

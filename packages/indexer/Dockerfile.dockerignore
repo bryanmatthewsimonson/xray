@@ -1,0 +1,16 @@
+**
+!package.json
+!package-lock.json
+!LICENSE
+!src/
+!src/**
+!packages/
+!packages/build-shared.mjs
+!packages/core/
+!packages/core/*.js
+!packages/indexer/
+!packages/indexer/*.js
+!packages/indexer/*.mjs
+**/dist
+**/node_modules
+**/*.sqlite*
