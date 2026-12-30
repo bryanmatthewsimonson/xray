@@ -53,7 +53,7 @@ analysis is different in three load-bearing ways:
    requirement, not a nicety.
 2. **There is no stance and no score.** A finding is a typed, evidence-
    anchored *observation of structure*. It deliberately carries no numeric
-   confidence (see [the no-verdict rule](#methodology-the-six-rules)).
+   confidence (see [the no-verdict rule](#methodology--the-six-rules)).
 3. **Maneuvers are often sequences, not points.** Grooming is *build
    vulnerability → establish trust → redefine boundaries → apply pressure*;
    a narrative patch is *damage → cover story → containment*. A single

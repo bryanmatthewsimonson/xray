@@ -3,7 +3,7 @@
 **Status:** living document. Every PR that adds or changes a surface
 updates its row here in the same PR (`.claude/skills/security-threat-modeler`
 Standard 1).
-**Date:** 2026-08-09. **Scope:** the extension, the loopback companion
+Created 2026-08-09. Reviewed 2026-12-30 against #552. **Scope:** the extension, the loopback companion
 service, and the data they hold.
 
 X-Ray holds NOSTR private keys in browser storage, injects scripts into
@@ -20,21 +20,22 @@ with their own investigation, not only by its authors.
 
 ## 1. Assets, in order
 
-1. **Signing keys.** `local_primary_identity` (the operator's `nsec`)
+1. **Signing keys.** Saved identity profiles, `local_primary_identity` (the operator's `nsec`)
    and `local_keys` (per-entity keys plus the `xray:user` entity-sync
    key), both in `chrome.storage.local`. Compromise means an attacker
    publishes as the operator or as any entity they speak for, and can
-   decrypt entity sync. Irrecoverable: NOSTR identity is the key.
+   decrypt entity sync and Cloud Vault records for that primary. Irrecoverable: NOSTR identity is the key.
 2. **The unpublished casework corpus.** Captures, claims, assessments,
-   verdicts, audit runs, case briefs, extraction records. This is the
+   verdicts, audit runs, case briefs, extraction records, private notes,
+   questions, quotations, original documents and Library comparisons. This is the
    deliverable — an investigation is months of work — and much of it is
    deliberately not yet public.
 3. **The operator's capture pattern.** What they captured, whose pages,
    and when. For adversarial casework this is arguably more sensitive
    than the corpus: it discloses who is under scrutiny before any
    finding is published.
-4. **Third-party credentials.** The Anthropic API key, AssemblyAI /
-   Deepgram keys, the companion auth token. Financially abusable, and
+4. **Third-party credentials.** Anthropic, OpenAI, Gemini, TypeSafe, AssemblyAI
+   and Deepgram keys, companion token and any exported cookie file. Financially abusable, and
    their traffic reveals asset 3.
 
 Everything else — caches, derived views, UI state — is replaceable.
@@ -48,7 +49,7 @@ Everything else — caches, derived views, UI state — is replaceable.
 | **Malicious captured page** | Runs arbitrary script in its own MAIN world; can read and post `window.postMessage`; authored the text the capture pipeline and the LLM will read. **Assume every captured page is hostile** — the tool is pointed at people who would rather not be captured. |
 | **Malicious relay** | Returns arbitrary events for any filter, including events forged to look like a followed author's. |
 | **Malicious peer / shared file** | A collaborator's backup, case bundle, or entity-sync payload — semi-trusted at best, and at 1.0 this is a routine group workflow. |
-| **Compromised cloud provider** | Anthropic, AssemblyAI, Deepgram: sees whatever is sent, and returns text the tool will act on. |
+| **Compromised cloud provider** | Model, classification or transcription service sees the submitted material and can return misleading results. |
 | **Local software** | Anything on the machine that can reach `127.0.0.1` and thus the companion. |
 | **Shoulder / screenshot** | Whatever the UI renders on screen, including into a screenshot pasted into a bug report — and, since 2026-09-07, whatever the `browser-smoke` CI job uploads as a public Actions artifact (screenshots of every extension page and of the seeded case dashboard, the built kind-30070 event, page-error text), readable by any logged-in GitHub user. |
 
@@ -68,15 +69,15 @@ installed. Both already hold the assets.
 | B4 | extension page ↔ service worker | `xray:*` runtime messages | typed dispatch, one handler per type — **see gap G2** |
 | B5 | relay → extension | signed events | id-hash + BIP-340 verified at one choke point before storage or render |
 | B6 | imported file → storage | backup / case bundle / entity sync | shape validation; `local_keys` **never** accrues on merge (`MERGE_EXCLUDED_KEYS`); import verifies rather than trusts. Keys enter the keystore only through writes that hold the `xray.local_keys` lock: a bundle key through `importKey` (refuses an occupied name holding different material); a pulled sync key through `upsertKeys` (replaces its own name only; pubkey/npub/nsec derived from the private key, never taken from the payload), and only under `entity:<the pulled record's own id>` — a stored record whose `keyName` names any other slot (the reserved `xray:user`, another entity's) is refused, logged and counted malformed, as is a key that is not 64 hex or that secp256k1 rejects (0, or ≥ the curve order); a replace-all backup restore rewrites `local_keys` wholesale under the same lock (`withKeyStoreLock`). The pull installs keys BEFORE it writes entity rows (a failed key write writes no rows), and the rows merge into a fresh registry read under the `xray.entities` lock. Every entity-row import (bundle `importRecord`, sync pull, backup merge and restore) reads the registry strictly: a failed read writes nothing, where it used to read as empty (erasing the other records). A backup restore or merge also re-reads the workspace pointer strictly and refuses unless it agrees with the page's cached pointer, and re-verifies it before its storage phase and each database it fills (not in its version pre-check, which opens each database through the cache — a follow-up). A case-bundle import pins the workspace it planned in: a key or record step that finds another is refused, and a row's "is a key installed?" is judged from a strict `local_keys` read (made through the page's pointer; the row's write is refused unless the pointer held still from before that read, so a switch there and back writes nothing) |
-| B7 | captured content → LLM prompt | article text (the one article pass; the UA.1 supplied-claim-index loop existed only for the UA.1–UA.2 bridge and retired with the standalone pass) | attacker-authored by definition; grounding rules treat model quotes as search keys, never evidence; **no model output is ever auto-applied**. Extract entity mentions are machine-grounded, per-atom `about` refs resolve only against the extract's own ref set, and every artifact still passes the human Accept |
-| B8 | LLM → extension state | proposals, briefs | every suggestion is human-accepted; nothing durable without an explicit Accept. Since 2026-09-05 the RAW result of a corpus-map / corpus-reduce / entity-page call — and since 2026-09-25 of a hypothesis-edge, claim-link, forensic-corpus, entity-audit, or Quick-audit call — also rests in `chrome.storage.local` as an LLM job record (`xray:llm-job:*`, `shared/llm-jobs.js`) between the worker finishing and the page persisting or showing it — the page still validates, grounds, and human-gates it exactly as before. The record holds the raw RESULT, never the request or key material; but results quote the casework they read, and a Quick-audit result embeds the audited article's normalized text and capture metadata (the assembled audit's `body_markdown`). It is excluded from every backup path and deleted by the page's ack; otherwise it is swept lazily — the first job start in each worker lifetime drops records older than 7 days. Job records are not among the named workspace-content keys, so a workspace reset or removal leaves them on disk until that sweep (a recorded follow-up). A record the page never received outlives the tab that asked and is served to the next start with the same scope in the same workspace — for the five 2026-09-25 passes only to a start carrying the very request it answered (the worker re-hashes the request against the key) |
+| B7 | source material → model | articles, extracted text, retrieved excerpts, images and prior results | Treat the input and output as untrusted. Check quotes against the source and distinguish a proposal from an accepted judgment. Automatic triage, embeddings and enrichment have their own triggers (B27). |
+| B8 | model → extension storage | proposals, briefs, derived records and raw results | Human review gates adoption of proposed claims and links. Derived data and job results can persist before review. Job records (`xray:llm-job:*`) can contain quoted casework or an entire normalized article. They exclude request keys, are outside backups and can survive archive reset. Acknowledgment deletes the record, otherwise the first job start per worker lifetime sweeps records older than seven days. See [job runner](../src/shared/llm-jobs.js). |
 | B9 | extension → cloud provider (**via the companion**) | prompts, audio, API keys | user-initiated only; keys memory-only in the companion child process, never written to its disk or logs. **This row covers the COMPANION-MEDIATED path only** — its central control (keys held in a child process) does not exist when there is no companion; see B13. The audio may now come from any URL the companion admitted (Transcribe Anywhere), not only a YouTube video — the admission gate is B10's, not this row's |
 | B10 | extension → companion | transcription jobs, incl. the target media URL | **Companion-mediated path only** — the direct path (B13) never reaches this admission gate and ports it extension-side instead.  pinned to `127.0.0.1`/`localhost`; optional shared token on every path except `/health`. The companion accepts any user-designated public https URL, not a YouTube allowlist (Transcribe Anywhere), and shells out to yt-dlp with it. Two enforcement points, not one: SYNCHRONOUS admission (`media_url.validate_media_url`, 400 on failure, no job created) requires https-only, refuses embedded credentials, and resolves the hostname to deny any non-global address (including NAT64/IPv4-mapped decoding so a wrapped `169.254.169.254` is caught); a separate ASYNCHRONOUS probe inside the worker child (`download.download_audio`, after the `202`, once yt-dlp has resolved the URL) refuses live streams and enforces the `TRANSCRIBER_MAX_DURATION_S` cap (4h default) — a too-long or live URL is admitted, then fails the job, never a `400`. **See gap G8**: the admission check is best-effort, not a closed SSRF gate |
 | B11 | storage → screen | keys and tokens | presence-only rendering; credential inputs are `type="password"` and never repopulate a secret into a visible field |
 | B12 | companion → target host | the configured `TRANSCRIBER_COOKIES_FILE` (a full browser cookie export) | opt-in **per host** via `TRANSCRIBER_COOKIES_HOSTS` (default: the five YouTube hosts, exact-match, no subdomain wildcard) — `media_url.cookies_allowed_for`. Before Transcribe Anywhere this was unconditional, safe only because B10's admission gate was YouTube-only; a user who widens `TRANSCRIBER_COOKIES_HOSTS` is deliberately trusting those hosts with those cookies |
 | B13 | **extension → cloud provider (direct, no companion)** | a media URL and an API key | `shared/direct-transcribe.js` (AssemblyAI) and `shared/direct-transcribe-deepgram.js` (Deepgram, DC.3) — SIBLING modules, each with its own pinned origin and its own credential key, sharing ONLY the provider-neutral URL admission gate (a second copy of a security gate would drift). Both behind the SAME `directCloudTranscription` flag: one consent decision covers "may X talk to a transcription provider directly", never one per vendor. Service worker only, behind the default-off `directCloudTranscription` flag **re-checked on every call including the poll** (an MV3 worker wakes mid-job; a credentialed request must not outlive the flag that authorized it). Origin PINNED to an `https://api.assemblyai.com` literal — no base-URL preference, no request URL built from stored state or from a response body (`tests/provider-host-pin.test.mjs`). The module imports NO function from `transcriber-client.js`, only the credential key name: `companionFetch` attaches `X-Transcriber-Token` to every request, so reuse would send the companion secret to AssemblyAI. B10's admission gate is ported extension-side as `blockedDirectMediaUrl` — https-only, embedded-credential refusal, non-global-address deny with v4-mapped and NAT64 decoding — refusing before any network call. Key never leaves the SW, is scrubbed from every returned error, and pages see presence booleans only. `model_info` is CONSTRUCTED, never echoed, so a provider response cannot dictate published provenance. **See gap G9** |
-| B14 | **companion → Blossom server** | streamed media binary + one-time BUD-02 `Authorization: Nostr <b64>` (`kind: 24242`) + optional combined-transcribe cloud API key | User-initiated only behind default-off `blossomArchiving` flag; `nsec` never leaves the extension — the companion receives only single-use, single-`sha256`, short-TTL `Authorization` header(s) (primary + optional mirrors) held memory-only (passed to the upload worker via `BLOSSOM_AUTH_HEADER` / `BLOSSOM_UPLOAD_TARGETS` env vars, cleared on spawn, never written to `spec.json` or logs). When `also_transcribe` uses a cloud provider, the API key likewise rides memory-only env (`ASSEMBLYAI_API_KEY` / `DEEPGRAM_API_KEY`). `media_url.validate_blossom_url` enforces `https://` for public hosts, allows loopback (`127.0.0.1`/`localhost`/`[::1]`) out of the box for local self-hosted Blossom, requires explicit `TRANSCRIBER_ALLOW_LAN_BLOSSOM=1` for private LAN hosts, and unconditionally refuses embedded credentials and link-local/cloud-metadata ranges (`169.254.0.0/16`, `fe80::/10`, NAT64/v4-mapped). Returned Blob Descriptor `sha256` is verified against the locally computed hash on every target; `tmp/<job_id>/` is deleted in `finally`, on cancel, and by the `awaiting_auth` TTL sweeper. **Visibility disclosure (Asset 3):** public Blossom servers serve blobs to anyone holding `<sha256>` and often expose `/list/<pubkey>`, disclosing archived casework before publish; local/private Blossom is recommended for sensitive unpublished work. |
-| B15 | **extension SW → Blossom server** | `HEAD /<sha256>` dedupe/health probe, `OPTIONS /upload` reachability probe, direct small-blob `PUT /upload` (≤ 50 MB), BUD-04 `PUT /mirror`, verified `GET /<sha256>` for local→remote migration, and BUD-03 `kind: 10063` relay sync | Lives in `src/shared/blossom-client.js`, a SIBLING of `transcriber-client.js` importing zero functions from it so `X-Transcriber-Token` can never leak (`tests/blossom-guards.test.mjs`). Re-checks `loadFlags()` + `isEnabled('blossomArchiving')` on every operational call (MV3 wake safety). Applies the same URL/SSRF validator (`validateBlossomServerUrl`) and receiver-side descriptor / byte SHA-256 verification (`validateBlobDescriptor`, `fetchVerifiedBlobBytes`). Remote `<img>` archiving enforces `blockedImageUrl()` SSRF protection and a 50 MB direct cap. BUD-03 `kind: 10063` publishing excludes loopback/LAN servers and uses fetch-and-UNION merge. All 10 `xray:blossom:*` runtime messages are handled in `src/background/blossom-handlers.js` and refuse content-script senders (`fromExtensionPage(sender)` — extension pages only). Reuses existing `<all_urls>` host permission (no manifest expansion). |
+| B14 | **companion → Blossom server** | streamed media binary + one-time BUD-02 `Authorization: Nostr <b64>` (`kind: 24242`) | User-initiated only behind default-off `blossomArchiving` flag; `nsec` never leaves the extension — the companion receives only single-use, single-`sha256`, short-TTL `Authorization` header(s) (primary + optional mirrors) held memory-only (passed to the upload worker via `BLOSSOM_AUTH_HEADER` / `BLOSSOM_UPLOAD_TARGETS` env vars, cleared on spawn, never written to `spec.json` or logs). When `also_transcribe` uses a cloud provider, the companion sends the key to that transcription provider only (B9). It passes to the child via memory-only env (`ASSEMBLYAI_API_KEY` / `DEEPGRAM_API_KEY`). `media_url.validate_blossom_url` enforces `https://` for public hosts, allows loopback (`127.0.0.1`/`localhost`/`[::1]`) out of the box for local self-hosted Blossom, requires explicit `TRANSCRIBER_ALLOW_LAN_BLOSSOM=1` for private LAN hosts, and unconditionally refuses embedded credentials and link-local/cloud-metadata ranges (`169.254.0.0/16`, `fe80::/10`, NAT64/v4-mapped). Returned Blob Descriptor `sha256` is verified against the locally computed hash on every target; `tmp/<job_id>/` is deleted in `finally`, on cancel, and by the `awaiting_auth` TTL sweeper. **Visibility disclosure (Asset 3):** public Blossom servers serve blobs to anyone holding `<sha256>` and often expose `/list/<pubkey>`, disclosing archived casework before publish; local/private Blossom is recommended for sensitive unpublished work. |
+| B15 | **extension SW → Blossom server** | `HEAD /<sha256>` dedupe/health probe, `OPTIONS /upload` reachability probe, direct small-blob `PUT /upload` (≤ 50 MB), BUD-04 `PUT /mirror`, verified `GET /<sha256>` for local→remote migration, and BUD-03 `kind: 10063` relay sync | With archiving enabled, opening Reader can upload small assets automatically, exposing bytes and hashes before publication. Lives in `src/shared/blossom-client.js`, a SIBLING of `transcriber-client.js` importing zero functions from it so `X-Transcriber-Token` can never leak (`tests/blossom-guards.test.mjs`). Re-checks `loadFlags()` + `isEnabled('blossomArchiving')` on every operational call (MV3 wake safety). Applies the same URL/SSRF validator (`validateBlossomServerUrl`) and receiver-side descriptor / byte SHA-256 verification (`validateBlobDescriptor`, `fetchVerifiedBlobBytes`). Remote `<img>` archiving enforces `blockedImageUrl()` SSRF protection and a 50 MB direct cap. BUD-03 `kind: 10063` publishing excludes loopback/LAN servers and uses fetch-and-UNION merge. All 10 `xray:blossom:*` runtime messages are handled in `src/background/blossom-handlers.js` and refuse content-script senders (`fromExtensionPage(sender)` — extension pages only). Reuses existing `<all_urls>` host permission (no manifest expansion). |
 | B16 | **host page ↔ cross-origin overlay iframe (`src/overlay/overlay-card.html`) ↔ service worker** | minimal locate-only metadata (`xray:overlay:lookup`), full corpus cards/notes (`xray:overlay:card`, `xray:overlay:note:*`, `xray:overlay:incorporate`, `xray:overlay:pull`), and `postMessage` resize/seek/close frames | Default-off behind `inlineOverlay`. Content script NEVER receives private note text, verdicts, assessments, rationales, audit scores, forensic notes, or pubkeys — `toLookupItems` / `toLookupSummary` (`shared/context/lookup-strip.js`) enforce an explicit field allow-list guarded by `LOOKUP_FORBIDDEN_KEYS`. Full content renders strictly inside the extension-origin iframe (`overlay-card.html`) or Sidepanel fallback (`src/sidepanel/overlay-focus.js`). `overlay/index.js` stays inert if nested inside a third-party iframe (`window.parent !== window.top`) and validates a per-instance random nonce on `postMessage`. SW handlers in `src/background/overlay.js` enforce `senderAllowed`: extension-origin exact-path check (`overlay-card.html` or `sidepanel/index.html`) AND canonical tab-URL binding (`sender.tab.url` matches `message.url`) for every read/write card/note/pull/incorporate call; `xray:overlay:syncCircle` requires `fromExtensionPage(sender)` (refuses content scripts). Every web capture (`capturePage` / `withOverlaySuspended` + `stripOverlayNodes`) tears down overlay DOM before Readability/Turndown/snapshot extraction so markers never pollute canonical text or `articleHash`. **See gap G11.** |
 | B17 | **extension SW → NOSTR relays (overlay context discovery: Tier 0 Circle Sync, Tier 1 explicit pull, Tier 2 opt-in live discovery)** | Tier 0: `authors`-axis filter for followed investigators only (zero visited URLs sent); Tier 1: user-clicked per-page two-hop URL + graph-join filters (`#r`, `#i`, `#x`, `#a`, `#d`, `kind: 0`); Tier 2: automatic public-HTTPS URL lookup when opted in | Default-off behind `networkOverlay` (Tiers 0–1) and `liveUrlDiscovery` (Tier 2, default `false`). Tier 0 (`shared/context/circle-index.js`) downloads events strictly by `authors` (followed Circle + NIP-65 outbox relays via `widenRelays`) into local derived IndexedDB `xray-context-index` (excluded from backups; wiped on reset/erase), so passive browsing leaks ZERO browsing history to relays. Tier 1 (`shared/context/relay-pull.js`) fires only on explicit user click inside the authenticated overlay card/drawer. Tier 2 additionally passes `isSafeForLiveDiscovery` before any relay query: public `https://` only, refuses embedded credentials, non-global/LAN/loopback/link-local hosts, `.local`/`.internal` TLDs, default sensitive-site blocklist (banks, webmail, auth/admin hosts), and user-configured domain blocklist. All pulled events pass standard BIP-340 verification at `nostr-client.js` (B5) and remain outside the local corpus until explicit human acceptance across the Membrane (`incorporation.js`, R-015). |
 | B18 | **Reader or entity side panel → Wikidata** | Entity name and subsequent edits during an explicit search. The service also sees the request IP. | The [picker](../src/shared/identity/wikidata-picker.js) sends a bounded query to the fixed [Wikibase search API](https://www.mediawiki.org/wiki/Wikibase/API) with an [application identifier](https://www.mediawiki.org/wiki/API:Etiquette). It omits credentials and referrer, rejects redirects, and sends no article URL, additional context or keys. Results are text only. It validates QIDs, builds links locally and caches up to 32 searches in page memory for 15 minutes. Closing the page discards the cache. |
@@ -88,6 +89,9 @@ installed. Both already hold the assets.
 | B24 | **Desktop selection ↔ local publisher ↔ public relay or creator page** | Clipboard history, library sync, a signer, a relay or an embed can expose a passage. A changed event, misleading timestamp or mixed-kind record could look authentic. An interrupted batch may be partly public. | Export one explicit selection. Import only after signature, source, hash, shape and passage checks. Keep the signing page on loopback with framing blocked. Review exact events and destination, recheck signer and signatures, count matching acknowledgements and retry the same IDs. Treat the entire card fragment as public. Sandbox the card, render text and require a click for navigation. |
 | B25 | **Research Library or Workflows ↔ reply relays** | Address queries disclose an interest. A relay can omit newer replies, confuse targets with evidence or return another edition. A signer can change and an objection can spread sensitive or abusive text. | Verify the signed version, finding, role-marked target and typed evidence. Ignore relay hints. Check signer, relay and approved payload. The Library also checks sender, profile and audit flag at the worker. Attribute open and withdrawn filings separately from scores. Never fetch evidence automatically. |
 | B26 | **Local field kit ↔ test apps, clipboard and reports** | A real client can forward test traffic or sync notes. A report could carry private text, executable markup or claims about another build. | Use disposable profiles. Bind to IPv4 loopback, check Host and Origin, serve only listed assets, and disable relay writes and mirroring. Sign fixed examples in Node with public test keys. Compare pasted samples in memory. Bound and validate imported observations against the revision and six IDs, render as text and keep them in the tab until explicit export. Reports are human assertions. |
+| B27 | extension → analysis and lookup services | provider keys, prompts, images, names, query and candidate passages, or video identifier prefix | Text providers use `api.anthropic.com`, `api.openai.com` and `generativelanguage.googleapis.com`. Vector search can send indexed text and queries to OpenAI or Gemini. Jev tools use `api.typesafe.ai`. SponsorBlock sends a four-hex-digit video ID hash prefix to `sponsor.ajay.app`. The local suggestion route uses a loopback model server. Review [individual triggers](USER_GUIDE.md#24-models-and-data-sharing) before enabling automation. |
+| B28 | extension ↔ Cloud Vault relays and optional Blossom storage | private records including entity secrets, optional original files | [Vault](../src/shared/vault-sync.js) uses kind 30078 with NIP-44 v2 to the local primary. It omits the primary secret, saved profiles and provider keys. Original files have separate AES-256-GCM encryption. Author, slots, sizes, timing and network addresses can still reveal activity. Retain the primary offline and verify restored records. Public push is a separate disclosure. |
+| B29 | Library, Reader and unified archive ↔ remote hosts and relays | remote image requests, comparison events, explicitly selected public transfers | Image hosts may observe reads. Changing signing profiles does not partition research data. Review attribution and transfer scope before publishing, re-signing or including saved notes. Device-local derived indexes can contain unpublished material. |
 
 **Development and CI surfaces (2026-09-07).** The `browser-smoke` CI
 job (`.github/workflows/ci.yml`, `tools/smoke/`) runs the built
@@ -137,25 +141,19 @@ dependency of `release.yml`, and this workflow never gains a secret.**
   read that FAILS aborts it (`Storage.getStrict`) instead of reading as
   empty; a write never dumps a page's in-memory copy. Replacing the key
   under an occupied name is only through `upsertKeys` (the entity-sync
-  pull and the side panel's `xray:user` reinstall). The three writers
-  that replace or clear `local_keys` wholesale — the replace-all backup
-  restore (`applyBackup`), the workspace reset (`resetWorkspace`) and
-  the workspace removal (`Workspaces.remove`) — take the same lock
-  (`withKeyStoreLock`), so a write in flight on another page cannot land
-  after them and undo them. No `src/` path writes `local_keys` outside
-  the lock (`Storage.removeWorkspaceData` takes none itself; its one
-  caller, `Workspaces.remove`, does). Every locked path refuses to run
-  under any `location` other than a `chrome-extension:` /
-  `moz-extension:` one (a context with no `location` at all, as in the
-  Node tests, passes), because a Web Lock belongs to the requesting
-  document's origin. Guard-tested in `tests/local-key-store.test.mjs`
-  for every incremental writer and for the restore and reset races.
-  Not guarded: the `Workspaces.remove` lock has no race test, and no
-  static check stops a future wholesale writer from skipping the lock.
+  pull and the side panel's `xray:user` reinstall). Wholesale writers
+  for backup restore, archive reset, legacy consolidation/removal and
+  Vault restore take the key lock before the entity lock. Backup merge
+  takes the entity lock and excludes `local_keys`. Locks require the
+  extension origin in the browser. See [keystore tests](../tests/local-key-store.test.mjs)
+  for incremental writes and restore/reset races. Continue to test new
+  wholesale writers for concurrent updates.
 - **No observation of the operator.** No telemetry, no analytics, no
   usage measurement — refused, not deferred. The tool must not watch
   its user's investigations.
-- **Nothing model-produced becomes durable without a human accept.**
+- **Proposals and human judgments remain distinct.** A cached model
+  result, generated title or extracted data point does not establish that
+  the operator has accepted a claim or endorsed a relationship (B7–B8).
 
 ---
 
@@ -183,30 +181,31 @@ accepted with its consequence stated.
   recorded, deliberate decision (a recovery artifact that omits your
   identity is not a recovery artifact), but it means the routine
   "download a backup" step drops an unprotected key in Downloads. The
-  mitigation is a **key-free share export** so the sharing path and the
-  recovery path stop being the same file. *Scheduled, T1 follow-up.*
-- **G5 — case bundles carry entity private keys by design.** Sharing
-  one grants co-signing authority for those entities. Documented at the
-  top of `case-bundle.js`; the confirm dialog must state the entity and
-  key counts before export. *Scheduled, T6.*
+  [shareable export](USER_GUIDE.md#26-backups) omits signing keys and
+  private Library state. It still carries casework, including page notes.
+  Review the file before transfer and protect recovery backups offline.
+- **G5 — old case bundles may include entity secrets.** New version 2
+  bundles preserve public subject references only. Treat version 1
+  files and full recovery backups as key material. Check the receiving
+  client's version before sharing a bundle.
 - **G6 — no passphrase encryption** on bundles or backups. NIP-44 v2 is
   already in the tree if a later release wants it. *Accepted for 1.0;
   superseded in practice by G4's share export.*
 - **G7 — prompt injection through captured content is possible by
   construction.** The reversed-table attack (Phase 18 C5) proved it.
-  Countered by never auto-applying model output and by quote grounding,
-  not by trying to sanitize adversarial prose.
+  Ground proposals against source text. Separate machine-generated
+  summaries, classifications and indexes from accepted judgments.
 - **G8 — the companion's URL admission is blind to DNS rebinding.**
   B10's address check (`transcriber/media_url.py`) resolves the
   hostname and denies non-global addresses **once, at admission**;
   yt-dlp then re-resolves DNS and follows redirects entirely on its
   own, so a host that answers global at admission and private at fetch
-  time is not caught. Stated plainly: this is blind SSRF, and this
-  wave does not close it. What bounds the residual risk: the service
-  binds loopback only and is single-user, no response body ever
-  reaches a third party (the job's output is transcript text, not the
-  fetched bytes), and the URL is one the user chose to transcribe — **with the
-  correction recorded 2026-08-15 below**: off the known platforms
+  time is not caught. The service binds to loopback and serves one
+  local user. The selected workflow matters. Local transcription keeps
+  processing on the machine. Cloud transcription sends downloaded audio
+  to the chosen provider (B9) and authorized media uploads send prepared
+  files to Blossom (B14). Source selection has an important caveat
+  (correction recorded 2026-08-15). Outside known platforms,
   `transcribeSourceUrl` prefers a `mediaHints.fileUrl` discovered in
   the captured page's DOM, which the reader never displays, so on
   those captures the URL is chosen by the PAGE and merely approved
@@ -222,8 +221,8 @@ accepted with its consequence stated.
 
 ---
 - **G9 — on the direct cloud path, the captured PAGE influences which
-  address is disclosed to a third party.** B13 sends AssemblyAI a media
-  URL that, off the known platforms, comes from the page's own DOM
+  address is disclosed to a third party.** B13 sends the selected provider
+  (AssemblyAI or Deepgram) a media URL that can come from the page DOM
   (`mediaHints.fileUrl`). A hostile page can therefore choose what
   address is transcribed under the operator's paid API key: a billing
   cost, and a disclosure of that address to the provider. What bounds
@@ -298,3 +297,4 @@ accepted with its consequence stated.
 | 2026-12-30 | B24 covers manual desktop transfers, the local NIP-07 publisher and signed podcast and YouTube cards. |
 | 2026-12-30 | B25 covers signed replies, the optional prior filing reference and incomplete relay histories. |
 | 2026-12-30 | B26 covers disposable client tests, the read-only fixture relay and local compatibility reports. |
+| 2026-12-30 | Documented existing service destinations, durable model results, automatic uploads, Vault and unified archive boundaries (B7–8, B14–15, B27–29). No new data transfer in this documentation and branding change. |

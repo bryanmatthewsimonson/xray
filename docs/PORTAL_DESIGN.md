@@ -4,7 +4,7 @@
 kickoff brief, [`docs/PORTAL_KICKOFF.md`](PORTAL_KICKOFF.md), with every
 load-bearing claim re-verified against `main` post-PR-#47; all five
 review questions answered in the affirmative by the maintainer — see the
-[bottom of this doc](#review-questions)). Implementation proceeds in
+[bottom of this doc](#review-questions--all-decided-2026-06-10)). Implementation proceeds in
 slices 12.1–12.7 (PR #48).
 
 X-Ray publishes a lot on the user's behalf — articles, atomized claims,

@@ -3,19 +3,21 @@
 <head>
   <meta charset="UTF-8" />
   <title>X-Ray — Settings</title>
+  <link rel="icon" type="image/png" href="../../icons/icon-48.png" />
+  <link rel="stylesheet" href="../shared/brand.css" />
   <link rel="stylesheet" href="options.css" />
 </head>
 <body>
   <header class="xr-opt__header">
     <div class="xr-opt__header-row">
-      <h1 class="xr-opt__title">X-Ray Settings
+      <h1 class="xr-opt__title xr-brand">X-Ray Settings
         <span class="xr-opt__build" id="xr-build-info" title="The exact build this page is running"></span>
       </h1>
       <div class="xr-opt__quick">
         <button class="xr-opt__btn" id="qa-toggle-capture" title="Capture the active tab and open it in the reader">Capture Page</button>
         <button class="xr-opt__btn" id="qa-open-entities" title="Open the entity browser sidepanel">Entity Browser</button>
         <button class="xr-opt__btn" id="qa-open-library">Research Library</button>
-        <button class="xr-opt__btn" id="qa-open-portal" title="Open My Archive — everything you've published to NOSTR">My Archive</button>
+        <button class="xr-opt__btn" id="qa-open-portal" title="Open My Archive — local captures and relay events">My Archive</button>
         <button class="xr-opt__btn" id="qa-open-network" title="Open the Network page — follow researchers and read their published work" hidden>Network</button>
         <button class="xr-opt__btn" id="qa-capture-tips" title="Capture guide on GitHub">Capture tips</button>
         <a class="xr-opt__btn" href="https://github.com/bryanmatthewsimonson/xray/blob/main/docs/USER_GUIDE.md" target="_blank" rel="noreferrer">User guide</a>
@@ -127,7 +129,10 @@
         <span>Enable binary media archiving to NOSTR Blossom (BUD-01/02)</span>
       </label>
       <p class="xr-opt__hint" style="margin-top:-8px">
-        Off by default. Lets you archive video/audio binaries (YouTube, podcasts,
+        <strong>With this enabled, opening an editable capture can automatically
+        upload images, screenshots, documents and transcripts to the first
+        enabled server, even before you publish.</strong> Leave this off for
+        sensitive material. Archive video/audio binaries (YouTube, podcasts,
         video pages) via your local companion (<code>yt-dlp</code> + lossless
         <code>ffmpeg -movflags +faststart</code> remux for HTTP range-request
         clipping) AND archive page images, figures, PDFs/EPUBs, screenshots,
@@ -312,9 +317,7 @@
           <p class="xr-opt__hint">
             Generates a fresh keypair, saves it as a named profile, and
             makes it the active signing identity. Existing local records
-            keep their old publish stamps — for a truly clean slate, run
-            <strong>Start fresh workspace</strong> (Advanced) after
-            switching.
+            keep their old publish stamps. All profiles share the same local archive.
           </p>
         </div>
         <div class="xr-opt__field" id="local-import-row" style="display:none; margin-top:8px">
@@ -405,14 +408,13 @@
 
       <label class="xr-opt__field xr-opt__field--inline">
         <input type="checkbox" id="pref-network-page" />
-        <span>Enable the Network page (Phase 25)</span>
+        <span>Enable the Network page</span>
       </label>
       <p class="xr-opt__hint" style="margin-top:-8px">
         A standalone page for following other researchers by npub and
         reading what they publish — articles, claims, assessments,
-        verdicts, case briefs. Follows are stored locally and never
-        published; the feed is pull-only. Off by default while the
-        phase is in flight.
+        verdicts, case briefs. Follows stay local unless you publish a follow list.
+        The feed is pull-only.
       </p>
 
       <div data-custom-sharing>
@@ -469,9 +471,9 @@
         <button class="xr-opt__btn xr-opt__btn--danger" id="workspace-reset">Reset archive data…</button>
       </div>
       <p class="xr-opt__hint">
-        The backup contains your saved identities and their private
-        keys — treat the file like an nsec. Audit records cost money to
-        recompute; the reset flow offers the backup first.
+        This JSON snapshot includes private keys but omits the IndexedDB
+        archive, audit records and signed events. Download a full backup
+        below before resetting. Keep both files private.
       </p>
       <span class="xr-opt__status" id="workspace-status"></span>
 
@@ -745,7 +747,7 @@
         <span>Enable fast classification &amp; capture triage in the reader (TypeSafe Jev)</span>
       </label>
       <p class="xr-opt__hint" style="margin-top:-8px">
-        Off by default, and independent of Anthropic LLM assist above. When on
+        Off by default, and independent of LLM assist above. When on
         <strong>and</strong> a TypeSafe API key is set, the reader gains a
         <strong>⚡ Classify</strong> control that evaluates the open capture’s
         excerpt on TypeSafe Jev (a non-generative System One classifier) to
@@ -912,22 +914,16 @@
       <hr />
       <label class="xr-opt__field xr-opt__field--inline">
         <input type="checkbox" id="pref-direct-cloud-transcription" />
-        <span>Enable "AssemblyAI (direct)" — transcribe with nothing installed</span>
+        <span>Enable direct transcription with AssemblyAI or Deepgram</span>
       </label>
       <p class="xr-opt__hint" style="margin-top:-8px">
-        Off by default, and <strong>independent of the checkbox above</strong>
-        — this route needs no companion service at all. X-Ray sends
-        AssemblyAI the media's web address and your API key, and
-        AssemblyAI downloads the audio itself. Stated plainly, because
-        it is a <em>different</em> trade rather than a smaller one:
-        <strong>the audio never touches this machine</strong> and the
-        site never sees your IP — but <strong>AssemblyAI learns the
-        address of what you are transcribing</strong>, which uploading
-        audio through the companion never revealed. Pick it per capture
-        from the ▾ next to Transcribe; it cannot be set as the default
-        engine below yet. Works only where the captured page exposes a
-        direct media file (most podcast pages do; YouTube and the other
-        signed-URL platforms do not).
+        Off by default. This option works independently of the companion.
+        Your provider receives your API key and <strong>learns the address
+        of the media</strong>. It fetches the file directly, so the audio
+        for this transcription job never touches this machine.
+        Save the matching key below, then use ▾ beside Transcribe in the
+        reader to choose a direct engine. This requires a public media file.
+        For YouTube or login-only media, use a companion engine.
       </p>
       <label class="xr-opt__field">
         <span>Transcription engine <span class="xr-opt__hint">(companion only)</span></span>
@@ -947,9 +943,7 @@
         this device only (like the LLM assist key) and never written to
         disk by any service. Where a key GOES depends on the route: a
         companion-routed job sends it to your loopback service, which
-        holds it in memory only; an <strong>AssemblyAI (direct)</strong>
-        job sends it straight from this extension to AssemblyAI, because
-        there is no companion in the loop. The
+        holds it in memory only; a direct job sends it straight to the selected provider. The
         companion's own <code>TRANSCRIBER_PROVIDER</code> /
         <code>*_API_KEY</code> environment variables still work as
         server-side defaults when nothing is chosen here.
@@ -1187,7 +1181,7 @@
 
       <h3 class="xr-opt__subhead">Danger zone</h3>
       <div class="xr-opt__actions">
-        <button class="xr-opt__btn xr-opt__btn--danger" id="clear-all">Clear all X-Ray storage</button>
+        <button class="xr-opt__btn xr-opt__btn--danger" id="clear-all">Clear signing key and settings…</button>
       </div>
     </section>
   </main>

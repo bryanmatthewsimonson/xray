@@ -14,8 +14,11 @@ const hosts = [...new Set(relays.map(r => new URL(r).origin))].join(' ');
 const root = new URL('./', import.meta.url);
 const out = new URL('dist/', root);
 await mkdir(out, { recursive: true });
+// Inline the canonical mark so the static viewer needs no external image requests.
+const mark = (await readFile(new URL('../icons/source.svg', root), 'utf8')).trim()
+    .replace('<svg ', '<svg width="36" height="36" aria-hidden="true" ');
 const html = (await readFile(new URL('index.html', root), 'utf8'))
-    .replace('@@BASE@@', base).replace('@@RELAYS@@', hosts);
+    .replace('@@MARK@@', mark).replace('@@BASE@@', base).replace('@@RELAYS@@', hosts);
 await build({
     entryPoints: [fileURLToPath(new URL('index.js', root))], bundle: true, minify: true, target: 'es2022',
     define: { LENS_RELAYS: JSON.stringify(relays) }, outfile: fileURLToPath(new URL('lens.js', out)),

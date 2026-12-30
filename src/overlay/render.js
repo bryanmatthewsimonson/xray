@@ -786,7 +786,7 @@ export function renderYouTubeDock(items, opts = {}) {
     const corpusSummary = renderCorpusSection(opts.pageContext, true);
 
     return '<div class="xr-ov-head">'
-        + '<span class="xr-ov-title">🩻 X-Ray Video Context</span>'
+        + '<span class="xr-ov-title xr-brand">X-Ray Video Context</span>'
         + '<div class="xr-ov-head-actions">'
         + '<button type="button" class="xr-ov-btn" data-xr-ov-action="open-reader">Reader</button>'
         + '</div></div>'
@@ -810,12 +810,12 @@ export function renderNoteEditor(draft = {}, existing = null) {
     const text = str((existing && existing.text) || '');
     const title = existing ? 'Edit personal note' : 'Add personal note (local)';
     return '<div class="xr-ov-head">'
-        + `<span class="xr-ov-title">${esc(title)}</span>`
+        + `<span class="xr-ov-title xr-brand">${esc(title)}</span>`
         + '<button type="button" class="xr-ov-btn xr-ov-btn--quiet" data-xr-ov-action="close">✕</button>'
         + '</div>'
         + (quote ? `<blockquote class="xr-ov-quote">“${esc(quote.slice(0, 260))}”</blockquote>` : '')
         + (sec !== null ? `<div class="xr-ov-muted">Timestamp: <span class="xr-ov-ts">${esc(formatSeconds(sec))}</span></div>` : '')
-        + `<textarea class="xr-ov-textarea" id="xr-ov-note-input" maxlength="${NOTE_MAXLENGTH}" placeholder="Write your context note (saved locally — never leaves your device)…">${esc(text)}</textarea>`
+        + `<textarea class="xr-ov-textarea" id="xr-ov-note-input" maxlength="${NOTE_MAXLENGTH}" placeholder="Write your note (included in backups, shareable copies and enabled Vault sync)…">${esc(text)}</textarea>`
         + '<div class="xr-ov-card-actions">'
         + '<button type="button" class="xr-ov-btn xr-ov-btn--primary" data-xr-ov-action="save-note">Save note</button>'
         + '<button type="button" class="xr-ov-btn" data-xr-ov-action="cancel-note">Cancel</button>'

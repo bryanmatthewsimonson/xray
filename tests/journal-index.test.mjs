@@ -474,12 +474,8 @@ test('mover: conflict markers are boundaries — a conflicted index (the pre-spl
 // The entries were written in docs/JOURNAL.md; docs/journal/ is one
 // directory deeper, so every relative repo-path link gained one `../`
 // (a mechanical rewrite AFTER the byte-preserving migration commit).
-// Targets that were dead BEFORE the split — files since deleted — as
-// repo-relative paths, shrink-only, set-equal both ways.
-const KNOWN_DEAD_LINK_TARGETS = [
-    'src/popup/index.js', 'src/popup/popup.html',                                  // the popup surface was removed
-    'src/shared/userscript-migration.js', 'tests/userscript-migration.test.mjs',  // the userscript migration was retired
-];
+// The last four deleted targets now link to historical revisions. No
+// dead relative targets remain in the journal.
 // ../x, ./x, or a bare NAME.md[#frag] — not a scheme, a fragment, or a placeholder like `url`.
 const REPO_PATH_LINK = /^(?:\.\.?\/|[\w.-]+\.md(?:#|$))/;
 
@@ -502,7 +498,7 @@ test('sanity: the link scanner sees the relative repo-path links in the monthly 
     assert.ok(total >= 90, `scanner sees ${total} repo-path links (expected ≥ 90; the corpus had 98 at the rewrite)`);
 });
 
-test('guard: every relative repo-path link under docs/journal/ resolves (allowlist of pre-split dead targets, shrink-only)', () => {
+test('guard: every relative repo-path link under docs/journal/ resolves', () => {
     const dead = new Map();
     for (const { file, text } of monthly) {
         for (const l of repoPathLinks(text)) {
@@ -510,7 +506,5 @@ test('guard: every relative repo-path link under docs/journal/ resolves (allowli
             if (!existsSync(abs)) { const key = rel(abs); dead.set(key, [...(dead.get(key) || []), `${file}:${l.line}`]); }
         }
     }
-    assert.deepEqual([...dead.keys()].sort(), [...KNOWN_DEAD_LINK_TARGETS].sort(),
-        `dead relative links (target → where) must EQUAL the shrink-only allowlist: ${JSON.stringify([...dead])} — ` +
-        'a link written from docs/ needs one more ../ from docs/journal/; a target that came back must leave KNOWN_DEAD_LINK_TARGETS');
+    assert.deepEqual([...dead], [], `dead relative links (target → where): ${JSON.stringify([...dead])}`);
 });

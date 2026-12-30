@@ -11,10 +11,18 @@ codebase — here's what you need to know.
   framework.
 - **Flat repo root.** `manifest.json` sits at the root so
   `Load unpacked` points at the clone directly.
-- **Phase tracker.** Before starting non-trivial work, check
-  [`docs/ROADMAP.md`](docs/ROADMAP.md) and the relevant phase issue.
-  Sub-phase progress belongs as comments on the phase issue, not as
-  orphan branches.
+- **Planning.** Check [current status](docs/STATUS.md), the relevant
+  issue and the [migration history](docs/ROADMAP.md). Keep progress
+  with the issue and link supporting design notes.
+- **Documentation.** Use [the index](docs/README.md). Update the
+  [user guide](docs/USER_GUIDE.md) with the steps, defaults, expected
+  result and sharing implications of a feature. Keep dated records
+  intact and point to the replacement when a design is superseded.
+- **Logo.** Edit [the source SVG](icons/source.svg), run `npm run icons`
+  then `npm run docs:disciplines` to refresh the embedded handbook logo.
+  Check in the generated PNGs and handbook. Use [brand.css](src/shared/brand.css)
+  and `xr-brand` alongside a visible title. Page favicons and guide
+  headers use the toolbar's `icons/icon-48.png`. Verify at narrow widths.
 - **Engineering journal.** The JOURNAL is the chronological log of
   bugs, design decisions, and external platform changes. Entries live
   in `docs/journal/YYYY-MM.md` — one file per month, oldest first.
@@ -62,8 +70,10 @@ codebase — here's what you need to know.
 
 ## Dev setup
 
+Use Node.js 22 or later and the committed npm lockfile.
+
 ```sh
-npm install            # installs esbuild + readability + turndown + dev deps
+npm ci
 npm run build          # produces dist/*.bundle.js
 npm test               # node --test over tests/*.test.mjs
 ```
@@ -79,13 +89,16 @@ Then:
    don't re-inject on extension reload** — you also have to reload
    (or navigate) any tab you're testing in.
 
-Optional:
+The project includes web-ext. To launch a temporary Firefox profile use
+`npx --no-install web-ext run`. For local CI checks after building, run
 
 ```sh
-npm i -g web-ext
-web-ext run            # launches Firefox with the extension loaded
-web-ext lint           # what CI runs
-web-ext build          # produces a .zip in web-ext-artifacts/
+npm run lint:js
+npm run lint
+npm run check:version
+npm run check:budget
+npx --no-install web-ext build --overwrite-dest
+npm run check:package
 ```
 
 ## Code conventions
@@ -114,10 +127,11 @@ web-ext build          # produces a .zip in web-ext-artifacts/
 - `npm run build` green (no errors, no new warnings).
 - `npm run smoke` green — the browser smoke loads the built extension
   in headless Chromium (`npx playwright install chromium` once per
-  machine). CI runs the same scenarios; `pages` gates every PR (every
-  extension page must run its init to the ready stamp with no uncaught
-  exception and no product `console.error`), the MA.6 walk is advisory
-  until the flip recorded in `docs/JOURNAL.md` 2026-09-07. A new
+  machine, or use `XR_CHROME` to select a compatible Chromium executable).
+  CI runs all three required scenarios. `pages` checks seven page boots
+  and console errors, `library` exercises research workflows and `ma6`
+  verifies extraction review and kind 30070. See the
+  [manual checklist](docs/SMOKE_TEST.md) for the remaining coverage. A new
   extension page joins `pages` by ending its init with
   `markReady('<dir>')` (`src/shared/smoke-anchors.js`).
 - The golden fixtures still pass. `tests/fixtures/{idb,wire,backup}/`

@@ -1,75 +1,73 @@
-# X-Ray — User Guide
+# <img src="../icons/icon-48.png" width="36" height="36" alt=""> X-Ray user guide
 
-A complete, feature-by-feature guide to X-Ray for people who **use** it —
-not who build it. It is written for an investigator building a corpus
-(the running examples come from a COVID-origins corpus), but nothing
-here is COVID-specific. Where X-Ray uses a word in a precise way —
-"state fact" versus "event fact", "contested" versus "insufficient
-evidence" — this guide gives the exact meaning the code enforces and a
-concrete example.
+This guide covers [X-Ray 0.9.0](../CHANGELOG.md) and the latest
+[steps for building from source](../README.md#install).
+Use **Settings → User guide** to get back here. The
+[capture guide](CAPTURE_GUIDE.md) covers site-specific instructions.
 
-> **Scope.** This guide documents what the tool *does*. Where a feature
-> is gated off by default, or is authored from the browser console
-> rather than a polished UI, it says so plainly. For the wire format,
-> see [`NIP_DRAFT.md`](NIP_DRAFT.md); for the audit philosophy, see
-> [`PHILOSOPHY.md`](PHILOSOPHY.md); for per-platform capture quirks, see
-> [`CAPTURE_GUIDE.md`](CAPTURE_GUIDE.md).
+## Your first investigation
 
-Screenshots are referenced inline as `[SCREENSHOT-nn]` and listed with
-capture instructions in [the appendix](#appendix-screenshot-shot-list).
-They are placeholders — a human with a browser fills them in.
+Try this with two public articles about the same event. You can do the
+exercise without paying for a model or publishing anything.
 
----
+1. [Load X-Ray](#21-install-and-load). In **Settings → Setup**, choose
+   **Research & Publish → Private Local / Cloud Vault Only** and save.
+   You can capture and tag without signing. Keep optional uploads and
+   analysis off for this exercise. If you create a [Local identity](#22-signing-identity),
+   back up the key privately.
+2. On the first article, click the icon. In **Reader**, verify the byline,
+   URL and body. Select the name of an organization and choose an existing
+   match or **New as** → 🏢. Select a sentence with a checkable number,
+   choose **Add as claim**, check who said it and save. Look for the new
+   claim card. Repeat on the second article.
+3. Right-click X-Ray → **Open Research Library → On this device**.
+   Open each capture to check the wording. In **Compare claims**,
+   choose the first claim and use **Browse** to find the second.
+   Before linking them, check that both numbers cover the same time and
+   population. A count of homes and a count of residents can both be correct.
+4. Open **My Archive → Ask / Retrieve**. Search for the organization,
+   select relevant passages and use **+ New case** to group their sources.
+   Open that project in the Library to return to its sources together.
+5. Download a [full backup](#26-backups). Stop here to keep the work
+   unpublished. Read [Publishing](#6-publishing) before sharing anything publicly.
 
 ## Table of contents
 
 1. [What X-Ray is](#1-what-x-ray-is)
-2. [Setup](#2-setup)
+2. [Setup](#2-setup) · [Modes and sharing](#choose-a-mode) · [Data sharing](#24-models-and-data-sharing) · [Switches](#25-feature-flags) · [Backups](#26-backups) · [Transcription](#27-transcription)
 3. [Capturing a page](#3-capturing-a-page)
-4. [The reader](#4-the-reader)
-5. [The judgment vocabulary](#5-the-judgment-vocabulary) — the heart of the guide
-6. [Publishing](#6-publishing)
-   - [Research Library](#research-library)
-7. [The portal ("My Archive")](#7-the-portal-my-archive)
+4. [The reader](#4-the-reader) · [Assisted review](#assisted-review) · [Quotes and questions](#quotes-and-questions) · [Blossom](#archive-media-on-blossom)
+5. [The judgment vocabulary](#5-the-judgment-vocabulary) · [Right of reply](#right-of-reply)
+6. [Publishing](#6-publishing) · [Web Lens](#share-a-public-record) · [Research Library](#research-library) · [Compare claims](#compare-claims) · [Projects](#projects)
+7. [My Archive](#7-the-portal-my-archive) · [Ask / Retrieve](#ask--retrieve) · [Sync and recovery](#sync-and-recovery)
 8. [The side panel](#8-the-side-panel)
 9. [Cases (the investigation workspace)](#9-cases-the-investigation-workspace)
-10. [The Network (following other researchers)](#10-the-network-following-other-researchers)
+10. [Network](#10-the-network-following-other-researchers) · [In-page and YouTube notes](#in-page-and-youtube-notes)
 11. [Glossary](#11-glossary)
 12. [Troubleshooting](#12-troubleshooting)
-13. [Appendix: screenshot shot list](#appendix-screenshot-shot-list)
 
 ---
 
 ## 1. What X-Ray is
 
-X-Ray is a browser extension that turns any web page — a news article, a
-Substack post, a YouTube video with its transcript, a tweet, a
-Facebook/Instagram/TikTok post, a PDF — into clean Markdown, lets you
-**annotate what you're reading with structured judgments** (who it's
-about, what it claims, whether those claims hold up), and **publishes**
-the result to [NOSTR](https://nostr.com), a decentralized network of
-relays.
+A **capture** is a saved edition of a source. A **claim** records a
+statement from that source. An **assessment** records your response. A
+**case** groups sources around a question. X-Ray keeps a single archive
+across cases and signing profiles.
 
-The four verbs, in order: **capture → structure → judge → publish.** You
-capture a page, structure it (entities, claims), judge it (assessments,
-verdicts, audits), and publish the artifacts as signed events anyone can
-fetch and verify. Because everything is signed and content-addressed,
-your corpus is portable, independently checkable, and not locked inside
-any one app.
+| To do this | Open |
+|---|---|
+| Capture the active page or review extracted text | Click X-Ray → Reader |
+| Read publications, compare individual claims or work through a project brief | Right-click → Open Research Library |
+| Import, search passages, analyze a case or reconcile relay copies | Right-click → Open My Archive |
+| Maintain people, organizations, aliases and cases | Right-click → Open Entity Browser |
+| Follow and review others' work | Enable Network in Settings → Advanced, then right-click → Open Network |
 
-Two more verbs sit on top: **organize** and **share.** Group related
-captures into a **case** — an investigation workspace that shows your
-corpus as a dossier, a graph, competing hypotheses, and (optionally) an
-LLM-written brief ([§9](#9-cases-the-investigation-workspace)) — and
-**follow** other researchers on the **Network** to pull their claims in
-and weigh them against your own
-([§10](#10-the-network-following-other-researchers)).
-
-Nothing is published until you say so, and the analytical work (tagging,
-claims, verdicts, audits, dossiers, cases) is fully usable **without ever
-publishing** — publishing is opt-in per feature.
-
----
+NOSTR relays are servers that accept and return signed events. A signature
+identifies the publishing key. The byline and quoted speaker can be
+different people. Check the original source before relying on any claim.
+You can work without publishing. Opening remote sources or images, relay
+reads, uploads, sync and model calls have their own privacy implications.
 
 ## 2. Setup
 
@@ -79,12 +77,12 @@ X-Ray is loaded as an unpacked extension. **A fresh `git clone` will not
 load on its own** — the manifest points at `dist/*.bundle.js`, which is
 a build output and is not committed. Two ways to get a loadable folder:
 
-- **Easiest — the packaged `.zip`.** Download `xray-<version>.zip` from
+- **Easiest — the packaged `.zip`.** Download the packaged extension ZIP from
   the [releases page](https://github.com/bryanmatthewsimonson/xray/releases)
   and unzip it. CI builds it, so `dist/` is already inside. No Node
   required.
-- **From source.** Needs Node.js 20+. `git clone` the repo, then
-  `npm install && npm run build`.
+- **From source.** Needs Node.js 22+. `git clone` the repo, then
+  `npm ci && npm run build`.
 
 Then load the folder that contains `manifest.json`:
 
@@ -96,11 +94,11 @@ Then load the folder that contains `manifest.json`:
 
 After any rebuild, click **reload** on the extension card **and** reload
 the tab you're testing — content scripts don't re-inject on their own.
-`[SCREENSHOT-01]`
 
-Everything in this guide works with the extension alone, with one
-exception: transcribing audio needs a companion service you run
-yourself — see [2.7](#27-the-transcription-companion-optional).
+Pin X-Ray from the browser's extensions menu. Settings shows the version
+and build. On a restricted browser page, switch to an ordinary web article
+to capture. The extension requests broad page access. Its legacy header
+rules are disabled. See [permissions](../README.md#permissions).
 
 #### Choose a mode
 
@@ -139,13 +137,13 @@ open X-Ray tabs after changing modes.
 
 X-Ray signs your published events. It defaults to **local signing** but
 never generates a key behind your back — the first time you open
-**Settings → Signing** you pick a method. `[SCREENSHOT-02]`
+**Settings → Signing** you pick a method.
 
 - **Local (recommended).** X-Ray holds a NOSTR private key (`nsec`) in
   the browser and signs on-device. Choose **New identity…**, enter a label,
   then **Generate & switch**, or
-  **Import nsec…** to bring an existing identity. **Show nsec** reveals
-  it for backup. **Reset** discards it. X-Ray keeps your primary signing
+  **Import nsec…** to bring an existing identity. **Show nsec…** reveals
+  the secret for an offline backup. Protect it like a password. X-Ray keeps your primary signing
   identity separate from public subject references.
 - **NIP-07.** Signing is delegated to a separate signer extension
   (nos2x, Alby). Install it first, then pick this option; each publish
@@ -157,9 +155,10 @@ never generates a key behind your back — the first time you open
 - **NSecBunker.** Remote signing over a bunker URL. Enter the URL and
   click **Test connection**.
 
-An always-visible **Active method** line shows the current method and
-`npub` (your public identifier). You can keep multiple identity
-profiles and switch between them.
+Click **Save** after choosing the method. Check **Active method** and
+the public key before publishing. Use **Save current as profile…** to
+retain a current identity before switching. A switch changes future
+signing. Existing publication history and local captures remain in place.
 
 Your selected identity signs all new events. Each event still has its own
 signature. Older signatures, keys, aliases and relationships stay in place.
@@ -229,50 +228,46 @@ because they may contain secret keys.
 
 **Settings → Relays** lists the relays you publish to and read from,
 each a row with URL, **read**, **write**, and **enabled** toggles.
-Disabled relays are skipped entirely; the publish picker offers only
-enabled + writable relays. Start with 3–4 independently operated relays
-so no single operator can drop your corpus. `[SCREENSHOT-03]`
+Choose **Add relay**, enter its WebSocket URL (usually `wss://…`),
+set **Read**, **Write** and **Enabled**, then **Save**. Disable a row to
+skip it. The publish picker uses enabled write relays. A relay can observe
+queries, refuse writes or expire content. **Relay sync…** opens the
+[transfer tools](#sync-and-recovery).
 
-### 2.4 LLM assist and the API key
+### 2.4 Models and data sharing
 
-Several X-Ray features can call a large language model on your behalf —
-the **Suggest** pass (ONE reading per article: claim and entity
-proposals for review, cached so a case Analyze or entity page never
-re-pays for it), the **epistemic audit**, the **moral lens**, and the
-corpus-level passes on the case dashboard and dossiers: the **corpus
-synthesis** brief, the **cross-article link** suggester, the batch
-**analyze-after-import** pass, the **corpus audit** and **forensic**
-sweeps, the **entity audit**, and the **entity page**. Every one needs an **Anthropic API key**,
-set in **Settings → Advanced → LLM assist**, *and* its own feature flag
-(§2.5): the flag reveals the control, the key lets it run. You can also
-pick the model (Claude Fable, Opus, Sonnet or Haiku); with a key saved, the list
-also shows newer Claude models your Anthropic account offers, under
-**Newer — not yet verified with X-Ray**. The key is stored in its own
-secret slot, is never logged or exported, and no article text leaves the
-device until **both** gates are satisfied. Every result is a draft you
-review — nothing auto-saves or auto-publishes. `[SCREENSHOT-04]`
+Open **Settings → Advanced**. For text analysis, enable **LLM assist**,
+choose a model, enter the matching provider key, pick the artifact types
+to suggest and click **Save** at the bottom. Use the status by each key
+to check it is set. A blank field keeps a stored key. Use its **Clear**
+button to remove it. Reopen Reader after changing settings.
 
-Cost note: a **quick** audit is **one** API call; a **thorough** audit is
-**eight** (one per dimension). A lens reading is one call per
-jurisdiction. A corpus synthesis is roughly one call per member article
-plus a reduce — and the per-article analyses are **cached** under a
-content-only key, so every surface shares one reading: a Suggest click,
-a Pre-analyze, an analyze-after-import, a case Analyze, and an entity
-page all reuse the same cached extract, and an article is paid for
-once, ever. On Claude Fable 5.1, Opus 5.5 and Sonnet 5.5, a reply that skips
-X-Ray's answer format costs one more call asking for it. You pay your
-own Anthropic bill; X-Ray never proxies.
+| Action | Data and destination |
+|---|---|
+| Suggest, audits, case analysis, Investigate, answer synthesis | The chosen Anthropic, OpenAI or Google Gemini model receives the relevant text, evidence and instructions. A corpus pass may send many complete articles. |
+| Describe images | Anthropic receives selected images and article context. This has its own **AI vision** switch. |
+| Fast Classification | TypeSafe Jev receives excerpts and metadata. Additional tools can send candidate names, links, quotes, questions, passages or images. Automatic triage runs on capture open if separately selected. |
+| Hybrid vectors and Jev reranking | An embedding provider may receive the query and indexed passages. Reranking sends the query and candidate text to Jev. Check both controls before searching. |
+| Suggest (local), local vectors and context headers | A running LM Studio model on loopback receives the relevant text. Configure its base URL and model under **Transcription**. |
+| Detect sponsors | For YouTube, SponsorBlock receives the first four hex digits of a hash of the video ID. Jev can analyze transcript text when no segments are available. |
+| Media archiving | With [Blossom](#archive-media-on-blossom) enabled, opening a capture can upload small files to the first enabled server. Public uploads may be readable before publication. |
+| Audio transcription | The [route](#27-transcription) determines whether a provider receives a direct file URL or uploaded audio. |
+
+Start with one short source. **Case synthesis** is a second switch for
+case analysis and Library investigations. Some passes reuse earlier
+extractions, but new calls, changed inputs and retries can incur charges.
+An interrupted job may have reached the provider. Check its status before
+rerunning. Results such as audits and extractions can be cached locally.
+Review each proposed claim or link before accepting it.
 
 ### 2.5 Feature flags
 
-The table shows the base defaults before Setup applies a profile.
-Most advanced features are **off by default**. To edit individual
-publishing switches, choose **Custom (Advanced)** in Setup. Controls
-for other features live under **Settings → Advanced** and
-the rest are flipped in DevTools via the `chrome.storage.local` key
-`xray:flags` (a plain object of `{ flagName: true }`). Importantly, the
-service worker always **accepts incoming** events of every kind — flags
-gate your **publish** paths and some panel tabs, not what you can read.
+These are the [base defaults](../src/shared/metadata/feature-flags.js)
+before [Setup](#choose-a-mode) applies a profile. To edit individual
+publishing switches, choose **Custom (Advanced)**. Save changes in
+**Settings → Advanced** and reopen the affected tabs. Blossom and Cloud
+Vault have separate save controls under **Relays**. Check the public
+Push preview separately before sending records.
 
 | Flag | Default | What it gates |
 |---|---|---|
@@ -284,129 +279,102 @@ gate your **publish** paths and some panel tabs, not what you can read.
 | `platformAccountPublishing` | off | Publishing platform-account identity links (32126) — discloses your account↔entity graph |
 | `entityCorpusPublishing` | off | Richer subject descriptions, public entity pages and the option to approve one feed note per article edition |
 | `llmAssist` | off | The reader "Suggest…" pass (the one article reading) + audit / synthesis / hypothesis / cross-article-link LLM *execution* (needs the API key) |
-| `moralLens` | off | The reader's lens-reading surface (needs the API key; independent of `llmAssist`) |
+| `moralLens` | off | Parked experiment, no Settings control |
 | `caseSynthesis` | off | The corpus-level LLM passes: "Analyze corpus…", "Pre-analyze", "Suggest links", hypothesis-edge suggestions, and entity-page generation (needs `llmAssist` + the API key) |
 | `networkPage` | off | The whole Network client surface (Feed / Queue / Follows page + its menu item and links) |
-| `reviewCoordination` | off | The portal "Request review" label + the Network "re-broadcast follows" button |
+| `reviewCoordination` | off | Internal only, no Settings control for Request review or rebroadcasting follows |
 | `followListPublishing` | off | Publishing a NIP-02 kind-3 mirror of who you follow (global scope only; consent dialog on first enable) |
 | `inlineOverlay` | off | Highlights on pages and videos. Reader mode enables this. |
 | `networkOverlay` | off | Author sync and on-demand lookups. Reader mode enables this. |
 | `liveUrlDiscovery` | off | Automatic relay lookups of visited page addresses. Reader mode switches this off. |
 | `extractionAnalysisPublishing` | off | Complete extraction units, including rejected or unreviewed passages and model prose. |
 | `captureAutomation` | off | The `#xray:capture` URL marker a driving agent can navigate to (capture only) |
-| `localTranscription` | off | The "Transcribe" surfaces: a "Capture & transcribe" right-click item on https pages, the reader's 🎙 button on captures with media, and the portal's "Transcribe a URL" panel. All of them talk to the loopback companion service (`companion/transcriber/`), which downloads audio with yt-dlp and transcribes it locally (WhisperX) or — only if you pick a cloud engine and save its key — by uploading the audio to AssemblyAI or Deepgram. |
-| `transcriptClaimDrafts` | off | The optional LM Studio pass over a finished transcript: drafts claim candidates through a loopback endpoint (localhost:1234). Local-only and free; every suggestion still needs your Accept. |
-
-The rule of thumb: **local analysis is never gated** (capturing,
-tagging, claims, verdicts, audits you import, the dossier) — flags gate
-what leaves your machine.
+| `localTranscription` | off | Companion engines, Capture & transcribe menu and Transcribe a URL |
+| `directCloudTranscription` | off | AssemblyAI and Deepgram direct routes in Reader |
+| `transcriptClaimDrafts` | off | Suggest (local) with LM Studio on transcripts |
+| `aiVision` | off | Describe images with the Anthropic key |
+| `jevAssist` | off | TypeSafe Jev classification and related tools with a separate key |
+| `blossomArchiving` | off | Media uploads, including automatic small assets |
+| `storeFirstPublish` | off | Internal only, journal signed events before relay attempts |
 
 ### 2.6 Backups
 
-Everything X-Ray holds lives in your browser profile — a profile wipe,
-a reinstall, or a machine change loses it unless you export. Three
-tools, all under **Settings → Advanced**:
+In **Settings → Advanced → Backups & sharing**, choose the file by
+who will receive it. Inspect the result and keep it somewhere outside
+the browser profile.
 
-- **Full backup** ("Backups & sharing" block → **Download full backup
-  (recovery)**) is the complete copy: settings, relays, feature flags,
-  saved identities **including private keys**, entities, claims,
-  judgments, the captured article archive, original source documents
-  (PDFs — a checkbox, on by default, with a size estimate), audit
-  records, and the signed-event journal. One JSON file that brings a
-  fresh install back to exactly this state via **Restore from
-  backup…** (restore *replaces* everything after a typed confirmation,
-  and downloads a safety backup of the current state first). Treat the
-  file like an `nsec`, because it contains yours — it is for
-  **recovery on your own machines**, never for sending to anyone.
-  API credentials (the LLM key, cloud transcription keys, the
-  companion token) are never included in any export — set those again
-  by hand on a new machine.
-- **Shareable copy** (**Download shareable copy (no keys)**) is the
-  file to give a colleague. It omits private keys, Library bookmarks,
-  private project notes, questions, pins and comparison drafts. It still includes captures
-  and page notes. They bring it in with **Import & merge…** — current X-Ray
-  *refuses* to Restore a shareable copy, because a replace-all from a
-  key-free file would erase the recipient's own identities. That
-  refusal only exists in X-Ray from 2026-08-10 onward, so make sure
-  the recipient is up to date before sending one (on an older version
-  the file looks like a normal backup, and restoring it would wipe
-  their identity keys — recoverable only from the safety backup the
-  restore downloads first). This is the export to use whenever a file
-  leaves your machine.
-- **Workspace backup** ("Workspace" block) is the smaller,
-  content-only snapshot the fresh-workspace flow offers — it does not
-  cover the article archive or audit records.
-- **Signed-events bundle** (**Export signed-events bundle**) is not a
-  backup of your machine but of your *published corpus*: the raw
-  signed JSON of every event you've published. Anyone can rebroadcast
-  it to any relay — publish it alongside your work and your corpus
-  survives a relay shutting down.
+| Action | What it contains and when to use it |
+|---|---|
+| **Download full backup (recovery)** | Settings, identities **including private keys**, authored records, article archive, audits and signed-event journal. Keep **Include original source documents** checked to recover original files. Store securely offline. |
+| **Download shareable copy (no keys)** | Omits signing keys and personal Library data such as private project notes, pins and comparisons. Still contains captured material, **page notes**, saved research and potentially sensitive URLs. Review before sharing. |
+| **Export signed-events bundle** | Signed events in the journal. Recipients can rebroadcast them. This cannot restore unpublished work or signing identities. |
+| **Archive data → Download backup (JSON)** | Smaller storage snapshot including private keys. Omits the IndexedDB capture archive, audits and event journal. The reset flow also downloads this snapshot. |
 
-Make a full backup before anything risky (reset, browser profile
-changes) and after any big capture or publish session.
+**To recover your own installation**, close other X-Ray tabs, choose
+**Restore from backup…** with a full recovery file and read the replacement
+warning. Check the safety download before confirming. Inspect any skipped
+records after reload. Enter provider keys and the companion token again
+on a new device. Credentials are excluded from these exports.
 
-### 2.7 The transcription companion (optional)
+**To add another collection**, choose **Import & merge…** and review the
+counts. This adds missing records and merges extraction reviews while
+keeping your identities and settings. Shareable copies require merge.
+Use an up-to-date build on both machines.
 
-Transcribing audio — the **Transcribe** button on a YouTube capture, and
-podcast audio — is the one X-Ray feature the extension cannot do alone.
-It needs a small Python service that you run on your own machine, from
-[`companion/transcriber/`](../companion/transcriber/README.md) in this
-repo. Skip this whole section if you don't need transcripts.
+**Before resetting**, make a full backup, pause automatic sync and close
+other X-Ray tabs. **Reset archive data…** clears local research and entity
+keys while retaining settings and saved identities. **Clear signing key
+and settings…** in Danger zone removes the active local key, provider
+credentials, preferences and flags. Saved profiles and archive data remain.
+Neither operation retracts published events. For legacy workspaces, first
+download each backup, choose **Consolidate all into unified archive**,
+reload and verify the records before removing legacy copies.
 
-**The thing people get wrong:** choosing a cloud engine does *not* let
-you skip the companion. The audio download (yt-dlp) always runs locally,
-and the companion is what uploads to AssemblyAI or Deepgram. Cloud
-engines let you skip the *GPU*, not the service.
+For a second device, see [Cloud Vault and relay sync](#sync-and-recovery).
 
-| What you want | Companion | GPU + driver | Hugging Face token | Cloud API key |
-|---|---|---|---|---|
-| No transcription | not needed | — | — | — |
-| Local transcription | **required** | **required** (NVIDIA, R580+ / CUDA 13) | **required** | — |
-| AssemblyAI / Deepgram | **required** | not needed | not needed | **required** |
+### 2.7 Transcription
 
-Everything below runs from `companion/transcriber/` inside the repo, on
-Windows. Linux x86-64 is supported by the lockfile but has no documented
-command set; macOS gets CPU-only PyTorch and no NVIDIA wheels.
+If text already exists, use **Reader → Media…** to attach it to this URL,
+or **My Archive → Add ▾ → Import transcript…** for a standalone capture.
+Pasted text, speaker lines, VTT and SRT are supported. Check the detected
+format and attribution in the [import guide](CAPTURE_GUIDE.md#podcast-transcripts-import).
 
-1. **Install [uv](https://docs.astral.sh/uv/)** — the Python manager the
-   service uses. It provisions its own Python, so you don't need one.
-   `winget install --id astral-sh.uv -e`
-2. **Install ffmpeg** — `winget install Gyan.FFmpeg`. **Required for
-   every engine, cloud included:** the service refuses to start without
-   it.
-3. *(Local engine only)* **Get a Hugging Face read token**, accept the
-   terms for
-   [`pyannote/speaker-diarization-community-1`](https://huggingface.co/pyannote/speaker-diarization-community-1),
-   then `setx HF_TOKEN hf_your_token_here`. Without it a local job
-   **fails outright** — you don't get a transcript missing its speaker
-   labels, you get no transcript.
-4. **Install dependencies** — `uv sync`. This pulls the CUDA wheel set
-   (several GB), and does so even if you only ever use cloud engines.
-5. **Start it** — `uv run xray-transcriber`, or double-click
-   `start-transcriber.bat`. Leave the window open; it runs in the
-   foreground. The extension **cannot start it for you** — browser
-   extensions can't launch programs. **To stop it, press `Ctrl+C` in
-   that window** (or close the window); there is no stop button in the
-   extension, for the same reason.
-6. **Turn the feature on** — Settings → Advanced → Transcription, check
-   *Enable "Transcribe" for YouTube captures*. It's off by default, so
-   nothing appears in the reader until you do.
+For new speech recognition, choose a route in **Settings → Advanced →
+Transcription**. Save and reopen the capture.
 
-After any `setx`, open a **new** terminal before starting the service —
-`setx` never updates shells that are already open, which is the usual
-reason a token "isn't picked up".
+| Route | Setup | What happens |
+|---|---|---|
+| Direct cloud | Enable direct transcription and save an AssemblyAI or Deepgram key | The provider receives and downloads the public media URL. No companion needed. Unavailable for YouTube and many protected players. |
+| Companion, local | [Install and start the companion](../companion/transcriber/README.md#on-demand-setup), enable Transcribe for media captures, choose Local | yt-dlp downloads media and WhisperX transcribes locally with speaker diarization. Follow the GPU, ffmpeg and Hugging Face setup instructions. |
+| Companion, cloud | Start the companion, enable media transcription, select AssemblyAI or Deepgram and supply its key | The companion downloads the file and uploads the audio to that provider. It needs ffmpeg. Cloud inference needs no local GPU. |
 
-Settings → Advanced → Transcription shows a live indicator for all of
-this: whether the service is reachable, which engine will actually run,
-and what to do when it isn't running.
+For **on-demand startup**, open **Advanced → Transcription**, run the
+displayed installer command from the repository root, then enable
+on-demand startup. Include `--local` for WhisperX. The browser starts
+the companion when needed and closes it when idle. A manual server is
+also supported. See [companion setup](../companion/transcriber/README.md#on-demand-setup).
 
-**What leaves your machine.** On the local engine, nothing — audio and
-transcript stay on your computer. On AssemblyAI or Deepgram, **the audio
-is uploaded to that provider**. Your API key is stored in the extension,
-sent with each job, held in memory by the companion, and never written
-to its disk or logs.
+1. Capture the episode page. If necessary, declare podcast or video in
+   **Media…**. With the companion enabled you can also right-click a
+   supported HTTPS page → **Capture & transcribe** or use **My Archive →
+   Add ▾ → Transcribe a URL…**.
+2. Use **▾** beside **Transcribe** to inspect available engines and
+   estimates. Pick the intended route. Read the URL or audio disclosure.
+   A direct provider receives the full file URL, including query parameters.
+   Avoid sending private feeds or links that contain access tokens.
+   **Companion default** follows the service's own configuration.
+3. Follow the progress in Reader. Check the resulting text against the
+   audio. Use **Speakers…** to map voice labels to person entities. If
+   one speaker was split into two labels, map both to the same person.
+4. Optionally run a local model in LM Studio, enable **Suggest (local)**
+   and enter its loopback URL and model. After transcription finishes,
+   choose **Suggest (local)…** to review quoted claims and entities.
+   Accept only those the recording supports.
 
----
+For manual HTTP mode, leave the service running and match the port
+(default `8756`) and optional service token, and choose **Recheck now**.
+The companion auth token, Hugging Face token and cloud key serve different
+purposes. Never place one in another's field.
 
 ## 3. Capturing a page
 
@@ -417,10 +385,17 @@ to its disk or logs.
 - **`Cmd/Ctrl + Shift + X`** — the keyboard shortcut, same effect.
 - **Right-click → "Capture this page with X-Ray"** — from the page or
   the toolbar icon. The toolbar icon's right-click menu also has Entity
-  Browser, Settings, and Capture tips.
+  Browser, Research Library, My Archive, Settings and Capture tips.
 
-On `chrome://`, `file://`, or extension pages the content script can't
-run, so the click opens **Settings** instead. `[SCREENSHOT-05]`
+On restricted browser and extension pages, the click opens **Settings**.
+For a local `.pdf` tab, use the file picker to give Reader the document.
+
+**Capture automation.** For a batch driven by a browser agent, enable
+**Settings → Advanced → Capture automation**, save, then navigate to a
+source ending in `#xray:capture`. X-Ray removes that marker, opens Reader
+and reports the result in the page's `data-xray-captured` attribute.
+It does not accept proposals or publish. Turn it off afterwards, since
+any link with this fragment can trigger capture while enabled.
 
 ### 3.2 Per-platform notes
 
@@ -433,13 +408,16 @@ capture looks thin and how to improve it.
 
 ### 3.3 PDFs, books, transcripts, and batch import
 
-X-Ray reconstructs PDF text (and tables, row-by-row) into Markdown, and
+For a PDF, click X-Ray on the document or right-click the icon →
+**Open a PDF by URL…**. Check the page order and figures against the
+original before quoting. X-Ray reconstructs PDF text (and tables, row-by-row) into Markdown, and
 archives the original bytes so figures resolve later. A Google Drive PDF
 preview routes into the PDF pipeline automatically when the tab's title
 names a `.pdf`. When automatic capture can't reach a document, an import
 picker lets you hand X-Ray the file directly.
 
-The portal header adds import entry points that don't need a live tab:
+Choose **My Archive → Add ▾** for all three imports. For transcripts and
+URL lists, **Sources ▾** in a case also adds the results to that case.
 
 - **Import transcript…** — a podcast or video transcript (URL-first, or
   paste / upload; see the
@@ -489,7 +467,14 @@ chip.
 
 If a capture looks paywalled or truncated, X-Ray checks for a richer
 version — a longer local copy or a relay-hosted one — and offers it in a
-banner. `[SCREENSHOT-06]`
+banner.
+
+Pick **Load archive** to inspect the offered copy. Control the offer in
+**Settings → Advanced → Reader → Archive banner** (Always, Only when
+richer or Never). A separate **Content changed** banner compares words
+with a prior capture. Choose **Show changes** to inspect edited passages.
+A changed view count or different transcript line breaks alone should
+not trigger it. Check the date and edition before reusing a quote.
 
 **Archive and mirror captures.** When you capture from an archive
 (`archive.today`/`archive.ph`, the Wayback Machine) or an arXiv
@@ -506,7 +491,7 @@ mirrors. A note under the byline reads either:
   than guess.
 
 The fetched address is preserved as provenance and, when you publish,
-rides as a `capture-url` tag. `[SCREENSHOT-07]`
+rides as a `capture-url` tag.
 
 ### 3.7 Outbound links
 
@@ -522,7 +507,6 @@ there", not "this article endorses it".
 ## 4. The reader
 
 The reader is where a capture becomes an annotated artifact.
-`[SCREENSHOT-08]`
 
 ### 4.1 View modes and editing
 
@@ -558,17 +542,24 @@ each with an icon:
 
 Tagging the same entity across many captures builds a cross-capture,
 cross-platform picture of that entity — and a **case** entity is what the
-portal's case dossier assembles around. `[SCREENSHOT-09]`
+portal's case dossier assembles around.
+
+Search before creating a record. Choose the matching result, or correct
+the selection in the search box and pick a type under **New as**. Check
+the tagged name and entity chip. Open **Entities** to correct the record
+or review possible duplicates.
+
+![Reader showing the selection menu with entity types, Add as claim, Quote and Mark finding on a sample river survey](guide-images/reader.png)
 
 ### 4.4 Claims
 
-Select a sentence and **mark it as a claim** (📋). A claim is an atomic,
+Select a sentence and choose **Add as claim** (📋). A claim is an atomic,
 checkable assertion lifted out of the article. On a claim you can set:
 
 - **Key claim** (⭐) — central to the piece, not incidental.
 - **Quote** — the verbatim supporting text.
-- **Anchor** — a stored pointer back to the passage (so "locate" jumps to
-  it even after edits).
+- **Anchor** — a pointer back to the passage. If the words have changed,
+  check the original edition before relying on a match.
 - **About** — which entities the claim concerns.
 - **Who said it** — the asserter, as an **entity**. This defaults to the
   article's author (capture a claim from the W.H.O. origins paper and
@@ -584,11 +575,91 @@ checkable assertion lifted out of the article. On a claim you can set:
 Claim rows also carry action buttons: assess (⚖ / ⚖✓ when you've already
 assessed), adjudicate (🏛 / 🏛✓ when propositions exist), and link (🔗)
 to another claim. A ⚠ badge means the claim is in a contradiction; a 🌐
-means it's been published. `[SCREENSHOT-10]`
+means it's been published.
 
 Claims have a light **type** for the picker (`factual` 📋, `causal` ➡️,
 `evaluative` ⚖️, `predictive` 🔮). This is a rough sort; the *rigorous*
 classification happens in adjudication (§5.4).
+
+Save and check the claim card against the original. **Others’ claims**
+queries configured relays for the article. Check authorship before
+incorporating someone else's assertion.
+
+### Quotes and questions
+
+- **To make a claim from a quotation**, select text and choose **❝ Quote**
+  in the selection menu. This opens the claim form with speaker attribution.
+- **To preserve someone's words independently**, choose **+ Quote** in
+  the Quotes and Questions panel. Check the exact text, speaker, who
+  quoted them and any missing context, then **Save quote**. For example,
+  if a journalist reports a mayor's remarks, the mayor is the speaker
+  and the journalist goes in **Cited by**.
+- **To track a question**, choose **+ Question**. Save the exact words,
+  who asked and, optionally, a general version for grouping. Preserve
+  dates and names in the verbatim field even if the FAQ omits them.
+- With TypeSafe configured, **Jev quotes** and **Jev questions** screen
+  candidates. Check matches against the source. For bulk extraction,
+  filtering and promotion to a claim, see [Ask / Retrieve](#ask--retrieve).
+
+### Assisted review
+
+1. With [LLM assist](#24-models-and-data-sharing) enabled, click **Suggest…**
+   in Reader. Review proposed names against existing entities and aliases.
+   Check each claim against its highlighted wording and speaker before
+   accepting it. Reopen imported sources with pending suggestions to
+   review their drafts. Case analysis can reuse a cached article reading.
+2. For faster classification, enable **Fast Classification (TypeSafe
+   Jev)**, set its key and model, save, and use **Test connection**.
+   Leave automatic triage unchecked to control when excerpts are sent.
+   Choose **Classify** to inspect possible source type, topics and thin
+   capture warnings. Apply a source type or click a topic to keep it.
+   Review suggested citation roles in **Media…**. Check ambiguous entity
+   matches manually.
+3. On an eligible transcript, **Detect sponsors** checks SponsorBlock
+   for supported video and can use Jev. Toggle ranges to see folded text
+   or use **Copy timestamps**. For articles, **Clean ads / promos…**
+   previews blocks. Uncheck anything worth preserving before **Remove
+   selected**. This edits the body and changes the content hash.
+4. With **AI vision** and an Anthropic key, open **Describe images…**.
+   Select only images you can share. **Pre-filter (Jev)** optionally sends
+   images to TypeSafe to identify likely decorative content. Check the
+   remaining selection before sending it to Anthropic. Compare the caption
+   and transcribed text with the image, deselect errors, then **Merge
+   accepted notes**. The model attribution becomes part of the article.
+
+### Archive media on Blossom
+
+**Check the destination before enabling this.** With a server configured,
+opening an editable capture can upload images, screenshots, source PDFs
+or EPUBs, figures and WebVTT transcripts automatically to the first
+enabled server. This can happen before publication. Anyone with the hash
+may be able to read files on a public server. Use an access-controlled
+server for sensitive work. [Cloud Vault](#sync-and-recovery) encrypts
+its own copies separately.
+
+1. Go to **Settings → Relays → Media archiving (Blossom)**. Enable it,
+   choose **Add server**, enter the server address, set the default
+   quality and **Save media archiving**. Check the active local signing key.
+   Use **Pull server list** to merge a published list. **Publish HTTPS
+   servers** publicly associates those addresses with your identity.
+2. In Reader, use **Archive assets…** to add files, or **Archive audio…**
+   or **Archive video…** for the main recording. Start the
+   [companion](../companion/transcriber/README.md) for recording downloads.
+   Select a destination, optional mirrors and quality. If offered, choose
+   whether to transcribe in the same job.
+3. Review the prepared recording's size, hash and destination before
+   **Sign & upload**. Check the **Archived** indicator and test playback.
+   A transcript timestamp should locate the passage. Open **Archived**
+   again to manage more assets.
+4. Publishing can attach media references to the article. **Publish
+   without archiving** skips the offered recording upload. It cannot
+   retract small assets already sent.
+
+### Removing a local capture
+
+Choose the trash button in Reader and review the count of prior versions
+and linked records before confirming. Deleting an archive copy can leave
+claims behind. It does not delete relay events or uploaded media.
 
 ### 4.5 The reader icon legend
 
@@ -618,6 +689,10 @@ the shape that corpus produces.
 
 An **assessment** is your take on one claim: an optional **stance**, one
 or more **labels**, and a rationale.
+
+On a claim card choose **⚖ Assess**, select your stance and labels,
+mark the specific passage if relevant, explain your reasoning and save.
+Return via **Edit assessment** in the Library to revise your assessment.
 
 **Stance** is a discrete −2…+2 scale:
 
@@ -650,13 +725,20 @@ origin" over a body that only quotes one preprint — stance −1, labels
 
 ### 5.2 Relationships between claims
 
-Typed links join two claims (kind 30055 on the wire):
+Use **🔗** on the source claim, find the target and choose the
+relationship. Review direction before saving. For cross-source work use
+[Compare claims](#compare-claims).
 
 - `contradicts` — the two can't both be true (**symmetric**).
 - `supports` — the source backs the target (directional).
 - `updates` — the source is a newer statement that revises the target
   (directional: source = later, target = earlier).
 - `duplicates` — the two state the same thing (**symmetric**).
+- `depends-on` — A requires B. For "all twelve sites passed" to hold,
+  "site one passed" must hold. Select the broader assertion as A and the
+  necessary premise as B. The load count shows how much rests on B.
+  A premise warning records an adjudicator's ruling and does not by
+  itself create a verdict on A.
 
 A separate **revision / story-change** family (directional, source =
 earlier statement, target = later) captures how a narrative *moves*:
@@ -696,6 +778,13 @@ Adjudication is X-Ray's most rigorous layer. It first **classifies** a
 proposition, then lets you record **verdicts** on it — with a firewall
 that keeps values and interpretations out of the true/false machinery.
 
+Choose **🏛 Adjudicate**. Separate a compound claim into propositions.
+For each, pick its class, identify the subject and role, supply time
+precision where appropriate, and state what evidence would settle it.
+Choose a standard and state, add supporting and opposing evidence from
+other claims, record caveats and save. Use **Review ruling** in the
+Library to see the chain or record a superseding verdict.
+
 #### Proposition classes
 
 This is the "state fact vs event fact" distinction the COVID corpus
@@ -720,9 +809,8 @@ has no "when", it's a condition that either holds or doesn't.
 `stated-commitment` are **truth-adjudicable** (can get a true/false
 verdict). `interpretation` and `stated-value` are recordable — you can
 classify them, which documents *why* they're firewalled — but they never
-get a verdict. Their honesty is assessable through the assessment layer
-(§5.1) or the moral lens (§5.7), never ruled "true" or "false". This is
-deliberate: it keeps X-Ray from becoming an orthodoxy enforcer.
+get a verdict. Use an [assessment](#51-assessments-a-stance-on-a-claim)
+to discuss interpretations and values.
 
 #### Subject role
 
@@ -772,6 +860,11 @@ time rather than overwriting it. Mandatory caveats ride each verdict.
 
 ### 5.5 Integrity findings (words vs deeds)
 
+First save a stated commitment or value and relevant action propositions
+for the same subject. In **Reader → Claims → Integrity…**, pick the
+subject and both sides, record the match, explain any gap and check the
+cited evidence before saving.
+
 An **integrity finding** pairs a `stated` commitment or value against
 `enacted` action-facts about the *same* entity and rules the **match**:
 
@@ -800,19 +893,23 @@ action-fact, or `revision` if they openly changed the policy.
 
 ### 5.6 Epistemic audits
 
-An **audit** scores an article against eight dimensions of journalistic
-epistemics. You can **import** an audit produced by the external scorer
-CLI, or **run** one in-extension (needs `llmAssist` + the API key).
+Check the source type in **Media…**. With LLM assist and a provider key,
+open the audit controls in Reader. For an externally prepared audit, use
+**Settings → Advanced → Epistemic audits → Import audit JSON…**. It must
+match the captured body. Use **Export audit ledger…** to take the local
+results with you. Publishing requires a separate switch.
 
-**Quick vs thorough:**
-- **Quick** — one LLM call scoring all eight dimensions. Lower rigor; the
-  result carries a standing "single-shot orchestration — lower rigor"
-  caveat.
-- **Thorough** — one call *per dimension* (eight calls), each with the
-  full methodology. Higher rigor and higher cost. Progress shows a live
-  "N/8" counter, each completed dimension is saved as it lands, and an
-  interrupted run offers **resume** (only the missing dimensions re-run —
-  you're never billed twice). `[SCREENSHOT-11]`
+- **Quick** uses one lower-rigor pass for news. Read its caveat.
+- **Thorough** runs each module separately and saves completed modules.
+  Reopen the capture and choose **Resume** if interrupted. Failed calls
+  can still incur charges.
+- **Opinion or analysis** uses Thorough. Quick offers to switch. The
+  opinion modules examine premise accuracy, logic, steel-manning,
+  fact/interpretation separation, disclosure and originality, plus
+  asymmetric language, definitional precision and predictions. Compare
+  like families when interpreting results.
+
+For news, the following dimensions apply.
 
 **The eight dimensions** (seven scored, one unscored), with their weights:
 
@@ -888,6 +985,11 @@ Readers without the extension can use [Workflows](../packages/workflows/README.m
 
 ### 5.7 Forensic findings (behavioral maneuvers)
 
+Highlight the passage and choose **Mark finding**, or use **+ Finding**.
+Choose the subject and maneuver, quote the evidence, and enter the
+strongest competing explanation before saving. In a case you can review
+proposals from the forensic sweep one at a time.
+
 A **forensic finding** names a rhetorical/behavioral **maneuver** a
 subject performs *around* the truth and binds it to evidence. It carries
 **no stance, no score, and no intent field** — by construction. The five
@@ -923,42 +1025,17 @@ instead of it.
 
 ### 5.8 Lens readings (the moral lens)
 
-A **lens reading** reconstructs how a named **jurisdiction** would read a
-*normative/evaluative/framing* assertion — grounded only in that
-jurisdiction's own texts. Gated by `moralLens` + the API key. It is a
-**derived view**: nothing is saved durably, nothing is published, there
-is no wire kind.
-
-Jurisdictions are things *you* author in a local registry (X-Ray ships
-none):
-
-- `codified` — a legal code (statutes by citation).
-- `worldview` — a tradition (which can encode internal divisions).
-- `persona` — an author's corpus (a living-person guardrail applies:
-  only *editorially published* works are admissible, never social
-  captures).
-
-A reading assigns a **disposition** — `endorses`, `rejects`,
-`partially-endorses`, `reframes`, `out-of-scope`, or `silent` (the loaded
-corpus doesn't address it — never a guess) — with **cited authorities**
-(a `silent`/`out-of-scope` reading cites nothing; everything else must
-cite). For a *factual* assertion the lens may only report a **corpus
-stance** (`asserts` / `denies` / `silent`) — never a disposition; factual
-truth is the adjudication layer's job, not the lens's.
-
-Each reading carries a **confidence** (high/medium/low) that measures
-**fidelity of reconstruction** — how directly the corpus addresses the
-assertion, how unified the tradition is, how much inference was needed —
-**not** whether the assertion is true and **not** how strongly the
-jurisdiction feels. That distinction is load-bearing.
-
-> **Reality check:** the moral lens is authored and driven partly from
-> the browser console today, not a finished point-and-click UI. It works,
-> but expect rough edges; the manual walk is in the smoke test (§16).
-
----
+This experiment is parked. There is no Settings control to turn it on.
+See the [design notes](MORAL_LENS_JURISDICTION_DESIGN.md) for the
+jurisdiction vocabulary. Use an assessment to record your own stance.
 
 ## 6. Publishing
+
+For public release, choose **Share Research Publicly** or **Custom
+(Advanced)** in Setup. Verify your signer and write relays. Check that
+you have permission to redistribute the text and media. Review any
+selected comments and attachments before confirming. A later deletion
+request cannot recall public copies.
 
 ### Share a public record
 
@@ -982,7 +1059,7 @@ For an unpublished source or brief, **Publish & copy link** waits for relay conf
 Publishing turns your local artifacts into signed NOSTR events. From the
 reader's **Publish** flow, signing happens via your Active method (local
 toast, NIP-07 signer prompt, or bunker), and you get per-relay accept/
-reject results. `[SCREENSHOT-12]`
+reject results.
 
 **What publishes.** The Reader reviews the article (30023), selected
 comments, your claims (30040), referenced local subject records (30071)
@@ -1002,20 +1079,11 @@ Opting into historical replay sends their original signed events unchanged.
 The new publishing path never re-signs someone else's journal entries.
 Legacy entity profiles and key manifests stay archived.
 
-**Privacy at publish.** Everything published is public and signed with
-your `npub`. Your `nsec` never leaves the device. Publishing a
-platform-account link (32126) discloses your captured-account → entity
-graph — that's why it's separately opt-in. A published article carries a
-`capture-url` tag only for archive/mirror captures, and `link` tags for
-its external links.
-
-**Ledger and re-publish.** X-Ray tracks what you've published so a
-re-publish only re-emits what actually changed. Editing the body derives
-a new content hash — a republish becomes a *new* addressable event rather
-than silently replacing the old one; the portal's reconcile view absorbs
-this.
-
----
+A body edit changes the content hash and event ID. For the same author
+and URL-derived identifier, the newer long-form event can replace the
+older edition on relays. Keep a local backup of versions you need.
+Case briefs, Library comparisons and public relay pushes each have their
+own publication actions. See [event formats](NIP_DRAFT.md) for details.
 
 ## Research Library
 
@@ -1096,6 +1164,12 @@ from there. **Pinned sources** brings you back while this tab stays open.
   review. Pinning sources only sets the scope. No relationship exists
   until you explicitly link or publish two claims.
 - **Change** replaces one edition. **Clear pins** returns to corpus search.
+
+![Pinned river survey and baseline editions with one claim and its source wording on each side](guide-images/compare.png)
+
+In this example eight sites passed in one summer and five in the previous
+year. The results can coexist. Check the measurement period before marking
+two claims as contradictory.
 
 #### Find a comparison across the corpus
 
@@ -1198,7 +1272,7 @@ Public copies can persist.
 
 **Projects** show your existing X-Ray cases. Choose **New project** to
 start with a name and an optional case question.
-This uses X-Ray’s local primary identity. Project sources include tagged
+Project sources include tagged
 articles and sources linked through claims. **Add sources** lets you
 choose several editions from your Library. Local copies get a case tag.
 Published editions are pinned privately. **Import links** brings new
@@ -1240,7 +1314,8 @@ the full corpus or limit the second claim to the same project.
    answers, citations and dates. Review warnings after the corpus, claims
    or case question change. A closure records your judgment.
 
-Tracking, follow-ups and resolution history stay private to the workspace.
+Tracking, follow-ups and resolution history remain private project records.
+They travel with recovery backups and can sync through Cloud Vault.
 These research questions are separate from questions quoted in a source.
 Running analysis shares the selected question and analysis inputs with
 your configured provider. Nothing is published to Nostr by this workflow.
@@ -1257,17 +1332,122 @@ in Filters. The Library remembers your choice across sessions.
 
 ## 7. The portal ("My Archive")
 
-The portal is a full-tab, read-mostly view of everything you've
-published, reconciled against your relays. Its header also carries
-authoring-adjacent controls — add a viewer `npub`, **Import transcript…**,
-**Import book…**, **Import URLs…**, **Refresh**, and **Resync**.
-`[SCREENSHOT-13]`
+Right-click → **Open My Archive**. This is the management view for
+local work and relay events. [Research Library](#research-library) opens
+separately for reading and comparison.
 
-- **Library + facets + brush** — browse your corpus, filter by facets,
-  brush a time range.
-- **Reconcile** — compares local records against what the relays
-  actually hold.
-- **Inspector** — the raw event behind any item.
+1. Expand **Showing events signed by…** to see whose work is in view.
+   **Add viewer npub** adds another public key for reading. Change your
+   actual signing identity in Settings.
+2. Choose a type tab, search, narrow by platform, domain, case, client or
+   ledger status, or **Group by source**. Drag across the timeline to
+   select a publication range. Clear filters if a known source disappears.
+3. Open a row to inspect its identifiers and raw event. Use **Refresh**
+   for updates. **⋯ → Full resync** rebuilds the relay view. A
+   **remote-only** record has no corresponding local publication stamp.
+   A missing confirmation may mean a relay was unavailable. Check the
+   selected identity and read relays before rebroadcasting.
+
+### Ask / Retrieve
+
+1. In My Archive choose **Ask / Retrieve → Retrieve**. **Sync index**
+   refreshes the local search index. Check the source and passage counts.
+   It does not push your research to a relay.
+2. **For text search on this device, uncheck Hybrid vectors and Jev
+   semantic rerank.** They can start checked when providers are configured.
+   Enter a phrase or question, optionally filter by record kind, source
+   type, topic, entity or year, and choose **Retrieve**. The Top menu
+   limits the initial list. **Expand contradictions & primary sources**
+   adds linked claims and locally held primary sources.
+3. Follow **Open in Reader** or a timestamp to check the source. Distinguish
+   personal notes and unreviewed extractions from original testimony.
+   Results can start selected. Use **None** and check the passages
+   you actually want.
+4. Choose an existing case and **Add sources to case**, or type a case name
+   and **+ New case**. Passages from one URL count as one source. You can
+   also start inside a case via **Sources ▾ → Retrieve from archive…**.
+5. For an optional model answer, check the selected passages for sensitive
+   text, enable LLM assist and click **Synthesize grounded answer**.
+   Inspect the numbered citations, tensions and gaps. Verify every
+   inference before using **Copy Markdown**.
+
+![My Archive search for water samples with keyword mode, filters, a selected passage and case controls](guide-images/retrieve.png)
+
+**Semantic search.** Select OpenAI, Gemini or a configured local LM Studio
+embedding service. **Embed missing** processes indexed text, potentially
+including unpublished passages and notes. Check the provider first.
+**Stop** preserves completed work. **Hybrid vectors** combines semantic
+and keyword matches. **Jev semantic rerank** asks TypeSafe to assess the
+top hits. Its labels indicate relevance to the query. **Context headers
+(LM Studio)** adds local context for ambiguous passages. Re-embed after
+enrichment to use it in vector search.
+
+**Other tabs in Ask / Retrieve**
+
+| Tab | How to use it |
+|---|---|
+| **Quotes** | Use **+ Manual quote**, or select an archived source and **Extract with Jev + LLM**. Verify speaker, intermediary and exact words, then **Accept selected quotes**. Filter by attribution or function. **→ Claim** creates a separate claim for assessment or adjudication. |
+| **Questions / FAQ** | Use **+ Manual question** or select a source and **Extract & Generalize**. Check the original words (including any sourced comments), canonical phrasing, asker and in-source answer before **Accept selected questions**. Filter by type or answer state. Open grouped occurrences to check that the questions really match. |
+| **Facts & Defs** | Select an article or transcript, then **Extract Data Points & Definitions** with LLM assist. Filter by term, metric or dataset. Compare units, denominator, period and speaker against the quoted passage. **Clear source** removes the derived results for that source. |
+
+Use **Reader** to inspect the original and **Ask RAG** to continue the
+search. Manual entries need no model. For automatic extraction configure
+LLM assist and, for the Jev screening step, TypeSafe. Quotes and questions
+are saved records and can be sent by public relay sync. Facts, definitions
+and embedding data live in a rebuildable index. Preserve important findings
+as claims or notes before a reset.
+
+### Sync and recovery
+
+**Choose the destination first.** The **Sync** screen has a private
+Cloud Vault section and separate public pull and push sections. A
+successful public refresh does not establish that you have a backup.
+
+#### Cloud Vault
+
+1. Save a [full backup](#26-backups) and the primary secret separately.
+   In **Settings → Relays → Cloud Vault**, enable encrypted sync. Enter
+   optional relay overrides, one per line, or check the displayed defaults.
+   Select non-secret settings sync only if you want preferences such as
+   relays and feature switches to travel.
+2. To include source files, enable original PDFs, EPUBs and figures and
+   check the Vault Blossom servers. These uploads are encrypted. The
+   primary key, saved identity profiles and API credentials stay outside
+   the Vault. Encrypted records can include drafts, entity keys and page
+   notes. Hosts can still observe public keys, sizes and activity.
+3. Choose **Save Vault settings**, then **Sync now**. Check the counts,
+   last sync and any upload warnings. **Check Vault on relay** verifies
+   discovery under this identity. **Full upload** resends the collection.
+   Enable background sync and choose an interval if you want edits and
+   deletions to propagate. Keep an independent backup.
+4. On another device import the **same** local primary key, use the same
+   Vault destinations and check the remote summary. Choose **Merge from
+   Vault…** to retain local work and merge updates. **Full restore…**
+   replaces local library data and can lose unsynced work. Check the
+   preview carefully, then verify a draft and open an original document
+   before retiring the old device. Re-enter provider keys separately.
+
+#### Pull or push public events
+
+- **Recover published material.** Under **Pull**, choose source relays
+  and author keys. For an older account, add its npub. For the predecessor
+  userscript use the NAC relay and import options. Keep keypair files
+  private. **Scan relays (preview)** shows counts and failures. Select
+  local model hydration to work with the results, and the journal option
+  to retain signed originals. Choose **Pull to local** and inspect warnings.
+- **Move publications.** Under **Push**, set target relays. Prefer
+  verbatim journal copies to retain existing signatures. Review the
+  selected author groups. Other authors' historical events can be
+  replayed only with their original signatures.
+  **Sign & publish unpublished local items** can make drafts public.
+  Deselect every group you don't intend to send. **Scan local inventory
+  (preview)**, check counts and selected groups again, then **Push to
+  target relay**. Use **Gentle** for rate-limited hosts, **Pause** or
+  **Resume** during transfer and **Retry failed** for rejected items.
+  Canceling cannot recall completed sends.
+
+### Dossiers and cases
+
 - **Case dashboard** — for a `case` entity, the assembled **case
   dossier**:
   - **Shape of knowledge** — the *distribution* of verdict states over
@@ -1287,9 +1467,9 @@ authoring-adjacent controls — add a viewer `npub`, **Import transcript…**,
     ("links to N external sources · linked from M case articles").
   - **Entities × roles** — routing into each entity's coverage-capped
     record.
-  - **Add sources…** — an inline picker of archived articles not yet in
-    the case; choosing them tags them with the case entity (local only —
-    re-publish from the reader to update the wire `p`-tags).
+  - **Sources ▾ → Manage sources…** lists current members and lets you
+    filter the archive to add more. Changes to tags stay local until you
+    publish the capture again.
   - **Hypothesis map** — competing answers to the scope question side by
     side, with shared claims surfaced as **cruxes**; no winner is picked
     and there are no scores
@@ -1301,14 +1481,14 @@ authoring-adjacent controls — add a viewer `npub`, **Import transcript…**,
   - **Analyze corpus…** and **Suggest links** — the optional, flag-gated
     LLM **corpus synthesis** brief over every member article, and a
     lighter cross-article claim-link pass that proposes
-    supports / contradicts / updates / duplicates edges between existing
+    supports / contradicts / updates / duplicates / depends-on edges between existing
     captured claims from different sources
     ([§9.5](#9-cases-the-investigation-workspace)).
 - **Entity view** — a person/org's audit dossier, integrity record, and
   forensic lenses; the ego graph; viewer `npub`s.
 - **Entity page** — on the full entity dossier, a grounded
   Wikipedia-like page synthesized from the subject's captured corpus
-  (with `caseSynthesis` + the API key): cited prose sections whose every
+  (with LLM assist, Case synthesis and the provider key): cited prose sections whose every
   quote is machine-checked (sections whose citations all fail grounding
   are badged **uncited**), a **key-facts box** that is a curated list of
   claims — each entry shows its verbatim quote as the verification — the
@@ -1329,7 +1509,18 @@ events in, same dossier out. Nothing new is published to build it.
 
 The side panel is the **entity browser** — where you create, edit, and
 organize the people, organizations, places, things, and cases you've
-tagged. `[SCREENSHOT-14]`
+tagged.
+
+Choose **＋ New**, set the type and name and save. To correct a record,
+search for it, open it, edit and **Save changes**. Use **Health** to
+review possible duplicates. Check which record to keep before linking
+aliases or merging. Similar names alone can refer to different people.
+With assisted analysis configured, **Audit with LLM…** can propose
+additional corrections for review.
+
+**Export** and **Import** handle the registry. Inspect any file for keys
+before sharing it. These actions are separate from a full recovery backup.
+Use the case-specific exports below for collaboration.
 
 - **Entity browser** — every entity you've tagged, filterable by type,
   with a **＋ New** button, search, and merge/alias tools to collapse
@@ -1407,17 +1598,25 @@ question**, a **status**, and opened / closed dates.
 
 ### 9.1 What's "in" a case
 
-An archived capture belongs to a case if **either** one of its claims is
-*about* the case **or** the article itself is **tagged** with the case
-entity — the tag-∪-claim union. So there are a few ways to add a source:
+An article belongs to a case when it has a case tag, a claim about
+the case, or both. Open the case in **My Archive** to manage membership.
 
-- **Tag it** — from the reader's entity tagger, or the portal / side-panel
-  **Add sources…** and **Add to case** pickers. Tagging outside the reader
-  is local-only; an already-published capture keeps its old wire `p`-tags
-  until you re-publish it from the reader.
-- **Claim about it** — mark a claim whose subject is the case.
-- **Batch-import into it** — a case view's **Import URLs…** panel captures
-  a pasted URL list straight into the case (§3.3).
+- **Add an archived article.** Choose **Sources ▾ → Manage sources…**.
+  Under **Add archived articles**, filter by title, tick the relevant
+  items and choose **Add to case**. Check the updated member list.
+  You can also tag the case in Reader or use **Add to case** in the
+  side panel. Existing published tags change only if you republish.
+- **Find a passage.** Choose **Sources ▾ → Retrieve from archive…**,
+  search for a distinctive phrase and add the matching sources.
+- **Add new material.** Choose **Import URLs…** or **Import transcript…**
+  under **Sources ▾**. For a book, [import it in My Archive](#33-pdfs-books-transcripts-and-batch-import)
+  and add the relevant chapters individually.
+- **Connect a claim.** Mark a claim in Reader and identify the case as
+  its subject. The source then appears in the case through that claim.
+- **Detach a source.** For a tag-only member use **✕ remove** in the
+  evidence list. The capture stays in the archive. If claims still
+  refer to the case, inspect those references before changing them.
+  Removing a tag alone cannot detach an article linked by a claim.
 
 ### 9.2 The case dashboard
 
@@ -1447,7 +1646,7 @@ A scope question usually has more than one candidate answer. The
 **hypothesis map** lays those answers out side by side and files each
 attached claim as **supports** or **undermines** — a claim edged to two
 hypotheses with opposing roles surfaces as a **crux**. Add a hypothesis,
-attach a claim, or (with `caseSynthesis` + an API key) run **Suggest
+attach a claim, or (with LLM assist, Case synthesis and the provider key) run **Suggest
 edges…**. There is no weight, probability, or confidence anywhere, and
 nothing here is published — it has no wire kind.
 
@@ -1462,7 +1661,7 @@ runs locally, saves nothing, and publishes nothing.
 
 ### 9.5 Corpus synthesis and link suggestion (optional, LLM)
 
-With the `caseSynthesis` flag on and an API key set, the case dashboard
+With **LLM assist**, **Case synthesis** and the matching provider key set, the case dashboard
 offers two LLM passes:
 
 - **Analyze corpus…** runs a map/reduce over **every** member article and
@@ -1472,7 +1671,7 @@ offers two LLM passes:
   relationships to accept or reject one at a time.
 - **Suggest links** is a lighter, standalone pass over just the case's
   captured claim texts (no article bodies): it proposes
-  supports / contradicts / updates / duplicates edges between claims from
+  supports / contradicts / updates / duplicates / depends-on edges between claims from
   different sources. Already-existing pairs are rejected with a reason,
   never silently dropped.
 
@@ -1499,9 +1698,9 @@ not an entity's.
 
 ### 9.6 Sharing a case
 
-Two exports (side panel → **Export case**):
+Open a case in **Entity Browser**. Choose the export for your recipient.
 
-- **Case file (JSON / Markdown)** — a machine-readable case file plus a
+- **Export JSON** or **Export Markdown** — a machine-readable case file plus a
   readable report of the claims, assessments, and contradictions.
 - **Collaboration bundle** — share the case and related subject references
   with a collaborator. Matching subject references let you find both
@@ -1558,7 +1757,7 @@ Three tabs:
   consent dialog — who you follow becomes public and is irrevocable in
   practice — and every publish first merges with your existing remote
   kind-3 so a contact list from another client is never clobbered.
-- **Request review / re-broadcast** (`reviewCoordination`) — ask your
+- **Experimental, no Settings switch** — Request review / re-broadcast (`reviewCoordination`) — ask your
   followers for adversarial review of a published artifact, or
   re-broadcast the events of people you follow (verbatim, under their own
   signatures).
@@ -1589,13 +1788,53 @@ affected search.
 
 ---
 
+### Optional coverage checks
+
+For a check beyond your Circle, follow the [coverage setup](../packages/indexer/README.md#browser-discovery).
+Choose a signed offline download to match pages on your device, or use
+the four-digit hash lookup to limit the identifier sent to the chosen
+indexer. A match signals possible coverage. Inspect the source and
+signer before relying on a result. A full URL check discloses the address.
+
+### In-page and YouTube notes
+
+1. In **Settings → Advanced → In-page & YouTube overlay**, enable
+   highlighting and annotations, save and reload the source. Assign the
+   optional **Add X-Ray note** keyboard command in your browser's
+   extension shortcuts. The usual capture shortcut still opens Reader.
+2. Select text and use the note shortcut or the X-Ray menu's **Add
+   personal note** when present. On YouTube, pause at the intended time
+   with no text selected. Write the note and choose **Save note**.
+   Reopen its marker to **Edit** or **Delete**. Notes can be included
+   in backups, shareable copies and Cloud Vault.
+3. Open a passage marker, timeline tick or page chip. **Full context**
+   opens the drawer. Filter by record family, inspect **Passage Notes**
+   and check any changes or missing anchors against the saved edition.
+   Use **Open in Reader** or the side panel if inline cards are blocked.
+   For YouTube, enable the dock or automatic pop-up in Advanced, and use
+   a timestamp to jump to the cited words.
+4. To include others, enable the NOSTR annotation switch, save, then
+   **Sync follows now**. For a prepared list paste npubs (one per line)
+   or a kind-30000 JSON Follow Pack and choose **Import Follow Pack &
+   sync**. Verify the authors before adding them. **Mine** shows your
+   records. **Circle** includes followed authors matched locally.
+   **Network** and **Everyone** widen the results. Preview unfamiliar
+   authors, then choose **Follow author**, **Accept into Library** or
+   **Dismiss** on eligible cards.
+5. Circle Sync queries by author. **Check relays now** discloses page
+   identifiers. **Live open-web discovery** can automatically disclose
+   eligible public HTTPS addresses on navigation. Leave it off for
+   sensitive browsing. Add hostnames under **Never auto-discover domains**
+   to exclude them. **Hide on this site** hides the UI. Review hidden
+   hosts in Settings separately from the discovery list.
+
 ## 11. Glossary
 
 - **Anchor** — a stored pointer from a claim/quote back to its passage.
 - **Assessment** — your stance + labels on one claim (§5.1).
 - **Attestation / origin key** — a source vouching for a claim; the
   origin key collapses reprints into one source (§5.3).
-- **Audit** — an eight-dimension epistemic score of an article (§5.6).
+- **Audit** — a module-by-module review of reporting or opinion (§5.6).
 - **Band** — the qualitative bucket a score falls in (Exemplary …
   Catastrophic).
 - **Case** — an entity type that groups everything about one
@@ -1614,8 +1853,7 @@ affected search.
 - **Counterfactual (structural)** — a "what depends on this claim" trace
   over a case, reported as counts, never a probability (§9.4).
 - **Crux** — a claim attached to two hypotheses with opposing roles (§9.3).
-- **Disposition** — how a jurisdiction reads a non-factual assertion
-  (§5.8).
+- **Disposition** — a classification in the parked moral lens (§5.8).
 - **Dossier** — an entity's (or case's) provenance-pinned knowledge base,
   derived on read; every fact links back to a published claim.
 - **Event-fact vs state-fact** — a dated act vs a standing condition
@@ -1631,14 +1869,14 @@ affected search.
 - **Incorporation** — accepting another researcher's Network claim as a
   proposal, tagged with their key as provenance (§10).
 - **Integrity finding** — a words-vs-deeds match on one entity (§5.5).
-- **Jurisdiction** — a legal code, worldview, or author corpus you author
-  for the lens (§5.8).
+- **Jurisdiction** — the code, worldview or collection of texts used by
+  the parked moral lens (§5.8).
 - **Knowability ceiling** — a cap on an audit score when the subject is
   inherently hard to know (§5.6).
 - **Network** — the follows-based feed of other researchers' published
   work; pull-not-live, newest-first (§10).
-- **`nsec` / `npub`** — your private / public NOSTR key. `nsec` never
-  leaves the device.
+- **`nsec` / `npub`** — your private / public NOSTR key. Keep your
+  `nsec` and recovery files secret.
 - **Proposition** — a classified claim that can carry verdicts (§5.4).
 - **Provenance chip** — how the content was extracted (§3.5).
 - **Relationship** — a typed link between two claims (§5.2).
@@ -1685,41 +1923,21 @@ claim · ⚖️ evaluative claim · 🔮 predictive claim.
   through either address join the same work. If recovery produced a
   *wrong* original, that's a bug — the archive site likely changed its
   markup.
-- **A feature's UI is missing.** It's probably flag-gated (§2.5) or needs
-  the API key (audit/lens). The moral lens is partly console-driven
-  today.
-- **Lost data after a reset / new machine.** Restore from a full backup
-  (§2.6): Settings → Advanced → Full backup → **Restore from
-  backup…**. It replaces the current state with the file's contents.
-  If you only have a signed-events bundle, your published events can
-  be rebroadcast to relays and re-read via the portal, but local-only
-  work (unpublished drafts, source bytes, audit records) only comes
-  back from a full backup.
-
----
-
-## Appendix: screenshot shot list
-
-Numbered placeholders referenced above, with what to capture. Extension
-pages (reader, portal, side panel, settings) are quick; live-site shots
-need the named page.
-
-| # | Page / state | Frame |
-|---|---|---|
-| 01 | `chrome://extensions` with Developer mode on, X-Ray loaded | The extension card + reload button |
-| 02 | Settings → Signing, first run | The method picker + Active-method line |
-| 03 | Settings → Relays | A few relay rows with read/write/enabled toggles |
-| 04 | Settings → Advanced → LLM assist | The API-key field + model selector (key blurred) |
-| 05 | Toolbar icon right-click menu | The context menu items |
-| 06 | Reader with the archive/richer-version banner | The banner offering a better capture |
-| 07 | Reader on an archive.ph capture | The "captured via … · original:" note under the byline |
-| 08 | Reader, main view | The three tabs + a captured article |
-| 09 | Reader, entity tagger open on a selection | The five entity-type buttons |
-| 10 | Reader, claims bar with several claims | Rows showing ⭐/⚠/🌐 and the action buttons |
-| 11 | Reader, thorough audit mid-run | The "⏳ Auditing N/8…" counter |
-| 12 | Reader, publish flow | The per-relay results toast |
-| 13 | Portal, a case dashboard | Shape-of-knowledge header + timeline + evidence table |
-| 14 | Side panel, entity browser + network feed | The grouped feed (⚖/🏛) and entity list |
-
-*(Live-site shots — 06, 07 — need a real archive/paywalled page. All
-others are extension surfaces, ~30 min total.)*
+- **A control is missing.** Check the [switches](#25-feature-flags),
+  matching key, source type and whether you're reading a published,
+  read-only edition. Save, reload the extension and reopen the page.
+- **Search misses a source.** Confirm it appears in **On this device**.
+  Use **Sync index**, clear filters and search a distinctive phrase.
+  An older relay publication may need a pull with local hydration.
+- **Vault empty or originals missing.** Check the active local key and
+  relay overrides, then the originals option and Blossom destination.
+  Inspect the last sync for failed documents. Avoid a full restore until
+  the preview shows the expected data.
+- **Data lost after reset.** Use a full recovery file or an existing
+  [Cloud Vault](#cloud-vault). A relay pull or signed bundle can recover
+  published events. Neither reconstructs a lost signing secret.
+- **Need to report an error?** In **Advanced → Diagnostics**, copy the
+  log, redact sensitive URLs and content and include the build and
+  browser. Use **Clear** to empty the local log. Enable debug logging
+  in **Power user** only while investigating. Leave cache budget and
+  length overrides blank for defaults. [Report security issues privately](../SECURITY.md).

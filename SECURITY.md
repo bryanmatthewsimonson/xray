@@ -33,10 +33,11 @@ Useful to include, to whatever extent you can:
   publishing as someone else, and so on.
 - Reproduction steps, or a page that triggers it.
 
-**Never include a real `nsec`, an API key, or a workspace backup file in
-a report.** A backup file contains your primary signing key
-(see `src/shared/backup.js`). Redacted or synthetic values are fine, and
-raw event JSON is fine — a `pubkey` is public by definition.
+**Use synthetic data.** Never attach a real signing key, credential,
+cookie file, backup or case bundle. Full backups and some transfer files
+contain signing material. Even public event JSON, relay filters, diagnostics
+and screenshots can identify a source or reveal unpublished work. Redact
+identifying content and reproduce with a disposable identity.
 
 ### What to expect
 
@@ -52,9 +53,9 @@ This is a volunteer project with no bounty program.
 
 **In scope**
 
-- Anything that discloses private key material (`local_primary_identity`,
-  the `local_keys` registry, the user-supplied LLM API key under
-  `xray:llm:key`).
+- Disclosure of primary, saved profile or entity keys, Cloud Vault contents,
+  model or transcription provider keys, companion tokens, restricted media
+  or cookies.
 - Escaping the isolated world, or a web page reaching extension-privileged
   code — the MAIN-world bridges (`src/page/nip07-bridge.js`,
   `src/page/api-interceptor.js`) and the `web_accessible_resources`
@@ -64,7 +65,7 @@ This is a volunteer project with no bounty program.
 - Supply-chain issues in the build and release pipeline
   (`.github/workflows/`, `esbuild.config.mjs`).
 - Injection through captured page content into a reader, side panel,
-  portal, or network surface.
+  portal, Research Library, Network or in-page overlay.
 
 **Out of scope**
 
@@ -77,11 +78,20 @@ This is a volunteer project with no bounty program.
 
 ## For users
 
-- Your primary signing key lives in `chrome.storage.local` and never
-  leaves your machine unless you export a backup. Treat a backup file
-  exactly as you'd treat the key itself.
-- Prefer **NIP-07** or **NSecBunker** signing if you'd rather X-Ray never
-  hold your key at all.
+- X-Ray keeps local signing material in the browser profile. External
+  signing can coexist with a local primary and saved profiles. Use the same
+  local primary for encrypted subject sync and Cloud Vault recovery. Keep an offline copy
+  separate from the browser and encrypted archive.
+- Read [backup and reset](docs/USER_GUIDE.md#26-backups) before moving
+  data or sharing files. Signing authenticates an event. Only specific
+  workflows such as entity sync and Cloud Vault encrypt the contents.
+  Relay operators can still see event metadata and requests.
+- Review [model and upload settings](docs/USER_GUIDE.md#24-models-and-data-sharing)
+  before opening confidential sources. Enabled automatic analysis and
+  small-asset uploads can run before you publish.
+- The [legacy header rules](rules/csp-strip.json) are disabled. Review
+  [the threat model](docs/THREAT_MODEL.md) for remaining risks, including
+  broad page access and disclosure of source addresses.
 - Releases are published at
   [Releases](https://github.com/bryanmatthewsimonson/xray/releases) and
   built by [`release.yml`](.github/workflows/release.yml) from a tagged

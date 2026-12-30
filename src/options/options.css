@@ -197,6 +197,8 @@ textarea { min-height: 80px; resize: vertical; }
   font-family: inherit;
 }
 
+a.xr-opt__btn { text-decoration: none; }
+
 .xr-opt__btn:hover { background: #363636; }
 
 .xr-opt__btn--primary {

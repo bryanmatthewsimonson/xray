@@ -1,0 +1,15 @@
+/* Decorative mark beside the page's text label. Use the same artwork as
+   the toolbar at a size that scales with each header, including the dock. */
+.xr-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+}
+
+.xr-brand::before {
+  content: "";
+  flex: none;
+  width: 1.45em;
+  height: 1.45em;
+  background: url("../../icons/icon-48.png") center / contain no-repeat;
+}

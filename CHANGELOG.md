@@ -12,6 +12,12 @@ them), **Security**, and **Docs & process**.
 
 ## [Unreleased]
 
+- Unified extension headers, tab icons and Web Lens with the purple
+  toolbar mark. Clarified which data each reset and backup includes.
+- Refreshed the [illustrated guide](docs/USER_GUIDE.md), [documentation
+  index](docs/README.md), privacy and setup references, smoke checklist
+  and [cleanup recommendations](docs/STATUS.md#recommended-cleanup).
+
 ## [0.9.0] — 2026-12-30
 
 ### Signing and archive recovery
@@ -49,18 +55,9 @@ Earlier signed events retain their meaning. The Instagram capture fix
 changes tag values on new captures. Kinds 30050–30053 and 9803 are
 reserved and were never emitted.
 
-- **Kind 30055 `relationship` gains `depends-on`** — the claim
-  dependency edge (source depends on target: the source claim cannot
-  be true unless the target claim is true), directional and hashed in
-  semantic order like `supports`. Accepted by the builder, the local
-  linker, the parser and the ordinary 30055 publish path. Not yet
-  offered in the reader's link picker; a stored or relay-fetched
-  `depends-on` link shows only generically (the reader claim card's
-  "Depends on" row, the portal library and entity graph, the network
-  and sidepanel feeds). The cascade, the load-bearing count and the
-  dependency badge are slices D.2–D.4 of
-  `docs/CLAIM_DEPENDENCY_DESIGN.md` (PR #432). Spec:
-  `docs/NIP_DRAFT.md` §Kind 30055.
+- **Kind 30055 `depends-on`** (#433–437). The source claim requires the
+  target premise. The picker, directional link IDs, dependency counts,
+  counterfactuals, adjudication warnings and model proposals use that order.
 - **New kind 30070, ExtractionAnalysis** — one addressable event per
   author per article (`d` = `xray-extraction:<article hash>`) that
   publishes the article's whole extraction layer: every
@@ -113,6 +110,20 @@ reserved and were never emitted.
 
 ### Added
 
+- The Research Library brings reading, claim comparison, investigations,
+  projects and case briefs together (#511).
+- Cloud Vault, archive reconciliation and public relay transfer tools
+  support separate recovery and sharing workflows (#488, #507).
+- Blossom media archiving, embedded playback and image links (#489–493).
+  Check automatic small-asset uploads before opening private material.
+- TypeSafe Jev tools, SponsorBlock integration, OpenAI and Gemini model
+  selection and support for newly listed Claude models (#407–408, #490,
+  #492, #495).
+- Passage highlights, YouTube notes and optional Circle Sync (#494).
+- Local archive retrieval with optional vector search, reranking and
+  cited answers. Extraction adds quotes, questions, data points and
+  definitions (#499–503).
+
 - **Claim dependencies, proposed (D.5).** Analyze corpus and Suggest
   links may now propose `depends-on` edges — the brief's claims-the-
   case-turns-on carry `depends_on` premises, and both relationship tools
@@ -160,8 +171,8 @@ reserved and were never emitted.
   and the premise two of a hypothesis's supporting arguments share.
   The counterfactual trace gains a `dependencies` section listing
   what would lose a necessary premise if the claim were removed or
-  negated. Counts with derivations only; nothing rendered yet (D.3);
-  no wire change (`docs/CLAIM_DEPENDENCY_DESIGN.md` §3).
+  negated. D.3 exposes the counts and derivations in the interface
+  (`docs/CLAIM_DEPENDENCY_DESIGN.md` §3).
 - **A durable extraction layer.** The corpus map's per-article output
   is now a kept record instead of a disposable cache: paid for once
   per article, shared by every case and entity page, and reviewable on
@@ -219,6 +230,12 @@ reserved and were never emitted.
 
 ### Changed
 
+- Cases and profiles share one archive. Legacy workspaces can be
+  consolidated (#488). Revisit warnings compare words and let the reader
+  inspect the differences, including the published baseline.
+- Bounded memory use in archive, retrieval, Vault, overlay, capture and
+  Reader paths (#512). OpenAI requests use the Responses API (#495).
+
 - **One Article Pass.** One LLM call per article now proposes both the
   claims and the entities, shared by the reader's Suggest and the
   corpus map, so an article is read and paid for once; import can run
@@ -252,6 +269,12 @@ reserved and were never emitted.
 - **pdf.js** 6.1.200 → 6.3.289 (#305, #387).
 
 ### Fixed
+
+- Capture keeps embedded tweet content inert, avoids changing the open
+  page and preserves tweet text (#410–411).
+- Fixed spurious change warnings caused by counters, transcript segmentation
+  and comparisons against a newer local capture.
+- Updated the AssemblyAI default to `assemblyai-stt-3-7` (#497).
 
 - **The archive deleted the oldest capture once it held 500.** Saving
   never evicts now, and the `unlimitedStorage` permission the archive
@@ -344,6 +367,10 @@ reserved and were never emitted.
   are bumped past advisories (#278, #284).
 
 ### Docs & process
+
+- CI now requires the MA.6 browser walk alongside the page and Library
+  walks. PR body and lane checks apply. Constitution 1.1.0 records the
+  maintainer's decisions and automatic dependency merges are disabled.
 
 - **Governance** — the project constitution, ratified
   (`docs/CONSTITUTION.md`, machine-checked) (#261); the truth-systems
