@@ -1,0 +1,105 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { DEAD_PROXY, loadPlaywright, resolveChrome } from './lib/browser.mjs';
+import { signWith, TV1, TV2 } from '../../tests/tools/fixture-keys.mjs';
+import { selection } from '../../packages/workflows/sync.mjs';
+import { listen as serve } from '../../packages/workflows/serve.mjs';
+import '../../packages/indexer/build.mjs';
+
+const { listen } = await import('../../packages/indexer/server.mjs');
+const { Store } = await import('../../packages/indexer/store.mjs');
+const db = new Store(':memory:');
+const pw = await loadPlaywright();
+const browser = await pw.chromium.launch({ executablePath: resolveChrome(pw), args: ['--proxy-server=' + DEAD_PROXY] });
+const site = serve(0);
+await once(site, 'listening');
+const origin = 'http://127.0.0.1:' + site.address().port;
+const app = await listen(db, { publish: true, origins: [origin] });
+try {
+    const ctx = await browser.newContext({ permissions: ['clipboard-write', 'clipboard-read'] });
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(6000);
+    const errors = [];
+    page.on('pageerror', error => { errors.push(error.message); console.error(error.message); });
+    page.on('console', m => { if (m.type() === 'error') console.error(m.text().slice(0, 230)); });
+    const sockets = [];
+    page.on('websocket', ws => sockets.push(ws.url()));
+    let signatures = 0;
+    await page.exposeFunction('signFixture', e => { signatures++; return signWith(e, TV1); });
+    await page.addInitScript(key => {
+        if (window === window.top) window.nostr = { getPublicKey: () => key, signEvent: window.signFixture };
+    }, TV1.pubkey);
+    await page.goto(origin);
+    await page.getByText('Import from Obsidian, Logseq or Zotero').click();
+    const url = 'https://example.com/audio.mp3';
+    const text = 'An observation. <img src=x onerror=alert(1)>';
+    await page.fill('#selection', selection(text, { source: url, title: 'Field notes' }));
+    await page.click('#load');
+    const relay = 'ws://127.0.0.1:' + app.port;
+    await page.locator('#draft summary').last().click();
+    for (const [name, value] of Object.entries({ claim: 'Field study', relay, mention: TV2.npub })) {
+        await page.fill('[name=' + name + ']', value);
+    }
+    // Expand the optional sections before entering timestamps and assessments.
+    await page.locator('#draft summary').first().click();
+    await page.fill('[name=start]', '67');
+    await page.fill('[name=guid]', 'episode-case-A');
+    await page.selectOption('[name=role]', 'eyewitness');
+    await page.selectOption('[name=label]', 'ambiguous');
+    const review = () => page.click('#draft [type=submit]');
+    await review();
+    await page.waitForSelector('#review');
+    assert.ok(await page.isDisabled('#publish'));
+    await page.check('#consent');
+    await page.fill('[name=title]', 'Revised');
+    assert.ok(await page.isHidden('#review'));
+    await review();
+    await page.waitForSelector('#review');
+    assert.equal(signatures, 0);
+    assert.deepEqual(sockets, []);
+    await page.check('#consent');
+    await page.click('#publish');
+    await page.waitForSelector('#results h3');
+    assert.match(await page.textContent('#results'), /6 of 6 acknowledged/);
+    assert.equal(signatures, 6);
+    assert.deepEqual(db.select({ '#i': [url], limit: 20 }).map(e => e.kind).sort(), [30023, 30040, 30054, 30073]);
+    assert.equal(db.select({ '#i': ['podcast:item:guid:episode-case-A'], limit: 20 }).length, 1);
+    assert.equal(db.select({ kinds: [1], '#p': [TV2.pubkey], limit: 20 }).length, 1);
+    assert.equal(db.select({ kinds: [1985], '#l': ['ambiguous'], limit: 20 }).length, 1);
+    await page.getByText('Copy signed receipt').first().click();
+    const raw = await page.evaluate(() => navigator.clipboard.readText());
+    await page.fill('#receipt', raw);
+    await page.click('#verify');
+    await page.waitForSelector('#card blockquote');
+    await page.locator('#card').getByText('Copy embed HTML').click();
+    const html = await page.evaluate(() => navigator.clipboard.readText());
+    assert.ok(html.startsWith('<iframe '));
+    await page.fill('#base', 'https://example.org/cards/');
+    await page.locator('#card').getByText('Copy embed HTML').click();
+    assert.ok((await page.evaluate(() => navigator.clipboard.readText())).includes('https://example.org/cards/embed.html#'));
+    await page.setViewportSize({ width: 375, height: 800 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    const host = await ctx.newPage();
+    host.setDefaultTimeout(5000);
+    host.on('pageerror', error => { errors.push(error.message); console.error(error.message); });
+    host.on('console', m => { if (m.type() === 'error') console.error(m.text().slice(0, 230)); });
+    await host.route(origin + '/episode', route => route.fulfill({ contentType: 'text/html', body: html }));
+    await host.goto(origin + '/episode');
+    const frame = host.frameLocator('iframe');
+    assert.equal(await frame.locator('blockquote').textContent(), '“' + text + '”');
+    assert.equal(await frame.locator('img').count(), 0);
+    assert.equal(await frame.locator('.play').getAttribute('href'), url + '#t=67');
+    const bad = JSON.parse(raw);
+    bad[1].content = 'altered';
+    await host.locator('iframe').evaluate((el, hash) => { el.src = el.src.split('#')[0] + '#' + hash; },
+        encodeURIComponent(JSON.stringify(bad)));
+    await frame.getByText('Cannot verify this timestamped source.').waitFor();
+    assert.deepEqual(sockets, [relay + '/']);
+    assert.deepEqual(errors, []);
+    console.log('PASS · consent, six signed records, URL and episode discovery, receipt, sandboxed card and tamper rejection');
+} finally {
+    await browser.close();
+    await app.close();
+    site.close();
+    db.close();
+}

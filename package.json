@@ -11,6 +11,9 @@
     "build:core": "node packages/core/build.mjs",
     "build:mcp": "node packages/mcp/build.mjs",
     "build:bridges": "node packages/bridges/build.mjs",
+    "build:workflows": "node packages/workflows/build.mjs",
+    "workflows": "npm run build:workflows && node packages/workflows/serve.mjs",
+    "smoke:workflows": "npm run build:workflows && node tools/smoke/workflows-walk.mjs",
     "bridge": "node packages/bridges/cli.mjs",
     "build:indexer": "node packages/indexer/build.mjs",
     "build:indexer:binary": "node packages/indexer/build.mjs --binary",
@@ -48,8 +51,10 @@
     "turndown-plugin-gfm": "^1.0.2"
   },
   "devDependencies": {
+    "@logseq/libs": "0.3.6",
     "@modelcontextprotocol/sdk": "1.32.3",
     "@resvg/resvg-js": "^2.6.2",
+    "adm-zip": "0.6.1",
     "esbuild": "^0.28.2",
     "eslint": "^10.17.0",
     "espree": "11.2.0",
@@ -65,7 +70,7 @@
     "node": ">=22"
   },
   "overrides": {
-    "adm-zip": "^0.6.1",
+    "adm-zip": "$adm-zip",
     "shell-quote": "^1.9.0"
   },
   "webExt": {

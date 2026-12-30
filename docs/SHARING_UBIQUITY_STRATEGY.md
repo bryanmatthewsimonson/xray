@@ -578,15 +578,18 @@ outliving any single app.*
 - [ ] **Submit proposals upstream.** Resolve the [kind conflicts](nips/README.md#before-sending-any-draft-upstream)
   for `30040` and `30063`, verify full client coverage for the chosen scope,
   and submit the proposals separately.
-- [ ] **Third-Party Client & Workflow Integrations:**
-  - Obsidian / Logseq / Zotero sync plugin (researchers publish verified
-    `30040`/`30073`/`30023` claims straight to Nostr via `@xray-protocol/core`).
-  - Podcast & YouTube creator embeds (show timestamped, verifiable claim &
-    source cards alongside episodes using `FragmentSelector` +
-    `podcast:item:guid:`).
-  - Native integrations with general Nostr clients (Damus, Amethyst, Primal,
-    Yakihonne, Coracle) via clean `kind 30023` + `kind 1` mention notes +
-    `kind 1985` NIP-32 mirrors + NIP-73 `#i` URL discovery.
+- [x] **Third-party client and workflow integrations (#16).**
+  [X-Ray Workflows](../packages/workflows/README.md) connects Obsidian,
+  Logseq and Zotero to a local review page with Core and a NIP-07 signer.
+  Researchers export selections and import verified signed citations.
+  - Timestamped podcast and YouTube cards bind a `30040` claim or `30073`
+    quote to a `30023` excerpt via a `FragmentSelector` and, for podcasts,
+    `podcast:item:guid:` discovery.
+  - Nostr clients can open long-form articles and optional `kind 1` mentions,
+    find `kind 1985` assessment mirrors and query NIP-73 `#i` URLs.
+- [ ] **Field-test the integrations.** Check installed plugins in disposable
+  desktop profiles and article, mention, label and link support in Damus,
+  Amethyst, Primal, YakiHonne and Coracle. Track coverage per client.
 - [ ] **Federated Dispute & Right-of-Reply Loop:**
   - Activate `kind 30061` dispute authoring UI so authors, journalists, and
     independent reviewers can file evidence-bound challenges and corrections

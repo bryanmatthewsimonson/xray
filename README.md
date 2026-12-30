@@ -40,6 +40,11 @@ with `npm run smoke:bridges`. Readers can inspect signed community packs in
 **Settings → Advanced** and choose individual automated feeds. Operators
 can build notices offline and review each release before publishing.
 
+Use [X-Ray Workflows](packages/workflows/README.md) to publish selected
+passages from Obsidian, Logseq or Zotero, import signed citations and embed
+timestamped source cards. Run `npm run workflows` for the local review page
+or `npm run smoke:workflows` for a demo with fixture keys and a local relay.
+
 ## Status
 
 **v0.8.0** (tagged 2026-07-20): every phase through 28, plus a post-28

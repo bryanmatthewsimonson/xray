@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>X-Ray • Research publisher</title>
+<link rel="stylesheet" href="style.css">
+<script defer src="publisher.js"></script>
+</head>
+<body>
+<header><strong>X-Ray</strong> / Workflows <span>Local session</span></header>
+<main>
+<h1>Publish research</h1>
+<p>Prepare a signed excerpt for Nostr. Your draft stays in this tab until you choose to sign.</p>
+<div class="layout">
+<div>
+<details class="panel">
+<summary>Import from Obsidian, Logseq or Zotero</summary>
+<label>Selection JSON<textarea rows="3" id="selection" spellcheck="false"></textarea></label>
+<button id="load">Start a new draft</button>
+</details>
+<form id="draft" autocomplete="off">
+<fieldset id="fields">
+<section class="panel">
+<h2>Source excerpt</h2>
+<label>Title<input name="title" required maxlength="240"></label>
+<label>Public source URL<input name="url" type="url" required placeholder="https://…" maxlength="2048"></label>
+<label>Excerpt to publish<textarea name="content" required rows="5" maxlength="12000"></textarea></label>
+<button type="button" class="secondary" id="use">Use highlighted text as passage</button>
+<label>Exact passage<textarea name="exact" required rows="2" maxlength="2400"></textarea></label>
+<details>
+<summary>Episode or YouTube timestamp</summary>
+<div class="pair">
+<label>Start (seconds)<input name="start" inputmode="numeric" pattern="[0-9]{1,7}"></label>
+<label>End (optional)<input name="end" inputmode="numeric" pattern="[0-9]{1,7}"></label>
+</div>
+<label>Podcast episode GUID<input name="guid" maxlength="512"></label>
+</details>
+</section>
+<section class="panel">
+<h2>Claim or quote</h2>
+<p>Write a claim, choose a quote function, or do both. Quotes are marked as reported and unverified against the primary source.</p>
+<label>Claim in your words<textarea name="claim" rows="3" maxlength="1600"></textarea></label>
+<label>Quote function<select name="role"><option value="">Skip quote</option></select></label>
+<details>
+<summary>Optional feed mention and assessment</summary>
+<label>Public subject to mention in a kind 1 note<input name="mention" placeholder="npub1…"></label>
+<p>Use a public subject only. Exclude case subjects. The note can notify this person.</p>
+<label>Your assessment of this claim<select name="label"><option value="">Skip assessment and label</option></select></label>
+<p>Creates your signed assessment and its public NIP-32 label.</p>
+</details>
+</section>
+<section class="panel">
+<h2>Destination</h2>
+<label>Write relay<input name="relay" type="url" required placeholder="wss://…" maxlength="512"></label>
+<p>Review requests your public key from your browser’s NIP-07 signer. Never paste a private key.</p>
+<button type="submit">Review release</button>
+</section>
+</fieldset>
+</form>
+</div>
+<aside>
+<section class="panel">
+<h2>Public release</h2>
+<div id="pending">
+<p>Your source, passage and selected records will appear here before signing. No default relays or background sync.</p>
+</div>
+<div id="review" hidden>
+<p id="identity"></p>
+<p id="summary"></p>
+<p id="source"></p>
+<blockquote id="passage"></blockquote>
+<details><summary>Inspect exact unsigned events</summary><pre id="preview"></pre></details>
+<p class="warning">Publishing can replace earlier captures and records at these addresses. Anyone can copy public records permanently. Deletion cannot recall copies.</p>
+<label class="consent"><input type="checkbox" id="consent">I approve these records, signer and destination.</label>
+<button disabled id="publish">Sign and publish</button>
+<button class="secondary" id="cancel">Cancel</button>
+</div>
+<div id="results"></div>
+</section>
+<section class="panel">
+<h2>Creator cards</h2>
+<p>Verify an existing receipt without a signer. A timestamp and a YouTube link or podcast GUID enable an embed.</p>
+<label>Public card directory (optional)<input type="url" id="base" placeholder="https://example.org/cards/"></label>
+<label>Signed receipt<textarea id="receipt" rows="3" spellcheck="false" maxlength="64000"></textarea></label>
+<button class="secondary" id="verify">Verify receipt</button>
+<div id="card"></div>
+</section>
+</aside>
+</div>
+</main>
+<div role="status" id="status" hidden></div>
+</body>
+</html>
