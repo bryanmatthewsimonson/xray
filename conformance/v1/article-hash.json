@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "operation": "canonicalArticleHash",
+  "cases": [
+    {
+      "id": "hash.empty",
+      "args": [""],
+      "expected": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "id": "hash.whitespace",
+      "args": [" \t\r\n \n\u00a0\ufeff"],
+      "expected": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "id": "hash.body",
+      "args": ["# Findings\n\nA  B"],
+      "expected": "1bb72f0bbb3a449508468b9623b85240b8e0c5ec330c122dada1a4d511b10bee"
+    },
+    {
+      "id": "hash.crlf-and-blanks",
+      "args": ["# Findings \t\r\n\r\n\r\n\r\nA  B \t\r\n"],
+      "expected": "1bb72f0bbb3a449508468b9623b85240b8e0c5ec330c122dada1a4d511b10bee"
+    },
+    {
+      "id": "hash.interior-space",
+      "args": ["# Findings\n\nA B"],
+      "expected": "f6b071ee8cedce6376d583e860aaaa9a45fee321c3866ccafa173dcabea271be"
+    },
+    {
+      "id": "hash.leading-space",
+      "args": ["  # Findings\n\nA  B"],
+      "expected": "6a04cd360f6f9897076ff7febf9218f2a7f06db6f3fa4f8059dbe21a0ca35021"
+    },
+    {
+      "id": "hash.utf8",
+      "args": ["Café 🧭\n\n東京"],
+      "expected": "521d413bbeb604f9bbdca9921c60a46979d10ebba6a92d7bedb8c594eb60ceb2"
+    },
+    {
+      "id": "hash.decomposed",
+      "args": ["Café 🧭\n\n東京"],
+      "expected": "fd86565d46a0e5a23e1d6e5d514cc9c8fd1e0ac2f635833c7d8ac80db7c54e21"
+    },
+    {
+      "id": "hash.with-header",
+      "args": ["---\n**Source**: Example\n---\n\n# Findings\n\nA  B"],
+      "expected": "570cd70b80363152ae9d9afddd3f19e05ca0f5891e84470600f2c0c7381f2c09"
+    },
+    {
+      "id": "hash.signed-capture",
+      "args": ["# The Story\n\nThe agency moved slowly in January, the Times reported.\n\nA second paragraph with a [link](https://example.org/ref).\n"],
+      "expected": "edbfdd4d15ce8965aa656558e7ae9b268836eb1fe92f94bc88cc9e23908876b3"
+    }
+  ]
+}

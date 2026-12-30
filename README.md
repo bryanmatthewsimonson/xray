@@ -16,7 +16,9 @@ has already said about it.*
 
 Building an independent client? The [protocol SDK](packages/core/README.md)
 provides the same URL identity, anchor resolution, research event formats
-and verified discovery in a standalone ESM package.
+and verified discovery in a standalone ESM package. Use the
+[cross-language conformance kit](conformance/README.md) to test a port
+against the same URLs, hashes, anchors and signed events.
 
 ## Status
 

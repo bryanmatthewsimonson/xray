@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "operation": "stripMetadataHeader",
+  "cases": [
+    {
+      "id": "header.none",
+      "args": ["# Body\n\n---\n\nAfter a rule."],
+      "expected": "# Body\n\n---\n\nAfter a rule."
+    },
+    {
+      "id": "header.one-newline",
+      "args": ["---\nTitle\n---\nBody"],
+      "expected": "Body"
+    },
+    {
+      "id": "header.two-newlines",
+      "args": ["---\nTitle\n---\n\nBody\n"],
+      "expected": "Body\n"
+    },
+    {
+      "id": "header.incomplete",
+      "args": ["---\nTitle\n"],
+      "expected": "---\nTitle\n"
+    },
+    {
+      "id": "header.signed-capture",
+      "args": ["---\n**Source**: [The Story](https://example.com/story)\n**Publisher**: Example Daily | **Author**: Jane Reporter\n**Published**: November 13, 2023 | **Archived**: December 26, 2026\n---\n\n# The Story\n\nThe agency moved slowly in January, the Times reported.\n\nA second paragraph with a [link](https://example.org/ref).\n"],
+      "expected": "# The Story\n\nThe agency moved slowly in January, the Times reported.\n\nA second paragraph with a [link](https://example.org/ref).\n"
+    }
+  ]
+}

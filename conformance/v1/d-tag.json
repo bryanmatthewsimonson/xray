@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "operation": "articleDTag",
+  "cases": [
+    {
+      "id": "d.story",
+      "args": ["https://example.com/story"],
+      "expected": "ab116c15d8ac8b52"
+    },
+    {
+      "id": "d.trailing-slash",
+      "args": ["https://example.com/story/"],
+      "expected": "6b3e523ff2e748c8"
+    },
+    {
+      "id": "d.before-normalization",
+      "args": ["HTTPS://EXAMPLE.COM:443/story?utm_source=reader"],
+      "expected": "6260775ddbe21243"
+    },
+    {
+      "id": "d.query-order",
+      "args": ["https://example.com/story?b=2&a=1"],
+      "expected": "5574b054e2b139ae"
+    },
+    {
+      "id": "d.sorted-query",
+      "args": ["https://example.com/story?a=1&b=2"],
+      "expected": "77c932cb469c6544"
+    },
+    {
+      "id": "d.unicode",
+      "args": ["https://example.org/café/🧭"],
+      "expected": "014649c10077dfa2"
+    }
+  ]
+}

@@ -4,6 +4,9 @@ Build and read X-Ray research records in an independent ESM client. Core has
 no runtime dependencies. It uses standard JavaScript APIs including Web Crypto,
 TextEncoder, URL and structuredClone. Node 22+ works without a DOM or extension.
 
+Porting Core to another language? Use the [v1 conformance kit](https://github.com/bryanmatthewsimonson/xray/tree/main/conformance)
+for portable test vectors and an offline client runner.
+
 ## Try the local package
 
 From the X-Ray checkout, run `npm ci` and `npm run build:core`. To test the
