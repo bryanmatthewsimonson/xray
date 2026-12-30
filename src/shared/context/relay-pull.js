@@ -318,10 +318,13 @@ export async function pullPageFromRelays({
     followEntries = [],
     configuredRelays = [],
     queryRelays,
+    queryIndex,
     knownHashes = [],
     timeoutMs = 8000
 } = {}) {
-    if (typeof queryRelays !== 'function') {
+    // A caller-supplied index can answer the same NIP-01 filters offline.
+    const indexed = typeof queryIndex === 'function';
+    if (!indexed && typeof queryRelays !== 'function') {
         return { events: [], profiles: {}, relaysAnswered: 0, relaysFailed: 0, pulledAt: Math.floor(Date.now() / 1000) };
     }
     const candidates = Array.isArray(urlCandidates)
@@ -342,7 +345,7 @@ export async function pullPageFromRelays({
 
     const hintLists = (followEntries || []).map((f) => (f && Array.isArray(f.relayHints) ? f.relayHints : []));
     const relays = widenRelays(configuredRelays, hintLists);
-    if (!relays.length) {
+    if (!indexed && !relays.length) {
         return { events: [], profiles: {}, relaysAnswered: 0, relaysFailed: 0, pulledAt: Math.floor(Date.now() / 1000) };
     }
 
@@ -354,7 +357,7 @@ export async function pullPageFromRelays({
 
     const runFilter = async (filter) => {
         try {
-            const res = await queryRelays(filter, relays, timeoutMs);
+            const res = indexed ? await queryIndex(filter, timeoutMs) : await queryRelays(filter, relays, timeoutMs);
             if (res && typeof res.relaysAnswered === 'number') relaysAnswered = Math.max(relaysAnswered, res.relaysAnswered);
             if (res && typeof res.relaysFailed === 'number') relaysFailed = Math.max(relaysFailed, res.relaysFailed);
             return (res && Array.isArray(res.events)) ? res.events : [];

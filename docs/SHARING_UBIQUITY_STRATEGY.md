@@ -393,6 +393,13 @@ index):
 ### Pillar 4: Ecosystem Adoption & Solving Cold-Start
 
 #### 4A. Extract `@xray-protocol/core` (Zero-Dependency SDK + Cross-Language Conformance Suite)
+**PR #11a** extracts the [local ESM package](../packages/core/README.md).
+Run `npm run build:core` or `npm pack ./packages/core`. The package tests
+consume the tarball, type-check an independent client, and exercise the
+signed research fixtures. Transports are caller-supplied. Reserved kinds
+30060 and 30061 remain read-only. The cross-language conformance suite
+(#11b), MCP and CLI (#11c), and registry publication remain separate.
+
 The fastest way to make other clients interoperate is to make doing it right
 **easier than rolling their own**. X-Ray's pure-module architecture
 ([structure-guards.test.mjs](../tests/structure-guards.test.mjs)) makes this
@@ -509,7 +516,8 @@ close the core wire convergence gaps.*
     provenance badges.
   - Add opt-in `kind 1985` (`L: xray/same-as`) attributed entity equivalence
     claims resolved strictly inside the reader's trust rings.
-- [ ] **Extract `@xray-protocol/core` + Conformance Suite + `@xray-protocol/mcp`:**
+- [x] **Extract `@xray-protocol/core` for local use (#11a).**
+- [ ] **Release the SDK, conformance suite and `@xray-protocol/mcp`.**
   - Publish zero-dependency npm package + JSON conformance test vectors
     (`url-canonicalization`, `article-hash`, `anchor-resolve`, `wire-fixtures`).
   - Ship `@xray-protocol/mcp` + `xray-cli` so Claude/Gemini/ChatGPT/local agents

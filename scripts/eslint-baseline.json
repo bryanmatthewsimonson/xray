@@ -53,7 +53,7 @@
       "no-unused-vars": 1
     },
     "src/shared/event-builder.js": {
-      "no-unused-vars": 2
+      "no-unused-vars": 1
     },
     "src/shared/forensic-modal.js": {
       "no-unused-vars": 1

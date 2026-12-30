@@ -36,6 +36,7 @@ the entry's heading anchor in its monthly file.
 
 ## 2026-12
 
+- **2026-12-29** — [Extract the X-Ray protocol SDK for independent clients](journal/2026-12.md#2026-12-29--extract-the-x-ray-protocol-sdk-for-independent-clients) · ubiquity, protocol, sdk, identity, discovery, verification
 - **2026-12-29** — [Use the Signing identity for every new release](journal/2026-12.md#2026-12-29--use-the-signing-identity-for-every-new-release) · identity, publishing, reader, portal, relay, recovery
 - **2026-12-29** — [Start one companion on demand for video archives and transcription](journal/2026-12.md#2026-12-29--start-one-companion-on-demand-for-video-archives-and-transcription) · companion, blossom, transcription, publishing
 - **2026-12-28** — [Cross-source claim review and attributed identity links](journal/2026-12.md#2026-12-28--cross-source-claim-review-and-attributed-identity-links) · sharing, claims, provenance, privacy, testing

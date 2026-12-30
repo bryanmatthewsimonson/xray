@@ -2,19 +2,9 @@
 // profiles, addresses and signed events never get to choose a destination.
 import { Crypto } from '../src/shared/crypto.js';
 import { dedupeReplaceableDeterministic } from '../src/shared/context/relay-pull.js';
+import { matches } from '../src/shared/nostr-events.js';
 
-const hex = /^[0-9a-f]{64}$/;
-export function matches(event, filter) {
-    if (!event || typeof event.id !== 'string' || typeof event.pubkey !== 'string'
-        || typeof event.sig !== 'string' || !hex.test(event.id) || !hex.test(event.pubkey) || !/^[0-9a-f]{128}$/.test(event.sig)
-        || typeof event.content !== 'string' || !Number.isSafeInteger(event.created_at)
-        || event.created_at < 0 || !Array.isArray(event.tags) || event.tags.length > 1024
-        || !event.tags.every(t => Array.isArray(t) && t.length && t.every(v => typeof v === 'string'))
-        || !filter.kinds.includes(event.kind) || (filter.authors && !filter.authors.includes(event.pubkey))) return false;
-    if (event.kind >= 30000 && event.kind < 40000 && event.tags.filter(t => t[0] === 'd').length !== 1) return false;
-    return Object.entries(filter).every(([key, values]) =>
-        !key.startsWith('#') || event.tags.some(t => t[0] === key.slice(1) && values.includes(t[1])));
-}
+export { matches };
 
 function fetchEvents(url, filter, timeout, signal) {
     return new Promise(resolve => {
