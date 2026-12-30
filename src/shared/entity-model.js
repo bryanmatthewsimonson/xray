@@ -197,6 +197,11 @@ async function readRegistryStrict(key = 'entities') {   // `local_keys`: judge "
     return all;
 }
 
+// Also used by read-only clients that have no local entity store.
+export function isForeignEntity(record) {
+    return !!(record && !record.keyName && record.foreign_pubkey);
+}
+
 export const EntityModel = {
     /**
      * Return the merged entity record for `id`, or null if not found.
@@ -451,7 +456,7 @@ export const EntityModel = {
     },
 
     /** True when the record is a foreign keyless entity (KS.3). */
-    isForeign: (record) => !!(record && !record.keyName && record.foreign_pubkey),
+    isForeign: isForeignEntity,
 
     /**
      * The alias FAMILY of an entity: every entity whose canonical

@@ -37,7 +37,7 @@ const unusedVars = ['error', {
 export default [
     {
         ignores: [
-            'node_modules/**', 'dist/**', 'web-lens/dist/**', 'packages/core/dist/**', 'web-ext-artifacts/**', 'companion/**',
+            'node_modules/**', 'dist/**', 'web-lens/dist/**', 'packages/*/dist/**', 'web-ext-artifacts/**', 'companion/**',
             'docs/**', 'tools/smoke/out/**', '.claude/**', '_metadata/**'
         ]
     },
@@ -92,7 +92,7 @@ export default [
         languageOptions: { globals: { structuredClone: 'readonly' } }
     },
     {
-        files: ['packages/core/*.mjs', 'scripts/**', 'tools/**', 'tests/**', '*.mjs', 'web-lens/*.mjs'],
+        files: ['packages/**/*.mjs', 'scripts/**', 'tools/**', 'tests/**', '*.mjs', 'web-lens/*.mjs'],
         languageOptions: { globals: { ...globals.node } }
     },
     {

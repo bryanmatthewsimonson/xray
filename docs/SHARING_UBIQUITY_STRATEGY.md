@@ -219,6 +219,12 @@ unpacked manual installation (B7).
      - *Custom (Advanced)* (keeps granular per-flag control for power users)
 
 #### 1C. AI-Native Distribution (`@xray-protocol/mcp` & `xray-cli`)
+**PR #11c** adds the [read-only MCP server and CLI](../packages/mcp/README.md).
+Run `npm run build:mcp` and use the offline example to exercise all five tools.
+The operator selects a local bundle or specific relays. A tool call can narrow
+an existing Circle and cannot change the relay list. Registry publication is
+a separate release step.
+
 Huge amounts of web reading and verification now happen through **AI agents and
 research assistants** (Claude, Gemini, ChatGPT, coding agents, personal research
 bots).
@@ -402,8 +408,8 @@ signed research fixtures. Transports are caller-supplied. Reserved kinds
 **PR #11b** adds the [cross-language kit](../conformance/README.md).
 Its versioned JSON vectors run offline against the packaged SDK. A Python
 example independently checks both hash operations. CI also reconstructs
-the signed event IDs from their exact UTF-8 bytes. MCP and CLI (#11c)
-and registry publication remain separate.
+the signed event IDs from their exact UTF-8 bytes. The [MCP server and CLI](../packages/mcp/README.md)
+use the same SDK implementation.
 
 The fastest way to make other clients interoperate is to make doing it right
 **easier than rolling their own**. X-Ray's pure-module architecture
@@ -523,11 +529,12 @@ close the core wire convergence gaps.*
     claims resolved strictly inside the reader's trust rings.
 - [x] **Extract `@xray-protocol/core` for local use (#11a).**
 - [x] **Check in the portable conformance kit and run it in CI (#11b).**
+- [x] **Add the local MCP server and CLI with signed evidence and Circle filtering (#11c).**
 - [ ] **Release the SDK, conformance suite and `@xray-protocol/mcp`.**
   - Publish zero-dependency npm package + JSON conformance test vectors
     (`url-canonicalization`, `article-hash`, `anchor-resolve`, `wire-fixtures`).
-  - Ship `@xray-protocol/mcp` + `xray-cli` so Claude/Gemini/ChatGPT/local agents
-    can query and verify X-Ray URL graphs natively.
+  - Publish the reviewed `@xray-protocol/mcp` package with its `xray`,
+    `xray-cli` and `xray-mcp` commands.
 
 ### Horizon 3 — Privacy-Safe Scale & Verifiable Graph Infrastructure (Months 4–6)
 *Goal: Sub-100ms multi-hop graph discovery across the open web with zero

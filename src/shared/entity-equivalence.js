@@ -8,7 +8,7 @@
 // the family. This module computes that per-reader equivalence set —
 // reader-local data, never published; there is no global registry.
 
-import { EntityModel } from './entity-model.js';
+import { EntityModel, isForeignEntity } from './entity-model.js';
 import { Storage } from './storage.js';
 import { ENTITY_RECORD_KIND, parseEntityRecordEvent } from './identity-builders.js';
 import { dedupeReplaceable } from './nostr-events.js';
@@ -16,7 +16,7 @@ import { wikidataId } from './identity/wikidata.js';
 
 export function wikidataFilter(entity) {
     const id = wikidataId(entity?.external_ids);
-    if (!id || entity.type === 'case' || EntityModel.isForeign(entity)) return null;
+    if (!id || entity.type === 'case' || isForeignEntity(entity)) return null;
     return { kinds: [ENTITY_RECORD_KIND], '#i': ['wikidata:' + id], limit: 50 };
 }
 

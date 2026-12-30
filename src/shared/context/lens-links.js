@@ -1,10 +1,10 @@
 import { Crypto, encodeBech32 } from '../crypto.js';
 
-const kinds = [30000, 30023, 30040, 30055, 30063, 30068, 30072, 30073];
+const lensKinds = [30000, 30023, 30040, 30055, 30063, 30068, 30072, 30073];
 const hex = /^[0-9a-f]{64}$/;
 const clean = s => typeof s === 'string' && s.length && !/[\p{Cc}\p{Cf}]/u.test(s);
 
-export function coordinate(value) {
+export function coordinate(value, kinds = lensKinds) {
     const [number, pubkey, ...tail] = String(value).split(':');
     const d = tail.join(':'), kind = Number(number);
     if (String(kind) !== number || !kinds.includes(kind) || !hex.test(pubkey) || !clean(d)
@@ -12,15 +12,15 @@ export function coordinate(value) {
     return { kind, pubkey, d };
 }
 
-export function eventCoord(event) {
+export function eventCoord(event, kinds = lensKinds) {
     const tags = event?.tags?.filter(t => t[0] === 'd');
     if (tags?.length !== 1 || !clean(tags[0][1])) return null;
     const ref = [event.kind, event.pubkey, tags[0][1]].join(':');
-    return coordinate(ref) ? ref : null;
+    return coordinate(ref, kinds) ? ref : null;
 }
 
-export function naddr(ref) {
-    const c = coordinate(ref);
+export function naddr(ref, kinds = lensKinds) {
+    const c = coordinate(ref, kinds);
     if (!c) throw new Error('Unsupported public record.');
     const d = new TextEncoder().encode(c.d);
     return encodeBech32('naddr', [0, d.length, ...d, 2, 32, ...c.pubkey.match(/../g).map(b => parseInt(b, 16)),
@@ -28,7 +28,7 @@ export function naddr(ref) {
 }
 
 // Never dial relay hints from an untrusted link.
-export function readAddress(value) {
+export function readAddress(value, kinds = lensKinds) {
     if (!/^naddr1[0-9a-z]{6,2048}$/.test(value)) return null;
     const bytes = Crypto.decodeBech32('naddr', value);
     if (!bytes) return null;
@@ -44,7 +44,7 @@ export function readAddress(value) {
     const kind = new DataView(fields.get(3).buffer).getUint32(0);
     try {
         const d = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(fields.get(0));
-        return coordinate([kind, Crypto.bytesToHex(fields.get(2)), d].join(':'));
+        return coordinate([kind, Crypto.bytesToHex(fields.get(2)), d].join(':'), kinds);
     } catch { return null; }
 }
 
