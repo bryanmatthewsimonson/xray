@@ -19,6 +19,8 @@ async function main() {
         return;
     }
     if (!/^\d{1,5}$/.test(values.port) || +values.port > 65535 || !values.host || !values.db) throw new Invalid();
+    // The database also holds this mirror's private coverage signing key.
+    process.umask(0o077);
     const store = new Store(values.db);
     try {
         if (values.import) {
@@ -36,6 +38,7 @@ async function main() {
             console.log('Import processed %d events, rejected %d.', events.length, rejected);
         }
         const app = await listen(store, { ...values, port: Number(values.port), origins: values.origin });
+        console.log('Coverage verification key (Ed25519) %s', store.coverage.publicKey);
         console.log('X-Ray indexer listening on %s port %d (%s)', values.host, app.port,
             values.publish ? 'direct publishes enabled' : 'read-only');
         const stop = async () => {

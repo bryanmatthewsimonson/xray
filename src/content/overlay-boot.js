@@ -24,6 +24,9 @@ const REFRESH_DEBOUNCE_MS = 300;
 const REACTIVE_REFRESH_KEYS = new Set([
     'xray:flags',
     'overlay_site_off',
+    'overlay_discovery_blocklist',
+    'overlay_coverage_config',
+    'overlay_coverage_status',
     'overlay_prefs',
     'article_claims',
     'article_questions',

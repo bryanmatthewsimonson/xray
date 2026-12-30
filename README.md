@@ -27,6 +27,9 @@ source snapshot, a contradiction and competing verdicts.
 Run the [self-hosted graph indexer](packages/indexer/README.md) to serve
 signed research over Nostr and HTTP. Try the same example on loopback, or
 build a standalone executable or Docker image for a mirror you control.
+For optional discovery beyond your Circle, [configure a signed offline
+download or a four-digit hash lookup](packages/indexer/README.md#browser-discovery).
+The toolbar can suggest pages to check before you send a URL.
 
 ## Status
 

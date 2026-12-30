@@ -2,7 +2,7 @@
 
 Run a personal mirror of signed research. A Nostr client can subscribe over
 WebSocket. A client that knows the HTTP API can retrieve several graph hops
-in one request. The same SQLite database serves both. No signing key, browser
+in one request. The same SQLite database serves both. No Nostr key, browser
 extension, account or external service is required.
 
 ## Try it with two authors who disagree
@@ -34,6 +34,43 @@ The CLI verifies the returned events. Both lookups should include competing
 verdicts. The URL response has seven signed events. The separate follow
 set stays in the database. Stop with Ctrl-C. With `:memory:` the data goes
 away on exit.
+
+## Browser discovery
+
+1. Start the example above. Copy the **coverage verification key** printed
+   on startup. For a remote mirror, get the public key directly from its
+   operator over an independent trusted channel.
+2. Build the extension with `npm run build` and load this checkout unpacked.
+   Under **Settings → Advanced → In-page & YouTube overlay**, enable
+   highlighting and Circle Sync. Leave live URL discovery off.
+3. Under **Find research beyond your Circle**, select **Signed download**.
+   Use `http://127.0.0.1:7447` and the 64-hex verification key. Save. The
+   example reports three covered URLs. If your browser sends an Origin
+   header, allow that exact extension origin with `--origin`.
+4. Open `https://example.com/story`. The green **?** badge means the
+   index may have research. Existing local counts take priority. Right-click
+   X-Ray and choose **Review page research**. The normal click still captures.
+5. The side panel shows the destination and canonical URL. **Load from
+   indexer** sends that URL to this mirror. The worker verifies signatures
+   and replays the graph queries locally. Preview an unfamiliar author to
+   see their work. **Check everyone** separately queries configured relays.
+
+Run `npm run smoke:coverage` to exercise both modes in a fresh Chromium
+profile with a synthetic page and a loopback mirror. No public relay or
+external page is needed. Applying the Reader preset resets discovery to Off.
+Settings, snapshot and status are local to this installation.
+
+| Mode | What the indexer can observe before an explicit lookup |
+| --- | --- |
+| Off (default) | No discovery traffic. |
+| Signed download | The request for a common snapshot when enabled, at browser startup and hourly. Page membership checks are local. |
+| Hash prefix | A four-hex bucket per eligible lookup, IP and timing. A small or distinctive bucket can reveal the page. No minimum anonymity set is guaranteed. |
+
+Both modes honor site mutes, the discovery blocklist and public URL checks.
+The worker ignores subframes, stale page messages and incognito tabs. No
+prefix query follows an offline miss, failure or expiry. A hint never triggers
+a URL request. Coverage can be incomplete, stale or malicious. Treat it as
+a prompt to check evidence.
 
 ## Run your own mirror
 
@@ -71,6 +108,13 @@ Use imports to seed older history. A general relay with many profile updates
 can crowd out research. Prefer a dedicated feed for this reference service.
 
 **Privacy and operations.** Every reachable client can read the database.
+The service creates an independent Ed25519 signing key on first use and
+stores it in a private table in the SQLite database. Restrict access to
+the database, its directory, sidecars and backups, including existing
+databases upgraded from #12. The CLI sets a restrictive creation mask.
+Only the public key is printed. A new database or a fresh `:memory:`
+process has a different key. Reconfirm the pin with the operator after
+rotation. This key signs coverage snapshots only.
 Origin checks only constrain browsers. Import only data intended for that
 audience. The service does not log queries or fetch source pages. A full URL
 lookup discloses the URL and any author filter to the operator. Search terms
@@ -89,7 +133,55 @@ for profiles. A newer timestamp wins, then the lexicographically lower ID.
 Tags and FTS entries change in the same transaction. Two different authors
 can issue opposite verdicts on the same claim.
 
-### HTTP
+### Coverage endpoints
+
+The browser and mirror use the [same source rules](../../src/shared/context/coverage-url.js).
+Apply public HTTPS checks, recover supported mirror originals, normalize
+tracking parameters and YouTube aliases with `discoveryUrlKey`, and remove
+fragments. Hash the single UTF-8 canonical URL with SHA-256. The index
+covers direct URL research, including source snapshots, claims, questions,
+quotes and judgments. Synthetic articles, secondary `i` references and
+ineligible sources do not seed coverage. Upgrading an existing database
+backfills locally. Replacements update the prefix index transactionally.
+
+**`GET /v1/prefix/<4hex>`** takes exactly four lowercase hex characters
+and no query parameters. It returns a JSON array ordered by 12-hex prefix.
+For example, `/v1/prefix/ab11` for the sample contains
+
+```json
+[{"fullHashPrefix12":"ab116c15d8ac","countsByFamily":{"articles":1,"claims":1},"authorCount":1}]
+```
+
+The receiver compares all 12 digits locally. Counts are per family and
+signers are distinct across families. No URLs, signer IDs, full digests,
+event bodies or judgments are returned. Counts are unsigned hints. An
+empty bucket returns `[]`. Buckets above 2,048 entries return HTTP 413.
+
+**`GET /v1/filter.gcs`** returns `application/octet-stream`, generated
+on demand once per UTC hour per process. The v1 format uses
+[Golomb-Rice coding](https://bips.dev/158/) with X-Ray's own framing and
+hash mapping. A compatible reader follows these steps.
+
+1. Verify the last 64 bytes as an Ed25519 signature over all preceding
+   bytes, including padding, with the pinned raw 32-byte public key.
+2. Read ASCII `XRG1`, then unsigned big-endian 32-bit issuance seconds
+   and 32-bit URL prefix count `N`. Reject counts over 1,000,000, snapshots
+   at least two hours old and timestamps over five minutes in the future.
+3. Map each distinct 12-hex prefix `h` to `floor(h × N / 2^37)`. Here
+   `h` is the unsigned 48-bit value. Sort, retaining mapped collisions.
+   Starting at zero, encode each successive delta as its quotient by
+   2,048 in unary (ones followed by a zero) and 11 remainder bits, MSB
+   first. Only the last byte may have zero padding. Decode exactly `N`
+   entries. Reject trailing data, truncation and values outside `[0, N × 2048)`.
+4. A zero-count snapshot matches nothing. Otherwise reduce the lookup
+   prefix the same way and binary search the decoded values.
+
+The maximum response is 1,625,076 bytes. Larger indexes return HTTP 413.
+An authenticated snapshot proves who signed the set. A mirror can still
+omit or invent entries. The extension retains a valid unexpired snapshot
+on failed refresh and rechecks cached bytes on worker restart.
+
+### Signed-event HTTP endpoints
 
 All successful responses are JSON of the form `{"events":[...]}`.
 Each entry has only `id`, `sig`, `pubkey`, `created_at`, `kind`, `tags` and
@@ -142,4 +234,4 @@ using records. A signature proves authorship, never truth or completeness.
 Use independent relays to check for omissions. Core's optional `queryBundle`
 adapter falls back to the caller's configured NIP-01 transport on unavailable,
 invalid, out-of-scope or empty replies. No discovery service is enabled in
-the extension by this package. Prefix and GCS discovery remain separate.
+the extension by default.

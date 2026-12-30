@@ -332,7 +332,7 @@ const NON_MESSAGE_LITERALS = [
     'xray:transcriber:port', 'xray:transcriber:token', 'xray:transcriber:engine',       // transcriber-client.js:23,24,31
     'xray:transcriber:assemblyai:key', 'xray:transcriber:deepgram:key',               // transcriber-client.js:32,33
     'xray:user',                         // portal/identity.js:34; sidepanel/index.js:51; backup.js:47,62,129
-    'xray:open-capture', 'xray:transcribe-capture', 'xray:open-entities', 'xray:open-portal', 'xray:open-library',   // MENU_IDS background/index.js
+    'xray:page-research', 'xray:open-capture', 'xray:transcribe-capture', 'xray:open-entities', 'xray:open-portal', 'xray:open-library',   // MENU_IDS background/index.js
     'xray:open-network', 'xray:open-pdf', 'xray:open-settings', 'xray:capture-tips', 'xray:separator-1', // :168
     'xray:platform-account:v1',          // KDF domain — shared/identity/platform-account.js:52
     'xray:toggle',                       // COMMAND ID — manifest.json; compared at background/index.js:1405

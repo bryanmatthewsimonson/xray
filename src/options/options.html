@@ -1036,6 +1036,30 @@
         DOI search sends the displayed paper identifier to relays only when
         you request it.
       </p>
+      <label class="xr-opt__field">
+        <span class="xr-opt__label">Find research beyond your Circle</span>
+        <select id="coverage-mode">
+          <option value="off">Off</option>
+          <option value="offline">Signed download · check pages offline</option>
+          <option value="prefix">Hash prefix · check each public page</option>
+        </select>
+      </label>
+      <div id="coverage-settings" hidden>
+        <p class="xr-opt__hint" id="coverage-explanation"></p>
+        <label class="xr-opt__field">
+          <span class="xr-opt__label">X-Ray indexer origin</span>
+          <input id="coverage-origin" type="url" placeholder="https://index.example.org" autocomplete="off" />
+        </label>
+        <div id="coverage-signature">
+          <label class="xr-opt__field">
+            <span class="xr-opt__label">Coverage verification key</span>
+            <input id="coverage-pin" type="text" spellcheck="false" autocomplete="off" placeholder="64 hex characters from the indexer operator" />
+            <span class="xr-opt__hint">Use the operator’s public Ed25519 key. Never enter a Nostr secret key.</span>
+          </label>
+        </div>
+        <p class="xr-opt__hint">Requires both overlay options above. A ? badge suggests possible research. Right-click X-Ray and choose “Review page research” to decide whether to send the page URL.</p>
+        <p id="coverage-status" class="xr-opt__hint" role="status"></p>
+      </div>
       <label class="xr-opt__field xr-opt__field--inline">
         <input type="checkbox" id="pref-live-url-discovery" />
         <span>Opt-in live open-web discovery (automatically check public <code>https://</code> URLs on relays)</span>

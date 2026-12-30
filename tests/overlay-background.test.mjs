@@ -161,6 +161,92 @@ test('guard: all three overlay feature flags ship default-off in FLAGS_DEFAULTS'
     assert.equal(FLAGS_DEFAULTS.liveUrlDiscovery, false);
 });
 
+test('coverage hints stay on the toolbar, bind to a current top frame and never request the URL', async () => {
+    const request = { type: 'xray:overlay:lookup', url: PAGE_URL };
+    const sender = contentSender();
+    const io = makeMockIo();
+    const probes = [], hints = [];
+    io.currentTab = async () => sender.tab;
+    io.coverage = { check: async (url, blocked) => { probes.push([url, blocked]); return { authorCount: 3 }; } };
+    io.setBadge = (_id, _summary, hint) => { if (hint) hints.push(hint); };
+    const result = await handleOverlayMessage(request, sender, io);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(probes, [[PAGE_URL, []]]);
+    assert.deepEqual(hints, [{ authorCount: 3 }]);
+    assert.doesNotMatch(JSON.stringify(result), /coverage|authorCount/);
+    for (const other of [{ ...sender, frameId: 1 }, { ...sender, id: 'foreign' },
+        contentSender(OTHER_URL), { ...sender, tab: { ...sender.tab, incognito: true } }]) {
+        await handleOverlayMessage(request, other, io);
+    }
+    io.readSiteOff = async () => ['example.com'];
+    await handleOverlayMessage(request, sender, io);
+    io.readSiteOff = async () => [];
+    io._state.flags.networkOverlay = false;
+    await handleOverlayMessage(request, sender, io);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(probes.length, 1);
+});
+
+test('only the focused side panel can load a disclosed indexer URL and failures never trigger relays', async () => {
+    const io = makeMockIo();
+    const origin = 'https://indexer.example';
+    const msg = { type: 'xray:overlay:pull', url: PAGE_URL, indexer: origin, source: PAGE_URL, ring: 'everyone' };
+    let loads = 0, pulls = 0;
+    io.coverageTarget = async () => ({ origin, url: PAGE_URL });
+    io.coverage = { readBundle: async () => { loads++; throw new Error('offline'); } };
+    io.relays.query = async () => { pulls++; return { events: [] }; };
+    for (const sender of [cardSender(), contentSender()]) assert.equal((await handleOverlayMessage(msg, sender, io)).ok, false);
+    const panel = sidepanelSender();
+    for (const bad of [{ indexer: origin + '/other' }, { source: OTHER_URL }, { ring: 'network' }]) {
+        assert.equal((await handleOverlayMessage({ ...msg, ...bad }, panel, io)).ok, false);
+    }
+    assert.equal(loads, 0);
+    assert.equal((await handleOverlayMessage(msg, panel, io)).ok, false);
+    assert.equal(loads, 1);
+    io.coverage.readBundle = async () => () => ({ events: [] });
+    const result = await handleOverlayMessage(msg, panel, io);
+    assert.equal(result.indexCount, 0);
+    assert.equal(result.absence.everyoneChecked, false);
+    assert.equal(pulls, 0);
+});
+
+test('conflicting or unreadable coverage settings never activate automatic plaintext pulls', async () => {
+    let requests = 0;
+    const io = makeMockIo({ flags: { liveUrlDiscovery: true } });
+    io.relays.query = async () => { requests++; return { events: [] }; };
+    for (const allowsLive of [async () => false, async () => { throw new Error('unreadable'); }]) {
+        io.coverage = { allowsLive };
+        await handleOverlayMessage({ type: 'xray:overlay:lookup', url: PAGE_URL }, contentSender(), io);
+    }
+    assert.equal(requests, 0);
+});
+
+test('a disclosed side-panel read verifies the bundle, keeps unfamiliar authors collapsed and supports preview', async () => {
+    const { createCoverageClient } = await import('../src/background/overlay-coverage.js');
+    const { example } = await import('./tools/mcp-example.mjs');
+    const bundle = await example();
+    const url = 'https://example.com/story', origin = 'https://index.example';
+    const io = makeMockIo();
+    const calls = [];
+    io.relays.query = async () => { calls.push('unexpected relay'); return { events: [] }; };
+    io.coverage = createCoverageClient({ getStrict: async () => ({ origin, mode: 'prefix' }) },
+        async path => { calls.push(path); return Response.json(bundle); });
+    io.coverageTarget = async () => ({ origin, url });
+    const panel = sidepanelSender(), card = { type: 'xray:overlay:card', url };
+    assert.deepEqual((await handleOverlayMessage(card, panel, io)).coverageTarget, { origin, url });
+    assert.equal(calls.length, 0);
+    const hit = await handleOverlayMessage({
+        type: 'xray:overlay:pull', ring: 'everyone', url, indexer: origin, source: url
+    }, panel, io);
+    assert.equal(hit.unfollowedCollapsed.length, 2);
+    assert.equal(hit.absence.everyoneChecked, false);
+    const pubkey = bundle.events[2].pubkey;
+    await handleOverlayMessage({ type: 'xray:overlay:incorporate', url, action: 'expand-author', pubkey }, panel, io);
+    const preview = await handleOverlayMessage(card, panel, io);
+    assert.ok(preview.items.some(i => i.kind === 'claim' && i.author.pubkey === pubkey));
+    assert.deepEqual(calls, [origin + '/v1/url-bundle?url=' + encodeURIComponent(url)]);
+});
+
 test('Mine: standalone questions and quotes invalidate cached misses independently, including on deletion', async (t) => {
     const url = 'https://example.org/unarchived';
     const lookup = () => handleOverlayMessage({ type: 'xray:overlay:lookup', url }, contentSender(url));

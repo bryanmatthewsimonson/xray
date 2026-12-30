@@ -162,7 +162,7 @@ html, body {
   margin-bottom: 6px;
 }
 
-textarea, input[type="text"], select {
+textarea, input[type="text"], input[type="url"], select {
   width: 100%;
   box-sizing: border-box;
   background: var(--xr-surface);

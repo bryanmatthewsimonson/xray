@@ -16,7 +16,9 @@ test('Reader is a deliberate local preset, with no network discovery or signing 
     };
     await applyProfile('reader', store);
     assert.equal(writes.length, 1);
-    assert.deepEqual(Object.keys(writes[0]).sort(), ['xray:flags', PROFILE_KEY]);
+    assert.deepEqual(Object.keys(writes[0]).sort(), ['overlay_coverage_config', 'xray:flags', PROFILE_KEY]);
+    assert.equal(writes[0].overlay_coverage_config, null);
+    assert.equal(VAULT_SETTINGS_KEYS.includes('overlay_coverage_config'), false);
     assert.equal(writes[0][PROFILE_KEY], 'reader');
     const f = writes[0]['xray:flags'];
     assert.equal(f.inlineOverlay, true);

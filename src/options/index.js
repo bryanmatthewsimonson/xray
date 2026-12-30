@@ -39,7 +39,7 @@ import { LocalKeyManager } from '../shared/local-key-manager.js';
 import { loadBlossomOptions, saveBlossomOptions, bindBlossomOptions } from './blossom-section.js';
 import { loadVaultOptions, bindVaultOptions, probeVaultAfterIdentityImport } from './vault-section.js';
 import { loadJevOptions, saveJevOptions, bindJevOptions } from './jev-section.js';
-import { loadOverlayOptions, saveOverlayOptions, bindOverlayOptions } from './overlay-section.js';
+import { loadOverlayOptions, saveOverlayOptions, bindOverlayOptions, validCoverageOptions } from './overlay-section.js';
 import { JEV_KEY_STORAGE, JEV_MODEL_STORAGE, JEV_AUTO_TRIAGE_STORAGE } from '../shared/jev-config.js';
 
 // Phase 24.3 — the previously-silent consequences of changing the
@@ -1292,6 +1292,7 @@ async function loadAdvanced() {
 }
 
 async function saveAdvanced() {
+    if (!validCoverageOptions()) return;
     if (!await canSaveAdvanced()) return;
     const prefs = (await storageGet('preferences')) || {};
     prefs.archive_banner_sensitivity =
@@ -1456,7 +1457,8 @@ async function saveAdvanced() {
         });
     await llmRawSet(LLM_SUGGEST_KINDS_STORAGE, checkedKinds);
     await saveJevOptions(browserApi);
-    await saveOverlayOptions();
+    try { await saveOverlayOptions(); }
+    catch { flash(document.getElementById('advanced-status'), 'Could not save overlay options.'); return; }
 
     flash(document.getElementById('advanced-status'), 'Saved.');
 }

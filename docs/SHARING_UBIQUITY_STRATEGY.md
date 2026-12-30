@@ -334,17 +334,17 @@ Constitution:
 
 ### Pillar 3: Privacy-Safe Scale & Verifiable Indexing Infrastructure
 
-#### 3A. Tier 1.5: K-Anonymous Open-Web Discovery (Zero Browsing-History Leak at Scale)
+#### 3A. Tier 1.5 — Offline and hash-prefix discovery
 Currently, X-Ray has:
 - **Tier 0 (Circle Sync):** 100% private, `<5 ms`, scales smoothly to ~200
   followed authors (~50k–100k events in IndexedDB).
 - **Tier 1 (Manual Pull) & Tier 2 (Live URL Discovery):** Sends the visited URL
   in plaintext to relays (only safe on explicit click or strict allow/blocklists).
 
-To let **millions of readers** discover work from researchers *outside* their
-Circle without ever leaking browsing history, add **Tier 1.5** using the exact
-privacy pattern X-Ray already ships in
-[sponsorblock-client.js](../src/shared/sponsorblock-client.js#L28-L33):
+**PR #13** adds [optional coverage checks](../packages/indexer/README.md#browser-discovery)
+beyond the Circle. They default to off. A possible match adds a toolbar hint.
+The reader can review the destination and URL before loading signed records.
+Only the offline option avoids all per-page discovery requests.
 
 - **Option 1 — K-Anonymous Hash-Prefix Index (`sha256(canonical_url).slice(0, 4)`):**
   - Indexers bucket covered URLs by their 4-hex SHA-256 prefix (`1/65,536` of
@@ -352,13 +352,13 @@ privacy pattern X-Ray already ships in
   - Browser sends only `GET /v1/prefix/a3f9` → receives the compact list of
     `{ fullHashPrefix12, countsByFamily, authorCount }` in that bucket → checks
     locally whether the current tab's URL matches.
-  - **Result:** For the 99% of pages with no X-Ray data, the server/relay learns
-    *nothing* about which URL the user visited. Only when a real match exists
-    does the toolbar badge light up (*"3 investigators have notes on this page —
-    Click to load"*).
+  - **Privacy limit.** Like the [SponsorBlock client](../src/shared/sponsorblock-client.js),
+    the browser reveals 16 hash bits, request timing and IP. Even a miss
+    can narrow the possible pages. Small buckets can identify a single page.
 - **Option 2 — Periodic Compact Bloom Filter / Golomb-Coded Set (GCS) Snapshot:**
-  - Indexers publish a signed daily/hourly GCS filter (~250 KB covers ~250,000
-    annotated URLs at `<0.1%` false-positive rate).
+  - Indexers serve a signed hourly GCS snapshot. In a synthetic test, 250,000
+    distinct URLs used 393,278 bytes. All matched and 131 of 250,000 other
+    URLs matched (0.0524%). The original 250 KB size estimate was optimistic.
   - Client checks every tab 100% offline in `<0.1 ms` with **literally zero
     network requests per page view**.
 
@@ -372,7 +372,7 @@ sequential relay round-trips across multiple WebSockets.
 **PR #12** implements the [reference indexer and HTTP API](../packages/indexer/README.md)
 with SQLite, FTS5, a Node single executable and a Docker build. Core can
 verify a URL bundle locally and fall back to caller-selected relays.
-The prefix and GCS routes below stay with Tier 1.5. The latency target
+PR #13 adds the prefix and GCS routes below. The latency target
 still needs measurement on representative public mirrors.
 
 Build a tiny, single-binary, self-hostable **X-Ray Graph Relay / Indexer** (e.g.,
@@ -552,11 +552,10 @@ browsing-history surveillance.*
     bundles** (verified locally by clients, zero authority claims).
   - Document the Verifiable Indexer API so anyone (research orgs, journalists,
     universities, communities) can spin up their own mirror via Docker.
-- [ ] **Tier 1.5 K-Anonymous Open-Web Discovery:**
-  - Implement 4-hex SHA-256 URL-hash prefix lookup (`/v1/prefix/<4hex>`) +
-    downloadable Golomb-Coded Set (GCS) coverage filter so X-Ray lights up on
-    annotated URLs across the *entire network* with **zero browsing-history
-    leak**.
+- [x] **Tier 1.5 Open-Web Discovery (#13).**
+  - Download a signed Golomb-Coded Set (`/v1/filter.gcs`) to check pages
+    offline, or opt into four-hex SHA-256 bucket lookups (`/v1/prefix/<4hex>`).
+    Both modes cover the reader's chosen mirror. Coverage can be incomplete.
 - [ ] **Launch 2–3 Attributed Cold-Start Bridges + Community Follow Pack
   Directory:**
   - Start with the **Science Integrity Pack** (Retraction Watch / Crossref /

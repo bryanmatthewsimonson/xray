@@ -51,6 +51,7 @@ import { resolveItemMediaTime } from '../shared/context/media-time.js';
 import { buildPageContext } from '../shared/context/projection.js';
 import { toLookupItems, toLookupSummary, sanitizeAnchor } from '../shared/context/lookup-strip.js';
 import { readPageHints, pageIdentifiers, circleEdition, pullEdition } from './overlay-doi.js';
+import { coverage, coverageTarget } from './overlay-coverage.js';
 import {
     queryCircleForUrl,
     queryCircleForEdition,
@@ -306,7 +307,7 @@ async function readSelfPubkeys() {
     return out;
 }
 
-function updateToolbarBadge(tabId, summary) {
+function updateToolbarBadge(tabId, summary, hint = null) {
     if (typeof tabId !== 'number' || tabId < 0) return;
     if (typeof chrome === 'undefined' || !chrome.action || typeof chrome.action.setBadgeText !== 'function') return;
     try {
@@ -317,10 +318,15 @@ function updateToolbarBadge(tabId, summary) {
             + (summary.briefs || 0)
             + (summary.audits || 0)
             + (summary.notes || 0);
-        const text = total > 0 ? (total > 99 ? '99+' : String(total)) : '';
+        const text = total > 0 ? (total > 99 ? '99+' : String(total)) : hint ? '?' : '';
         chrome.action.setBadgeText({ tabId, text }).catch(() => {});
-        if (total > 0) {
-            const color = (summary.contradictions || 0) > 0 ? '#b91c1c' : '#3b3b8f';
+        const authors = hint?.authorCount;
+        const detail = authors ? ` (indexer reports ${authors} author${authors === 1 ? '' : 's'})` : '';
+        const title = hint ? `Possible X-Ray research${detail}. Right-click → Review page research.`
+            : 'X-Ray — capture this page (right-click for more)';
+        chrome.action.setTitle?.({ tabId, title }).catch(() => {});
+        if (total > 0 || hint) {
+            const color = !total ? '#0f766e' : (summary.contradictions || 0) > 0 ? '#b91c1c' : '#3b3b8f';
             chrome.action.setBadgeBackgroundColor({ tabId, color }).catch(() => {});
         }
     } catch (_) { /* best-effort doorbell badge */ }
@@ -394,6 +400,9 @@ const defaultIo = {
     },
     selfPubkeys: readSelfPubkeys,
     setBadge: updateToolbarBadge,
+    coverage,
+    coverageTarget,
+    currentTab: id => chrome.tabs.get(id),
     openSidePanel: async (tab) => {
         try {
             if (typeof browser !== 'undefined' && browser.sidebarAction && browser.sidebarAction.open) {
@@ -647,7 +656,8 @@ async function assemble(url, io, { allowTier2AutoPull = false, transientOutage =
 
         // Tier 1 / Tier 2 session pull cache
         let cached = getFreshPullCache(canonical);
-        if ((!cached || !cached.everyoneChecked) && allowTier2AutoPull && io.isEnabled('liveUrlDiscovery')) {
+        if ((!cached || !cached.everyoneChecked) && allowTier2AutoPull && io.isEnabled('liveUrlDiscovery')
+            && (!io.coverage || await safeCall(() => io.coverage.allowsLive(), false))) {
             const blocklist = await safeCall(() => io.readDiscoveryBlocklist(), null);
             // Only a missing key means an empty list. Never auto-query with an unreadable or malformed policy.
             const safeCands = safeLiveDiscoveryCandidates(url, blocklist, { rawAliases });
@@ -683,7 +693,7 @@ async function assemble(url, io, { allowTier2AutoPull = false, transientOutage =
         foreign = {
             circleEvents: circleHit.events || [],
             networkEvents: (cached && cached.networkEvents) || [],
-            everyoneEvents: (cached && cached.everyoneEvents) || [],
+            everyoneEvents: [...(cached?.everyoneEvents || []), ...(cached?.indexEvents || [])],
             incorporated,
             dismissals,
             profiles: Object.assign({}, circleHit.profiles || {}, (cached && cached.profiles) || {}),
@@ -741,6 +751,17 @@ async function assemble(url, io, { allowTier2AutoPull = false, transientOutage =
 // Individual message handlers
 // ------------------------------------------------------------------
 
+// Let local results reach the page without waiting on an indexer. Do not
+// reveal a hit to the host via the response, a DOM change or network timing.
+async function coverageBadge(url, tabId, summary, io) {
+    const tab = await io.currentTab(tabId);
+    if (tab.incognito || tab.url !== url) return;
+    const hint = await io.coverage.check(url, await io.readDiscoveryBlocklist());
+    if (hint && (await io.currentTab(tabId)).url === url && !siteIsMuted(await io.readSiteOff(), url)) {
+        io.setBadge(tabId, summary, hint);
+    }
+}
+
 async function handleLookup(message, sender, io) {
     if (!validUrl(message.url)) return BAD;
     await io.loadFlags();
@@ -763,6 +784,11 @@ async function handleLookup(message, sender, io) {
 
     // Toolbar badge ("The Doorbell") stays informative even if in-page highlights are muted on this host!
     if (sender && sender.tab) io.setBadge(sender.tab.id, summary);
+    if (current && !sender.frameId && !sender.tab.incognito && !isHiddenOnSite &&
+        io.isEnabled('networkOverlay') && !io.isEnabled('liveUrlDiscovery') && io.coverage &&
+        !summary.everyoneChecked) {
+        coverageBadge(tabUrl, sender.tab.id, summary, io).catch(() => {});
+    }
     if (isHiddenOnSite) {
         return { ok: true, items: [], summary, siteOff: true };
     }
@@ -771,6 +797,12 @@ async function handleLookup(message, sender, io) {
         items: toLookupItems(projection.items),
         summary
     };
+}
+
+async function panelTarget(message, sender, io) {
+    if (sender.tab || !io.isEnabled('networkOverlay') || io.isEnabled('liveUrlDiscovery') || !io.coverageTarget ||
+        siteIsMuted(await io.readSiteOff(), message.url)) return null;
+    return safeCall(async () => io.coverageTarget(message.url, await io.readDiscoveryBlocklist()), null);
 }
 
 async function handleCard(message, sender, io) {
@@ -790,6 +822,7 @@ async function handleCard(message, sender, io) {
         ok: true,
         url: projection.url,
         items: filtered,
+        coverageTarget: await panelTarget(message, sender, io),
         allItems: projection.items,
         pageContext: projection.pageContext,
         stealthEdit: projection.stealthEdit,
@@ -803,6 +836,14 @@ async function handleCard(message, sender, io) {
 async function handlePull(message, sender, io) {
     if (!io.isEnabled('networkOverlay')) return DISABLED;
     const ring = message.ring === 'everyone' ? 'everyone' : 'network';
+    let queryIndex;
+    if ('indexer' in message) {
+        if (ring !== 'everyone' || 'editionKey' in message || 'doi' in message) return BAD;
+        const target = await panelTarget(message, sender, io);
+        if (!target || message.indexer !== target.origin || message.source !== target.url) return FORBIDDEN;
+        queryIndex = await safeCall(() => io.coverage.readBundle(target.origin, target.url), null);
+        if (!queryIndex) return { ok: false, error: 'Could not verify an indexer response.' };
+    }
     const archived = await resolveArchived(message.url, io);
     const { url: canonical, candidates, articleHash, priorHashes, aliasMap } = archived;
     const discoveryCandidates = buildDiscoveryCandidates(message.url, candidates, aliasMap);
@@ -825,6 +866,7 @@ async function handlePull(message, sender, io) {
         ring,
         followEntries,
         configuredRelays,
+        queryIndex,
         queryRelays: io.relays.query,
         knownHashes
     });
@@ -845,6 +887,7 @@ async function handlePull(message, sender, io) {
         everyoneChecked: false
     };
     const next = {
+        indexEvents: prev.indexEvents,
         networkEvents: ring === 'network' ? pulled.events : prev.networkEvents,
         everyoneEvents: ring === 'everyone' ? pulled.events : prev.everyoneEvents,
         profiles: Object.assign({}, prev.profiles, pulled.profiles),
@@ -855,13 +898,18 @@ async function handlePull(message, sender, io) {
         pulledAt: pulled.pulledAt,
         expiresAt: Date.now() + SESSION_CACHE_TTL_MS
     };
-    if (!totalOutage) setPullCache(canonical, next);
+    if (queryIndex) {
+        // The reader checked one indexer. Preserve any independent relay
+        // results and keep "Check everyone" available for comparison.
+        setPullCache(canonical, { ...prev, indexEvents: pulled.events, profiles: next.profiles, expiresAt: next.expiresAt });
+    } else if (!totalOutage) setPullCache(canonical, next);
 
     const { projection } = await assemble(message.url, io, { hints, transientOutage: totalOutage ? { relaysFailed: pulled.relaysFailed } : null });
     if (sender && sender.tab) io.setBadge(sender.tab.id, toLookupSummary(projection));
 
     return {
         ok: true,
+        ...(queryIndex && { indexCount: pulled.events.length }),
         url: projection.url,
         items: projection.items,
         allItems: projection.items,
@@ -983,6 +1031,14 @@ async function handleNoteDelete(message, io) {
     await io.notes.remove(message.id);
     _localUrlIndex = null;
     return { ok: true };
+}
+
+// Keep the primary toolbar click bound to capture. Only a context-menu
+// gesture opens the side panel, and opening it never pulls the full URL.
+export async function openPageResearch(tab) {
+    if (!tab.incognito && validUrl(tab.url)) {
+        return handleOpenInSidePanel({ url: tab.url }, { tab }, defaultIo);
+    }
 }
 
 async function handleOpenInSidePanel(message, sender, io) {
