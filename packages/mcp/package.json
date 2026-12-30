@@ -1,0 +1,24 @@
+{
+  "name": "@xray-protocol/mcp",
+  "version": "0.1.0",
+  "description": "Read and verify X-Ray research from MCP clients or the command line",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bryanmatthewsimonson/xray.git",
+    "directory": "packages/mcp"
+  },
+  "engines": { "node": ">=22.4" },
+  "bin": {
+    "xray": "./cli.mjs",
+    "xray-cli": "./cli.mjs",
+    "xray-mcp": "./server.mjs"
+  },
+  "files": ["cli.mjs", "server.mjs", "session.mjs", "research.mjs", "dist/protocol.js", "dist/LICENSE"],
+  "scripts": { "prepack": "node build.mjs" },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "zod": "4.6.7"
+  }
+}

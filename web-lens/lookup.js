@@ -33,12 +33,12 @@ export function route(address, base) {
     return { type: type === 'pack' ? 'pack' : 'record', ...c };
 }
 
-async function exact(query, c) {
+export async function exact(query, c, coordOf = eventCoord) {
     const { events } = await query({ kinds: [c.kind], authors: [c.pubkey], '#d': [c.d], limit: 5 });
-    return events.find(e => eventCoord(e) === [c.kind, c.pubkey, c.d].join(':'));
+    return events.find(e => coordOf(e) === [c.kind, c.pubkey, c.d].join(':'));
 }
 
-async function dossier(query, value) {
+export async function dossier(query, value) {
     let keys = [value], records = [];
     if (isQid(value)) {
         const id = 'wikidata:' + value;

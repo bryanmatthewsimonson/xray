@@ -20,6 +20,10 @@ and verified discovery in a standalone ESM package. Use the
 [cross-language conformance kit](conformance/README.md) to test a port
 against the same URLs, hashes, anchors and signed events.
 
+For local research assistants and terminal use, the [MCP server and CLI](packages/mcp/README.md)
+read signed bundles or selected relays. The offline example includes a
+source snapshot, a contradiction and competing verdicts.
+
 ## Status
 
 **v0.8.0** (tagged 2026-07-20): every phase through 28, plus a post-28

@@ -36,6 +36,7 @@ the entry's heading anchor in its monthly file.
 
 ## 2026-12
 
+- **2026-12-29** — [Read signed research from MCP clients and the terminal](journal/2026-12.md#2026-12-29--read-signed-research-from-mcp-clients-and-the-terminal) · ubiquity, protocol, sdk, discovery, verification, cli
 - **2026-12-29** — [Check independent clients against the X-Ray protocol vectors](journal/2026-12.md#2026-12-29--check-independent-clients-against-the-x-ray-protocol-vectors) · ubiquity, protocol, sdk, verification, testing
 - **2026-12-29** — [Extract the X-Ray protocol SDK for independent clients](journal/2026-12.md#2026-12-29--extract-the-x-ray-protocol-sdk-for-independent-clients) · ubiquity, protocol, sdk, identity, discovery, verification
 - **2026-12-29** — [Use the Signing identity for every new release](journal/2026-12.md#2026-12-29--use-the-signing-identity-for-every-new-release) · identity, publishing, reader, portal, relay, recovery
