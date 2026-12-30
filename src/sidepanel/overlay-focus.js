@@ -13,6 +13,8 @@ const $ = (sel, root = document) => root.querySelector(sel);
 
 const OVERLAY_FOCUS_KEY = 'overlay_sidepanel_focus';
 const state = {
+    coverage: null,
+    status: '',
     focus: null,
     items: [],
     pageContext: null,
@@ -30,11 +32,16 @@ function paintOverlayFocus() {
     if (!box) return;
     const f = state.focus;
     if (!f) { box.hidden = true; box.innerHTML = ''; return; }
-    box.innerHTML = '<div class="xr-ov-focus-head" style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border-bottom:1px solid #e2e8f0;background:#f8fafc">'
+    box.innerHTML = '<div class="xr-ov-focus-head">'
         + `<strong style="font-size:12px" title="${escOverlay(f.url)}">🩻 X-Ray context for this page</strong>`
         + '<button type="button" class="xr-side__ghost-btn" data-xr-ov-action="dismiss-focus">Dismiss</button>'
         + '</div>'
         + '<div style="padding:8px 10px;display:flex;flex-direction:column;gap:8px">'
+        + (state.coverage ? '<div class="xr-ov-banner xr-ov-banner--info" style="overflow-wrap:anywhere">'
+            + 'To check for signed research, send <strong>' + escOverlay(state.coverage.url) + '</strong> to '
+            + escOverlay(state.coverage.origin) + '. A coverage hint can be a false positive.'
+            + '<div><button type="button" class="xr-side__btn xr-side__btn--primary" data-xr-ov-action="load-index">Load from indexer</button></div>'
+            + '<div role="status">' + escOverlay(state.status) + '</div></div>' : '')
         + renderOverlayList(state.items, {
             ring: state.ring,
             tab: state.tab,
@@ -64,6 +71,11 @@ async function showOverlayFocus() {
     try {
         resp = await chrome.runtime.sendMessage({ type: 'xray:overlay:card', url: focus.url, itemIds: null });
     } catch (_) { resp = null; }
+    if (state.focus?.url !== focus.url) {
+        state.ring = 'circle';
+        state.status = '';
+    }
+    state.coverage = resp?.ok ? resp.coverageTarget : null;
     state.focus = focus;
     if (resp && resp.ok) {
         state.items = Array.isArray(resp.allItems) ? resp.allItems : (Array.isArray(resp.items) ? resp.items : []);
@@ -86,6 +98,33 @@ function wireOverlay() {
         const btn = ev.target && ev.target.closest && ev.target.closest('[data-xr-ov-action]');
         if (!btn) return;
         const action = btn.getAttribute('data-xr-ov-action');
+        if (action === 'load-index' && ev.isTrusted && state.coverage && state.focus) {
+            const target = state.coverage;
+            btn.disabled = true;
+            const resp = await chrome.runtime.sendMessage({
+                type: 'xray:overlay:pull', url: state.focus.url, ring: 'everyone',
+                indexer: target.origin, source: target.url
+            }).catch(() => null);
+            if (state.coverage !== target) return;
+            if (resp?.ok) {
+                state.ring = 'everyone';
+                state.items = resp.allItems || [];
+                state.pageContext = resp.pageContext;
+                state.absence = resp.absence;
+                state.unfollowedCollapsed = resp.unfollowedCollapsed || [];
+                state.status = resp.indexCount ? `Verified ${resp.indexCount} signed records. Review authors below.`
+                    : 'No matching signed records returned.';
+            } else state.status = 'Could not load verified research. Check the active page and indexer settings.';
+            paintOverlayFocus();
+            return;
+        }
+        if (['expand-author', 'follow'].includes(action) && state.focus && ev.isTrusted) {
+            await chrome.runtime.sendMessage({
+                type: 'xray:overlay:incorporate', url: state.focus.url, action, pubkey: btn.dataset.pubkey
+            });
+            await showOverlayFocus();
+            return;
+        }
         if (action === 'share' && state.focus) {
             if (btn.dataset.ref) return share({ coord: btn.dataset.ref }, ev.shiftKey);
             return openForShare(() => chrome.runtime.sendMessage({ type: 'xray:overlay:openReader', url: state.focus.url }));

@@ -12,12 +12,52 @@
 import { Storage } from '../shared/storage.js';
 import { loadFlags, isEnabled, setOverride } from '../shared/metadata/feature-flags.js';
 import { Utils } from '../shared/utils.js';
+import { coverageSettings, COVERAGE_CONFIG, COVERAGE_STATUS } from '../shared/context/coverage-settings.js';
+import { SNAPSHOT_AGE } from '../shared/context/coverage-filter.js';
 
 const SITE_OFF_KEY = 'overlay_site_off';
 const OVERLAY_PREFS_KEY = 'overlay_prefs';
 const DISCOVERY_BLOCKLIST_KEY = 'overlay_discovery_blocklist';
 
 const $ = (id) => document.getElementById(id);
+
+function selectedCoverage() {
+    return coverageSettings({
+        mode: $('coverage-mode')?.value, origin: $('coverage-origin')?.value,
+        pin: $('coverage-pin')?.value.trim().toLowerCase()
+    });
+}
+
+export function validCoverageOptions() {
+    if (!$('coverage-mode') || $('coverage-mode').value === 'off') return true;
+    const issue = !$('pref-inline-overlay').checked || !$('pref-network-overlay').checked
+        ? 'Enable the in-page overlay and Circle Sync to use indexer discovery.'
+        : $('pref-live-url-discovery').checked ? 'Turn off live URL discovery before using an indexer.'
+            : !selectedCoverage() ? 'Enter an HTTPS origin without a path, or loopback HTTP. Signed downloads also need a 64-hex public key.' : '';
+    if (issue) {
+        $('coverage-status').textContent = issue;
+        $('coverage-mode').focus();
+    }
+    return !issue;
+}
+
+async function showCoverage() {
+    const mode = $('coverage-mode')?.value;
+    if (!mode) return;
+    $('coverage-settings').hidden = mode === 'off';
+    $('coverage-signature').hidden = mode !== 'offline';
+    $('coverage-explanation').textContent = mode === 'offline'
+        ? 'Save to download a signed list now and refresh it hourly. Page checks stay on this device. The filter can give false positives.'
+        : 'Each eligible page sends the first four hex digits of its URL hash to this indexer. The operator sees your IP and timing and may guess the page, especially in a small index.';
+    const saved = await Storage.get(COVERAGE_STATUS);
+    const selected = selectedCoverage();
+    const status = $('coverage-status');
+    status.textContent = '';
+    if (mode !== 'offline' || selected?.mode !== 'offline' || saved?.origin !== selected.origin || saved?.pin !== selected.pin) return;
+    if (saved.failed) status.textContent = 'Download or verification failed. Only a previously verified, unexpired snapshot can be used. Save to retry.';
+    else if (saved.issued + SNAPSHOT_AGE <= Date.now() / 1000) status.textContent = 'Snapshot expired. Save to retry.';
+    else status.textContent = `Verified ${saved.count} URLs · snapshot from ${new Date(saved.issued * 1000).toLocaleString()}`;
+}
 
 function renderSiteOffList(hosts) {
     const box = $('overlay-site-off-list');
@@ -62,6 +102,14 @@ export async function loadOverlayOptions() {
         if (netCb) netCb.checked = isEnabled('networkOverlay');
         if (liveCb) liveCb.checked = isEnabled('liveUrlDiscovery');
 
+        if ($('coverage-mode')) {
+            const config = coverageSettings(await Storage.get(COVERAGE_CONFIG));
+            $('coverage-mode').value = config?.mode || 'off';
+            $('coverage-origin').value = config?.origin || '';
+            $('coverage-pin').value = config?.pin || '';
+            await showCoverage();
+        }
+
         const prefs = await Storage.get(OVERLAY_PREFS_KEY, {});
         const ytPop = $('pref-overlay-yt-autopop');
         const ytDock = $('pref-overlay-yt-dock');
@@ -105,9 +153,23 @@ export async function saveOverlayOptions() {
             .filter(Boolean);
         await Storage.set(DISCOVERY_BLOCKLIST_KEY, [...new Set(list)]);
     }
+    if ($('coverage-mode')) {
+        const selected = selectedCoverage();
+        if (!await Storage.set(COVERAGE_CONFIG, selected && { ...selected, savedAt: Date.now() })) {
+            throw new Error('Could not save discovery settings.');
+        }
+    }
 }
 
 export function bindOverlayOptions({ flash } = {}) {
+    if ($('coverage-mode')) {
+        for (const id of ['coverage-mode', 'coverage-origin', 'coverage-pin']) {
+            $(id).addEventListener('input', showCoverage);
+        }
+        chrome.storage.onChanged.addListener((changes, area) => {
+            if (area === 'local' && changes[COVERAGE_STATUS]) showCoverage();
+        });
+    }
     const say = (msg) => {
         const st = $('overlay-sync-status');
         if (st) st.textContent = msg;

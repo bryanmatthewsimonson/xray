@@ -45,6 +45,18 @@ export async function listen(store, { host = '127.0.0.1', port = 0, publish = fa
                 res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
                 return reply(204, {});
             }
+            if (req.method === 'GET' && /^\/v1\/prefix\/[0-9a-f]{4}$/.test(req.url)) {
+                const bucket = store.coverage.bucket(req.url.slice(-4));
+                if (!bucket) throw new TooLarge();
+                return reply(200, bucket);
+            }
+            if (req.method === 'GET' && req.url === '/v1/filter.gcs') {
+                const bytes = store.coverage.snapshot();
+                if (!bytes) throw new TooLarge();
+                res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store',
+                    'Content-Length': bytes.length, 'X-Content-Type-Options': 'nosniff', 'Vary': 'Origin' });
+                return res.end(bytes);
+            }
             switch (req.method + ' ' + url.pathname) {
                 case 'GET /v1/url-bundle': return reply(200, lookup(store, url, 'url', urlBundle));
                 case 'GET /v1/entity-bundle': return reply(200, lookup(store, url, 'id', entityBundle));

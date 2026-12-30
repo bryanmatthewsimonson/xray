@@ -242,3 +242,54 @@ test('Core verifies a one-request URL hit, falls back to scoped relays on miss, 
     await pullUrlGraph({ ...options, url: url + '?token=private' });
     assert.deepEqual(calls, []);
 });
+
+test('coverage endpoints return only aggregated primary URLs and a verifiable snapshot', async t => {
+    const { verifyCoverage } = await import('../src/shared/context/coverage-filter.js');
+    const question = await signed(30072, [['d', 'q'], ['r', url + '?utm_source=ok']], 'Question?', TV2);
+    const decoy = await signed(30040, [['d', 'i'], ['r', 'https://example.org/update'], ['i', url]], 'Other');
+    const { http, db } = await service(t, {}, [...events, question, decoy]);
+    const get = path => fetch(http + '/v1/' + path);
+    const expected = { fullHashPrefix12: 'ab116c15d8ac', authorCount: 2,
+        countsByFamily: { articles: 1, claims: 1, questions: 1 } };
+    assert.deepEqual(await (await get('prefix/ab11')).json(), [expected]);
+    assert.deepEqual(await (await get('prefix/0000')).json(), []);
+    for (const invalid of ['prefix/ab1', 'prefix/ab116', 'prefix/xxxx', 'prefix/ab11?url=x', 'filter.gcs?url=x']) {
+        assert.equal((await get(invalid)).status, 404);
+    }
+    const res = await get('filter.gcs');
+    assert.equal(res.headers.get('content-type'), 'application/octet-stream');
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    const filter = await verifyCoverage(bytes, db.coverage.publicKey);
+    assert.equal(filter.count, 3);
+    assert.ok(filter.has(expected.fullHashPrefix12));
+    assert.ok(!Buffer.from(bytes).includes(Buffer.from(url)));
+    await db.ingest(await signed(30072, [['d', 'q'], ['r', 'https://example.org/update']], 'Next?', TV2, FIXED_TIME_S + 1));
+    assert.deepEqual(await (await get('prefix/ab11')).json(), [{
+        ...expected, authorCount: 1, countsByFamily: { articles: 1, claims: 1 }
+    }]);
+});
+
+test('existing databases backfill coverage, rotate the snapshot hourly and preserve the verification key', async t => {
+    const { DatabaseSync } = await import('node:sqlite');
+    const { verifyCoverage } = await import('../src/shared/context/coverage-filter.js');
+    const dir = mkdtempSync(join(tmpdir(), 'xray-coverage-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const file = join(dir, 'legacy');
+    const previous = new Store(file);
+    await previous.ingest(claim);
+    const key = previous.coverage.publicKey;
+    previous.close();
+    const legacy = new DatabaseSync(file);
+    legacy.exec('DROP TABLE coverage');
+    legacy.close();
+    const db = new Store(file);
+    t.after(() => db.close());
+    assert.equal(db.coverage.publicKey, key);
+    const hour = Math.floor(Date.now() / 3600000) * 3600000;
+    const first = db.coverage.snapshot(hour);
+    assert.ok((await verifyCoverage(first, key)).has('ab116c15d8ac'));
+    await db.ingest(counter);
+    assert.equal(db.coverage.snapshot(hour + 123), first);
+    const next = db.coverage.snapshot(hour + 3600000);
+    assert.equal((await verifyCoverage(next, key, hour / 1000 + 3600)).count, 2);
+});

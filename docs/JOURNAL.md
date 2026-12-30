@@ -36,6 +36,7 @@ the entry's heading anchor in its monthly file.
 
 ## 2026-12
 
+- **2026-12-29** — [Check for open-web coverage before sharing a URL](journal/2026-12.md#2026-12-29--check-for-open-web-coverage-before-sharing-a-url) · ubiquity, discovery, privacy, verification, indexer
 - **2026-12-29** — [Self-host the graph indexer and check its Linux image](journal/2026-12.md#2026-12-29--self-host-the-graph-indexer-and-check-its-linux-image) · ubiquity, protocol, discovery, verification, sdk, ci
 - **2026-12-29** — [Read signed research from MCP clients and the terminal](journal/2026-12.md#2026-12-29--read-signed-research-from-mcp-clients-and-the-terminal) · ubiquity, protocol, sdk, discovery, verification, cli
 - **2026-12-29** — [Check independent clients against the X-Ray protocol vectors](journal/2026-12.md#2026-12-29--check-independent-clients-against-the-x-ray-protocol-vectors) · ubiquity, protocol, sdk, verification, testing

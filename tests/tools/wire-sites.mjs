@@ -88,12 +88,13 @@ export function scanSites(files = sources()) {
     return { sites, calls, references, constants };
 }
 
-// The first two objects are local views. The other two copy a kind from
+// The first two objects are local views. The others copy a kind from
 // an existing event. Pin the exact sites so a new builder still fails.
 export const localObjects = [
     [3, 'src/shared/network-trust.js#synthesizeContactList'],
     [30040, 'src/shared/claim-ref.js#parseClaimCoord'],
     ['kind', 'src/background/compare-handlers.js#publishReviewed'],
+    ['kind', 'src/shared/context/verified-bundle.js#verified'],
     ['event.kind', 'src/content/nip07-client.js#signEvent']
 ];
 

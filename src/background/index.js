@@ -36,7 +36,8 @@ import { respondRag } from './rag-handlers.js';
 import { respondVault, initVaultBackground } from './vault-handlers.js';
 initVaultBackground();
 import { respondLlmModels } from './llm-models.js';
-import { handleOverlayMessage } from './overlay.js';
+import { handleOverlayMessage, openPageResearch } from './overlay.js';
+import { registerCoverageRefresh } from './overlay-coverage.js';
 import { putSessionArticle } from '../shared/session-articles.js';
 import { getSourceDocument } from '../shared/archive-cache.js';
 import { MAX_EXTRACT_BYTES, MAX_EXTRACT_PAGES } from '../shared/llm-extract-prompts.js';
@@ -96,6 +97,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
 function safeParse(s) { try { return JSON.parse(s); } catch (_) { return null; } }
 
 const MENU_IDS = {
+    PAGE_RESEARCH: 'xray:page-research',
     OPEN_CAPTURE: 'xray:open-capture',
     TRANSCRIBE_CAPTURE: 'xray:transcribe-capture',
     OPEN_ENTITIES: 'xray:open-entities',
@@ -114,19 +116,15 @@ const CAPTURE_TIPS_URL = 'https://github.com/bryanmatthewsimonson/xray/blob/main
 // ------------------------------------------------------------------
 
 async function registerContextMenus() {
-    // The browser-action click captures the active tab and opens it in
-    // the reader (see chrome.action.onClicked below). The right-click
-    // menu hosts the same capture action plus the jump-to-other-surfaces
-    // actions that used to live in the popup.
-    //
-    // Flag-gated surfaces (the Network page) read their flag fresh on
-    // every registration — the SW re-registers on install/startup, and
-    // the storage listener below rebuilds when `xray:flags` changes.
+    // Keep toolbar capture intact. Rebuild gated actions on install,
+    // startup and flag changes.
     let networkOn = false;
+    let researchOn = false;
     let transcribeOn = false;
     try {
         await loadFlags();
         networkOn = isEnabled('networkPage');
+        researchOn = isEnabled('inlineOverlay') && isEnabled('networkOverlay');
         transcribeOn = isEnabled('localTranscription');
     } catch (_) { /* default off */ }
     chrome.contextMenus.removeAll(() => {
@@ -166,6 +164,7 @@ async function registerContextMenus() {
             [MENU_IDS.OPEN_LIBRARY, 'Open Research Library'],
             [MENU_IDS.OPEN_PORTAL, 'Open My Archive']
         ];
+        if (researchOn) pages.unshift([MENU_IDS.PAGE_RESEARCH, 'Review page research']);
         if (networkOn) pages.push([MENU_IDS.OPEN_NETWORK, 'Open Network']);
         for (const [id, title] of pages) {
             chrome.contextMenus.create({ id, title, contexts: ['action'] });
@@ -390,6 +389,7 @@ chrome.runtime.onInstalled.addListener(({ reason }) => {
     }
 });
 chrome.runtime.onStartup?.addListener(onLifecycleBoot);
+registerCoverageRefresh();
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
     // Settings / Entity Browser / Capture tips don't need an active tab —
@@ -424,6 +424,11 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
     }
 
     if (!tab || !tab.id) return;
+
+    if (info.menuItemId === MENU_IDS.PAGE_RESEARCH) {
+        openPageResearch(tab).catch(() => {});
+        return;
+    }
 
     const messageForMenuId = {
         [MENU_IDS.OPEN_CAPTURE]: { type: 'xray:capture' },

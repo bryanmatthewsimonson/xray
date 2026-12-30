@@ -1,6 +1,7 @@
 // The sharing decision is device-local. A Cloud Vault settings sync can
 // supply flags, but must never lift a private publishing restriction.
 import { Storage } from './storage.js';
+import { COVERAGE_CONFIG } from './context/coverage-settings.js';
 
 export const PROFILE_KEY = 'xray:sharing-profile';
 const FLAGS_KEY = 'xray:flags';
@@ -49,7 +50,9 @@ export function profileFlags(profile, previous) {
 export async function applyProfile(profile, store = Storage) {
     const flags = profileFlags(profile, await store.getStrict(FLAGS_KEY, {}));
     // One storage operation. Never expose half a preset to an open tab.
-    if (!await store.setMany({ [PROFILE_KEY]: profile, [FLAGS_KEY]: flags })) {
+    const settings = { [PROFILE_KEY]: profile, [FLAGS_KEY]: flags };
+    if (profile === 'reader') settings[COVERAGE_CONFIG] = null;
+    if (!await store.setMany(settings)) {
         throw new Error('Could not save your setup. Check browser storage and retry.');
     }
     return flags;

@@ -70,6 +70,37 @@ body.xr-side {
 
 /* ---------------- list view ---------------- */
 
+.xr-ov-focus {
+  flex: none;
+  max-height: 60vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--xr-border);
+}
+.xr-ov-focus-head, .xr-ov-focus .xr-ov-rings, .xr-ov-focus .xr-ov-unfollowed-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.xr-ov-focus-head, .xr-ov-focus .xr-ov-banner, .xr-ov-focus .xr-ov-card {
+  background: var(--xr-surface);
+  padding: 10px;
+  line-height: 1.5;
+}
+.xr-ov-focus .xr-ov-banner button { margin-top: 8px; }
+.xr-ov-focus .xr-ov-unfollowed-row { padding: 8px 0; }
+.xr-ov-focus .xr-ov-btn, .xr-ov-focus .xr-ov-ring {
+  background: var(--xr-surface-2);
+  color: var(--xr-text);
+  border: 1px solid var(--xr-border);
+  border-radius: 6px;
+  padding: 5px 8px;
+  cursor: pointer;
+}
+.xr-ov-focus .xr-ov-ring--active { border-color: var(--xr-primary); }
+
 .xr-side__list-view {
   flex: 1;
   display: flex;

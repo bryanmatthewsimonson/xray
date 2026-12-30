@@ -6,6 +6,8 @@ on:
     paths:
       - '.github/workflows/indexer.yml'
       - 'packages/indexer/**'
+      - 'src/shared/context/coverage-*.js'
+      - 'src/shared/context/verified-bundle.js'
       - 'packages/build-shared.mjs'
       - 'packages/core/**'
       - 'package-lock.json'
@@ -40,3 +42,7 @@ jobs:
           curl --retry 8 --retry-all-errors --retry-delay 1 --max-time 5 -fsS -o "$reply" \
             "http://$address/v1/url-bundle?url=https%3A%2F%2Fexample.com%2Fstory"
           jq -e --slurpfile original "$fixture" '. == $original[0]' "$reply"
+          curl -fsS "http://$address/v1/prefix/ab11" | jq -e \
+            '. == [{fullHashPrefix12:"ab116c15d8ac",countsByFamily:{claims:1},authorCount:1}]'
+          curl -fsS "http://$address/v1/filter.gcs" -o "$RUNNER_TEMP/filter.gcs"
+          test "$(head -c 4 "$RUNNER_TEMP/filter.gcs")" = XRG1

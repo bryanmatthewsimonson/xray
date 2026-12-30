@@ -93,6 +93,10 @@ export async function bindSetup() {
                 $('pref-inline-overlay').checked = true;
                 $('pref-network-overlay').checked = true;
                 $('pref-live-url-discovery').checked = false;
+                $('coverage-mode').value = 'off';
+                $('coverage-settings').hidden = true;
+                $('coverage-origin').value = '';
+                $('coverage-pin').value = '';
             }
             showActive();
             status.textContent = profile === 'reader'

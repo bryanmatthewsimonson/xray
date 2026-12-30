@@ -139,7 +139,10 @@ test('toSerializable/fromSerializable round-trip nested binary', () => {
 
 test('collectBackup: covers storage + all three databases; NEVER the LLM key', async () => {
     await seedWorkspace();
+    const coverageKeys = ['overlay_coverage_config', 'overlay_coverage_status', 'overlay_coverage_snapshot'];
+    for (const key of coverageKeys) _stateStore.set(key, 'device-only');
     const backup = await collectBackup({ includeSourceBytes: true });
+    for (const key of coverageKeys) assert.equal(backup.storage[key], undefined);
 
     assert.equal(backup.format, BACKUP_FORMAT);
     assert.equal(backup.includesSourceBytes, true);

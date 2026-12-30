@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import { Coverage } from './coverage.mjs';
 import { discoveryUrlKey, isSignedEventShape, replaceableKey, resolveEventWebIdentity, verifyBundle,
     HOP1_URL_KINDS, HOP2_CLAIM_KINDS, HOP2_HASH_KINDS } from './dist/protocol.js';
 
@@ -88,6 +89,7 @@ export class Store {
             CREATE INDEX IF NOT EXISTS by_event ON tags(id);
             CREATE VIRTUAL TABLE IF NOT EXISTS claims USING fts5(content);
         `);
+        this.coverage = new Coverage(this.#db);
     }
 
     close() { this.#db.close(); }
@@ -127,6 +129,7 @@ export class Store {
             // Internal keys are separate from exact, single-letter NIP-01 tags.
             for (const url of resolveEventWebIdentity(event).ownUrls) put.run('@url', discoveryUrlKey(url), id);
             if (kind === 30040) db.prepare('INSERT INTO claims(rowid,content) VALUES (?,?)').run(row.lastInsertRowid, content);
+            this.coverage.index(event);
             db.exec('COMMIT');
             return { event };
         } catch (error) {
