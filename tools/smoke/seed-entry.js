@@ -14,13 +14,13 @@ import {
     buildExtractionAnalysisEvent, publishableAnalysis, parseExtractionAnalysisEvent,
     claimCoordIndex, EXTRACTION_ANALYSIS_KIND
 } from '../../src/shared/extraction-publish.js';
-import { Crypto } from '../../src/shared/crypto.js';
+import { buildEntityRecordEvent } from '../../src/shared/identity-builders.js';
 import { saveRecords } from '../../src/portal/portal-cache.js';
 
 window.__xr = {
     EntityModel, ClaimModel, planEntityRecords, signLocalEvent, saveArticle, listArticles, recordArticleExtraction,
     partitionAssertions, getArticleExtraction, Storage, EventBuilder,
     buildExtractionAnalysisEvent, publishableAnalysis, parseExtractionAnalysisEvent,
-    claimCoordIndex, EXTRACTION_ANALYSIS_KIND, Crypto, saveRecords
+    claimCoordIndex, EXTRACTION_ANALYSIS_KIND, buildEntityRecordEvent, saveRecords
 };
 window.__xrReady = true;

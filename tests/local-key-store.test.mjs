@@ -1,15 +1,7 @@
 // The entity keystore under concurrent pages — JOURNAL 2026-09-24.
 //
-// LocalKeyManager keeps private keys in a per-page in-memory Map. Before
-// this fix every write ended in save(), which wrote the page's WHOLE Map
-// over the stored `local_keys`, and nothing refreshed a page's Map when
-// another page changed the store: with two reader tabs open, tagging a
-// new entity in each left only the second key (the first entity silently
-// became unsignable). Same bug, more faces: a page loaded in workspace A
-// that saved after a switch to B copied A's keys into B; the entity-sync
-// pull wrote a whole-Map save AND a whole-registry `entities` snapshot
-// read before its decrypt loop; restoreDerivedKeys judged "present" from
-// an empty Map and re-keyed entities whose keys were in storage.
+// The public subject index follows archival writes and wholesale
+// restores. The only individual deletion is the old sync identity.
 //
 // Each test models two extension PAGES as two module instances of
 // local-key-manager.js (a query string gives a second instance) over one
@@ -159,7 +151,7 @@ const keyStoreModule = await import('../src/shared/local-key-manager.js');
 const { LocalKeyManager: A } = keyStoreModule;
 const { LocalKeyManager: B } = await import('../src/shared/local-key-manager.js?page=B');
 const { EntityModel, ENTITY_KEY_DOMAIN } = await import('../src/shared/entity-model.js');
-const { pullEntities, serializeEntityForSync } = await import('../src/shared/entity-sync.js');
+const { pullEntities } = await import('../src/shared/entity-sync.js');
 const { NostrClient } = await import('../src/shared/nostr-client.js');
 const { applyBackup, BACKUP_FORMAT } = await import('../src/shared/backup.js');
 const { resetWorkspace } = await import('../src/shared/identity-profiles.js');
@@ -235,14 +227,27 @@ test('sanity: two module instances are two pages over one store', () => {
     assert.notEqual(A.keys, B.keys, 'distinct in-memory maps');
 });
 
+// Simulate a concurrent archive writer using the real cross-page lock.
+// No entity secret writer exists on LocalKeyManager.
+async function restoreEntry(page, name, vector) {
+    await keyStoreModule.lockedReadModifyWrite({
+        key: 'local_keys', label: 'test archive restore',
+        apply(stored) {
+            stored[name] = keyRecord(name, vector);
+            return { write: true };
+        }
+    });
+    await page.refresh();
+}
+
 // ---- the headline bug ---------------------------------------------------
 
 test('two pages add/add: both keys survive (the two-reader-tab repro)', async () => {
     await reset();
     await A.init();
     await B.init();
-    await A.installDerivedKey('entity:a', TV2.privateKey, {});
-    await B.installDerivedKey('entity:b', TV3.privateKey, {});
+    await restoreEntry(A, 'entity:a', TV2);
+    await restoreEntry(B, 'entity:b', TV3);
     assert.deepEqual(storedNames(), ['entity:a', 'entity:b'], 'page B\'s write kept page A\'s key');
     samePriv('local_keys', 'entity:a', TV2, 'A\'s key');
     samePriv('local_keys', 'entity:b', TV3, 'B\'s key');
@@ -253,25 +258,25 @@ test('two pages add/add with change events withheld: the write itself merges, an
     await A.init();
     await B.init();
     muteEvents();
-    await B.installDerivedKey('entity:b', TV3.privateKey, {});
-    await A.installDerivedKey('entity:a', TV2.privateKey, {});
+    await restoreEntry(B, 'entity:b', TV3);
+    await restoreEntry(A, 'entity:a', TV2);
     assert.deepEqual(storedNames(), ['entity:a', 'entity:b']);
     assert.ok(A.getKey('entity:b'), 'A\'s map now holds B\'s key — refreshed from what A wrote');
     assert.ok(A.getKey('entity:b').pubkey === TV3.pubkey, 'B\'s key material, as stored (value not printed)');
 });
 
-test('add, then the other page deletes a DIFFERENT key: the add survives, the delete is not resurrected', async () => {
+test('forgetting a legacy sync identity from a stale page preserves every archived entity', async () => {
     await reset();
-    seedKeys({ 'entity:old': keyRecord('entity:old', TV1) });
+    seedKeys({ 'xray:user': keyRecord('xray:user', TV1) });
     await A.init();
     await B.init();
-    muteEvents();   // A keeps a stale map that still lists entity:old
-    await A.installDerivedKey('entity:a', TV2.privateKey, {});
-    await B.deleteKey('entity:old');
-    assert.deepEqual(storedNames(), ['entity:a'], 'B\'s delete removed only entity:old');
-    await A.importKey('entity:c', TV3.privateKey, {});
-    assert.deepEqual(storedNames(), ['entity:a', 'entity:c'], 'A\'s next write did not resurrect entity:old');
-    assert.ok(A.getKey('entity:old') === null, 'A\'s map dropped the deleted key (value not printed)');
+    muteEvents();
+    await restoreEntry(A, 'entity:a', TV2);
+    await B.forgetSyncIdentity();
+    assert.deepEqual(storedNames(), ['entity:a']);
+    samePriv('local_keys', 'entity:a', TV2, 'the concurrent key');
+    assert.equal(B.getKey('entity:a').privateKey, undefined);
+    assert.equal(B.getKey('xray:user'), null);
 });
 
 test('concurrent writes from two pages (Promise.all): every key is kept', async () => {
@@ -279,11 +284,11 @@ test('concurrent writes from two pages (Promise.all): every key is kept', async 
     await A.init();
     await B.init();
     await Promise.all([
-        A.installDerivedKey('entity:a', TV1.privateKey, {}),
-        B.installDerivedKey('entity:b', TV2.privateKey, {}),
-        A.importKey('entity:c', TV3.privateKey, {}),
-        B.createKey('entity:d', {}),
-        A.createKey('entity:e', {})
+        restoreEntry(A, 'entity:a', TV1),
+        restoreEntry(B, 'entity:b', TV2),
+        restoreEntry(A, 'entity:c', TV3),
+        restoreEntry(B, 'entity:d', TV1),
+        restoreEntry(A, 'entity:e', TV1)
     ]);
     assert.deepEqual(storedNames(), ['entity:a', 'entity:b', 'entity:c', 'entity:d', 'entity:e']);
     await settle();
@@ -291,74 +296,16 @@ test('concurrent writes from two pages (Promise.all): every key is kept', async 
     assert.deepEqual([...B.keys.keys()].sort(), storedNames(), 'B\'s map converges on storage');
 });
 
-test('a stale page never overwrites DIFFERENT material another page stored under a name', async () => {
+test('a stale page cannot reintroduce removed keys through a sync identity removal', async () => {
     await reset();
+    seedKeys({ 'entity:a': keyRecord('entity:a', TV2), 'xray:user': keyRecord('xray:user', TV1) });
     await A.init();
-    await B.init();
     muteEvents();
-    await B.installDerivedKey('entity:x', TV2.privateKey, {});
-    const before = _store.get('local_keys');
-    await assert.rejects(() => A.installDerivedKey('entity:x', TV3.privateKey, {}), /conflict/i);
-    await assert.rejects(() => A.importKey('entity:x', TV3.privateKey, {}), /conflict/i);
-    await assert.rejects(() => A.createKey('entity:x', {}), /already exists/i);
-    assert.ok(_store.get('local_keys') === before, 'storage is byte-for-byte unchanged by the refused writes');
-    samePriv('local_keys', 'entity:x', TV2, 'the first writer\'s key');
-
-    // Identical material stays idempotent against the FRESH store.
-    const again = await A.installDerivedKey('entity:x', TV2.privateKey, {});
-    assert.ok(again.pubkey === TV2.pubkey, 'idempotent install returns the stored key (value not printed)');
-    assert.ok(A.getKey('entity:x'), 'and A\'s map now holds it');
+    seedKeys({ 'entity:b': keyRecord('entity:b', TV3), 'xray:user': keyRecord('xray:user', TV1) });
+    await A.forgetSyncIdentity();
+    assert.deepEqual(storedNames(), ['entity:b']);
+    samePriv('local_keys', 'entity:b', TV3, 'a replacement archive');
 });
-
-test('importKey across pages (case-bundle import in two tabs): keys from both survive, conflicts refuse', async () => {
-    await reset();
-    await A.init();
-    await B.init();
-    muteEvents();
-    await B.importKey('entity:i', TV3.privateKey, { entityId: 'i' });
-    await A.importKey('entity:j', TV2.privateKey, { entityId: 'j' });
-    assert.deepEqual(storedNames(), ['entity:i', 'entity:j']);
-    await assert.rejects(() => A.importKey('entity:i', TV2.privateKey, {}), /conflict/i);
-    const same = await A.importKey('entity:i', TV3.privateKey, {});
-    assert.ok(same.pubkey === TV3.pubkey, 'same material is idempotent (value not printed)');
-    assert.equal(storedKeys()['entity:i'].metadata.imported, true, 'the stored record keeps its import stamp');
-});
-
-// ---- the explicit overwrite API -----------------------------------------
-
-test('upsertKeys: the side panel\'s xray:user REINSTALL replaces that name and keeps every other key', async () => {
-    await reset();
-    seedKeys({
-        'xray:user': keyRecord('xray:user', TV2, { role: 'user-primary' }),
-        'entity:e': keyRecord('entity:e', TV3)
-    });
-    await A.init();
-    await B.init();
-    muteEvents();
-    await B.createKey('entity:new', {});   // A's map does not know this one
-    await A.upsertKeys([{
-        name: 'xray:user', privateKey: TV1.privateKey,
-        metadata: { role: 'user-primary', source: 'sync-setup' }
-    }]);
-    const s = storedKeys();
-    assert.deepEqual(Object.keys(s).sort(), ['entity:e', 'entity:new', 'xray:user']);
-    samePriv(s, 'xray:user', TV1, 'the reinstalled identity');
-    assert.ok(s['xray:user'].pubkey === TV1.pubkey && s['xray:user'].npub === TV1.npub,
-        'pubkey/npub are derived from the installed private key (values not printed)');
-    assert.equal(s['xray:user'].metadata.source, 'sync-setup');
-    samePriv(s, 'entity:e', TV3, 'an untouched entity key');
-    assert.ok(A.getKey('xray:user').pubkey === TV1.pubkey, 'A\'s map holds the new identity (value not printed)');
-
-    // Invalid material refuses BEFORE anything is written.
-    const before = _store.get('local_keys');
-    await assert.rejects(() => A.upsertKeys([
-        { name: 'entity:ok', privateKey: TV2.privateKey },
-        { name: 'entity:bad', privateKey: 'not-a-key' }
-    ]), /64 hex/);
-    assert.ok(_store.get('local_keys') === before, 'a batch with one bad entry writes nothing');
-});
-
-// ---- the refresh path ---------------------------------------------------
 
 test('init() is a TRUE refresh: it drops a key deleted elsewhere and keeps the same Map object', async () => {
     await reset();
@@ -366,7 +313,7 @@ test('init() is a TRUE refresh: it drops a key deleted elsewhere and keeps the s
     await A.init();
     await B.init();
     muteEvents();
-    await B.deleteKey('entity:a');
+    seedKeys({ 'entity:b': keyRecord('entity:b', TV2) });
     const ref = A.keys;
     assert.ok(A.getKey('entity:a'), 'precondition: A\'s map is stale');
     await A.init();
@@ -378,7 +325,7 @@ test('init() is a TRUE refresh: it drops a key deleted elsewhere and keeps the s
 test('a storage change refreshes the map without init(): another page\'s write, a raw restore, a raw removal', async () => {
     await reset();
     await A.init();
-    await B.installDerivedKey('entity:b', TV3.privateKey, {});
+    await restoreEntry(B, 'entity:b', TV3);
     await settle();
     assert.ok(A.getKey('entity:b'), 'A sees B\'s new key via the change listener');
 
@@ -413,7 +360,7 @@ test('an environment without storage change events: init and writes still work',
     try {
         const { LocalKeyManager: D } = await import('../src/shared/local-key-manager.js?page=D');
         await D.init();
-        await D.installDerivedKey('entity:d', TV2.privateKey, {});
+        await restoreEntry(D, 'entity:d', TV2);
         assert.deepEqual(storedNames(), ['entity:d']);
         assert.ok(D.getKey('entity:d'));
     } finally {
@@ -444,7 +391,7 @@ test('a refresh superseded by a write still lands (a raw local_keys write outsid
             await rawSet({ local_keys: JSON.stringify({ 'entity:r': keyRecord('entity:r', TV1) }) });
             await turns(wait);
         };
-        await A.installDerivedKey('entity:n', TV1.privateKey, {});
+        await restoreEntry(A, 'entity:n', TV1);
         assert.equal(_afterKeystoreWrite, null, 'sanity: the hook fired');
         await settle();
         assert.deepEqual(storedNames('local_keys'), ['entity:r'], `wait=${wait}: sanity — the unlocked change is what storage holds`);
@@ -468,11 +415,7 @@ for (const mode of ['lastError', 'throw']) {
         _failKeystoreReads = mode;
         const errs = captureErrors();
         try {
-            await assert.rejects(() => A.installDerivedKey('entity:n', TV3.privateKey, {}), /nothing written/);
-            await assert.rejects(() => A.importKey('entity:i', TV3.privateKey, {}), /nothing written/);
-            await assert.rejects(() => A.createKey('entity:c', {}), /nothing written/);
-            await assert.rejects(() => A.upsertKeys([{ name: 'xray:user', privateKey: TV3.privateKey }]), /nothing written/);
-            await assert.rejects(() => A.deleteKey('entity:a'), /nothing written/);
+            await assert.rejects(() => A.forgetSyncIdentity(), /nothing written/);
         } finally {
             _failKeystoreReads = null;
             errs.restore();
@@ -507,7 +450,7 @@ test('a keystore WRITE the browser reports failed (runtime.lastError) is a faile
     const before = _store.get('local_keys');
     _failKeystoreWrites = 'lastError';
     try {
-        await assert.rejects(() => A.installDerivedKey('entity:n', TV3.privateKey, {}), /writing local_keys failed/);
+        await assert.rejects(() => restoreEntry(A, 'entity:n', TV3), /writing local_keys failed/);
     } finally {
         _failKeystoreWrites = null;
     }
@@ -515,7 +458,7 @@ test('a keystore WRITE the browser reports failed (runtime.lastError) is a faile
     assert.deepEqual([...A.keys.keys()], ['entity:a'], 'the Map never claims a key that did not land');
 });
 
-// ---- restoreDerivedKeys ----------------------------------------------------
+// ---- Historical key views ----------------------------------------------------
 
 const ID_LEGACY = 'entity_00000000000000a1';
 const ID_DERIVED = 'entity_00000000000000a2';
@@ -529,60 +472,25 @@ function entityRow(id, name, extra = {}) {
     };
 }
 
-test('restoreDerivedKeys with an EMPTY map never re-derives keys that exist in storage, and never erases others', async () => {
+test('refresh keeps historical keys intact and never fills missing slots', async () => {
     await reset();
     await Storage.primaryIdentity.set(TV1.privateKey);
-    const derivedChild = await Crypto.deriveChildKey(TV1.privateKey, ENTITY_KEY_DOMAIN, ID_DERIVED);
+    const child = await Crypto.deriveChildKey(TV1.privateKey, ENTITY_KEY_DOMAIN, ID_DERIVED);
+    const derived = { privateKey: child, pubkey: Crypto.getPublicKey(child) };
     seedEntities({
-        [ID_LEGACY]: entityRow(ID_LEGACY, 'Legacy Random'),                              // pre-derivation, no stamp
-        [ID_DERIVED]: entityRow(ID_DERIVED, 'Derived One', { derived_from: TV1.pubkey })
+        [ID_LEGACY]: entityRow(ID_LEGACY, 'Legacy Random'),
+        [ID_DERIVED]: entityRow(ID_DERIVED, 'Derived', { derived_from: TV1.pubkey }),
+        [ID_MISSING]: entityRow(ID_MISSING, 'Lost Key', { derived_from: TV1.pubkey })
     });
-    seedKeys({
-        [`entity:${ID_LEGACY}`]: keyRecord(`entity:${ID_LEGACY}`, TV3),                   // a legacy RANDOM key
-        [`entity:${ID_DERIVED}`]: { ...keyRecord(`entity:${ID_DERIVED}`, TV3), privateKey: derivedChild,
-            pubkey: Crypto.getPublicKey(derivedChild), npub: null, nsec: null },
-        'xray:user': keyRecord('xray:user', TV2)
-    });
-    assert.equal(A.keys.size, 0, 'precondition: this page never loaded the keystore');
-
-    const { restored, skipped } = await EntityModel.restoreDerivedKeys();
-    assert.equal(restored.length, 0, 'every owned entity already has its key in storage');
-    assert.equal(skipped.length, 0);
-    samePriv('local_keys', `entity:${ID_LEGACY}`, TV3, 'the legacy random key');
-    samePriv('local_keys', 'xray:user', TV2, 'the sync identity');
-    assert.ok(storedKeys()[`entity:${ID_DERIVED}`].privateKey === derivedChild, 'the derived key is untouched (value not printed)');
-    assert.equal(readJson('entities')[ID_LEGACY].derived_from, undefined, 'nothing restored ⇒ nothing stamped');
-});
-
-test('restoreDerivedKeys restores a genuinely missing key, keeps every other key, and keeps entity records created mid-restore', async () => {
-    await reset();
-    await Storage.primaryIdentity.set(TV1.privateKey);
-    seedEntities({ [ID_MISSING]: entityRow(ID_MISSING, 'Lost Key', { derived_from: TV1.pubkey }) });
-    seedKeys({ 'xray:user': keyRecord('xray:user', TV2) });
+    seedKeys({ ['entity:' + ID_LEGACY]: keyRecord('entity:' + ID_LEGACY, TV3),
+        ['entity:' + ID_DERIVED]: derived, 'xray:user': keyRecord('xray:user', TV2) });
+    const before = _store.get('local_keys');
     await A.init();
-    await B.init();
-    muteEvents();
-    await B.installDerivedKey('entity:elsewhere', TV3.privateKey, {});   // A's map is stale
-
-    // Another page creates an entity while the restore is deriving.
-    const orig = Crypto.deriveChildKey;
-    Crypto.deriveChildKey = async (...args) => {
-        Crypto.deriveChildKey = orig;
-        const ents = await Storage.get('entities', {});
-        ents[ID_OTHER] = entityRow(ID_OTHER, 'Made Meanwhile');
-        await Storage.set('entities', ents);
-        return orig(...args);
-    };
-    let res;
-    try { res = await EntityModel.restoreDerivedKeys(); } finally { Crypto.deriveChildKey = orig; }
-
-    assert.equal(res.restored.length, 1);
-    const expected = await Crypto.deriveChildKey(TV1.privateKey, ENTITY_KEY_DOMAIN, ID_MISSING);
-    assert.ok(storedKeys()[`entity:${ID_MISSING}`].privateKey === expected, 'the derived child is back (value not printed)');
-    assert.deepEqual(storedNames(), ['entity:elsewhere', `entity:${ID_MISSING}`, 'xray:user'], 'no other key was erased');
-    const ents = readJson('entities');
-    assert.ok(ents[ID_OTHER], 'the entity created mid-restore survived the stamp write');
-    assert.equal(ents[ID_MISSING].derived_from, TV1.pubkey, 'the restored record kept its stamp');
+    const all = await EntityModel.getAll();
+    assert.equal(all[ID_LEGACY].keypair.pubkey, TV3.pubkey);
+    assert.equal(all[ID_DERIVED].keypair.pubkey, derived.pubkey);
+    assert.equal(all[ID_MISSING].keypair, null);
+    assert.ok(before === _store.get('local_keys'));
 });
 
 test('EntityModel.create leaves the legacy keystore byte-for-byte unchanged', async () => {
@@ -601,7 +509,7 @@ const PULL_ID = 'entity_00000000000000c1';
 
 async function syncEvent(record, eventId) {
     const convKey = await Crypto.nip44GetConversationKey(TV1.privateKey, TV1.pubkey);
-    const content = await Crypto.nip44Encrypt(serializeEntityForSync(record), convKey);
+    const content = await Crypto.nip44Encrypt(JSON.stringify({ ...record, schemaVersion: 1 }), convKey);
     return { id: eventId, kind: 30078, pubkey: TV1.pubkey, created_at: FIXED_TIME_S, tags: [], content };
 }
 function pulledRecord(tv, updated) {
@@ -630,7 +538,7 @@ test('entity-sync pull keeps a key AND an entity record another page created mid
     Crypto.nip44Decrypt = async (...args) => {
         Crypto.nip44Decrypt = origDecrypt;
         // The other tab tags a new entity while the pull is decrypting.
-        await B.installDerivedKey(`entity:${ID_OTHER}`, TV2.privateKey, {});
+        await restoreEntry(B, `entity:${ID_OTHER}`, TV2);
         const ents = await Storage.get('entities', {});
         ents[ID_OTHER] = entityRow(ID_OTHER, 'Made Meanwhile');
         await Storage.set('entities', ents);
@@ -640,13 +548,13 @@ test('entity-sync pull keeps a key AND an entity record another page created mid
     try { out = await pullWith([ev]); } finally { Crypto.nip44Decrypt = origDecrypt; }
 
     assert.equal(out.added, 1);
-    assert.deepEqual(storedNames(), [`entity:${ID_OTHER}`, `entity:${PULL_ID}`], 'the pull kept the key made mid-pull');
-    samePriv('local_keys', `entity:${PULL_ID}`, TV3, 'the pulled key');
+    assert.deepEqual(storedNames(), ['entity:' + ID_OTHER]);
+    assert.equal(readJson('entities')[PULL_ID].subject_pubkey, TV3.pubkey);
     samePriv('local_keys', `entity:${ID_OTHER}`, TV2, 'the mid-pull key');
     const ents = readJson('entities');
     assert.ok(ents[PULL_ID], 'the pulled record is stored');
     assert.ok(ents[ID_OTHER], 'the record created mid-pull survived the pull\'s entities write');
-    assert.ok(A.getKey(`entity:${PULL_ID}`), 'the pulling page can sign with the pulled key at once');
+    assert.equal(A.getKey('entity:' + PULL_ID), null);
 });
 
 test('entity-sync pull never replaces an existing key, even with a fresher record', async () => {
@@ -656,19 +564,15 @@ test('entity-sync pull never replaces an existing key, even with a fresher recor
     await A.init();
 
     const fresher = await pullWith([await syncEvent(pulledRecord(TV3, FIXED_TIME_S + 50), 'ev-2')]);
-    assert.equal(fresher.failed, 1);
+    assert.equal(fresher.malformed, 1);
     samePriv('local_keys', `entity:${PULL_ID}`, TV2, 'a conflicting key is refused');
     samePriv('local_keys', 'xray:user', TV1, 'the sync identity is untouched');
     assert.equal(readJson('entities')[PULL_ID].updated, FIXED_TIME_S + 5);
 
     const staler = await pullWith([await syncEvent(pulledRecord(TV1, FIXED_TIME_S + 1), 'ev-3')]);
-    assert.equal(staler.unchanged, 1);
+    assert.equal(staler.malformed, 1);
     samePriv('local_keys', `entity:${PULL_ID}`, TV2, 'a staler pull leaves the key alone');
 });
-
-// Reviewer finding 5: key before record, a key the curve rejects is
-// malformed (not a whole-batch failure), and a pull installs under
-// `entity:<its own id>` only.
 
 const PULL_ID_2 = 'entity_00000000000000c2';
 const PULL_ID_3 = 'entity_00000000000000c3';
@@ -682,23 +586,18 @@ function pulledRecordFor(id, privateKey, updated) {
     };
 }
 
-test('entity-sync pull installs keys BEFORE records: a failed key write leaves no record pointing at a missing key', async () => {
+test('legacy sync recovers only a public reference with keystore writes disabled', async () => {
     await reset();
     seedKeys({ 'xray:user': keyRecord('xray:user', TV1) });
-    await A.init();
     const ev = await syncEvent(pulledRecord(TV3, FIXED_TIME_S + 10), 'ev-kf');
     _failKeystoreWrites = 'throw';
-    const errs = captureErrors();
     let out;
-    try { out = await pullWith([ev]); } finally {
-        _failKeystoreWrites = null;
-        errs.restore();
-    }
-    assert.equal(readJson('entities')[PULL_ID], undefined, 'no record was written for a key that never landed');
-    assert.equal(out.added, 0);
-    assert.equal(out.failed, 1, 'the record whose key failed is counted failed');
-    assert.deepEqual(storedNames(), ['xray:user'], 'the keystore is as it was');
-    assert.ok(errs.calls.some((c) => /pull/.test(c)), 'the failure is reported with Utils.error');
+    try { out = await pullWith([ev]); } finally { _failKeystoreWrites = null; }
+    assert.equal(out.added, 1);
+    assert.equal(out.failed, 0);
+    assert.deepEqual(storedNames(), ['xray:user']);
+    assert.equal(readJson('entities')[PULL_ID].subject_pubkey, TV3.pubkey);
+    assert.ok(!_store.get('entities').includes(TV3.privateKey));
 });
 
 test('entity-sync pull: a 64-hex key that is not a valid secp256k1 scalar is malformed — the rest of the batch still installs', async () => {
@@ -714,15 +613,14 @@ test('entity-sync pull: a 64-hex key that is not a valid secp256k1 scalar is mal
     try { out = await pullWith(events); } finally { errs.restore(); }
     assert.equal(out.malformed, 2, 'zero and n are both rejected as malformed');
     assert.equal(out.added, 1, 'the valid record still lands');
-    assert.deepEqual(storedNames(), [`entity:${PULL_ID}`]);
-    samePriv('local_keys', `entity:${PULL_ID}`, TV3, 'the valid pulled key');
+    assert.deepEqual(storedNames(), []);
     const ents = readJson('entities');
     assert.ok(ents[PULL_ID], 'the valid record is stored');
     assert.equal(ents[PULL_ID_2], undefined, 'no record for the zero-scalar key');
     assert.equal(ents[PULL_ID_3], undefined, 'no record for the n-scalar key');
 });
 
-test('entity-sync pull installs only under entity:<its own id> — a stored keyName naming xray:user or another entity\'s slot is refused, logged, and counted malformed', async () => {
+test('entity-sync pull never installs secrets — a stored keyName naming xray:user or another entity\'s slot is refused and counted malformed', async () => {
     for (const hostile of ['xray:user', `entity:${ID_OTHER}`]) {
         await reset();
         seedEntities({ [PULL_ID]: entityRow(PULL_ID, 'Pulled Person', { keyName: hostile, updated: FIXED_TIME_S }) });
@@ -744,7 +642,7 @@ test('entity-sync pull installs only under entity:<its own id> — a stored keyN
         const row = readJson('entities')[PULL_ID];
         assert.equal(row.updated, FIXED_TIME_S, `${hostile}: the stored record is untouched`);
         assert.equal(row.keyName, hostile, `${hostile}: and still says what it said`);
-        assert.ok(errs.calls.some((c) => /keyName/.test(c) && c.includes(PULL_ID)), `${hostile}: logged with Utils.error`);
+
     }
 });
 
@@ -772,28 +670,21 @@ test('writers serialize on the Web Lock "xray.local_keys" when navigator.locks e
         await A.init();
         await B.init();
         await withTimeout(Promise.all([
-            A.installDerivedKey('entity:a', TV2.privateKey, {}),
-            B.importKey('entity:b', TV3.privateKey, {}),
-            A.createKey('entity:c', {}),
-            B.upsertKeys([{ name: 'xray:user', privateKey: TV1.privateKey }])
+            restoreEntry(A, 'entity:a', TV2), restoreEntry(B, 'entity:b', TV3),
+            restoreEntry(A, 'xray:user', TV1)
         ]), 2000, 'parallel writers');
-        await withTimeout(B.deleteKey('entity:c'), 2000, 'deleteKey');
-        await withTimeout(EntityModel.restoreDerivedKeys(), 2000, 'restoreDerivedKeys');
+        await withTimeout(B.forgetSyncIdentity(), 2000, 'forgetSyncIdentity');
         await withTimeout(EntityModel.create({ name: 'Locked Person', type: 'person' }), 2000, 'EntityModel.create');
     } finally {
         if (saved) Object.defineProperty(globalThis, 'navigator', saved);
         else delete globalThis.navigator;
     }
     const keyLocks = requested.filter((n) => n === 'xray.local_keys').length;
-    assert.ok(keyLocks >= 6, `every key write took the lock (saw ${keyLocks} requests)`);
+    assert.ok(keyLocks >= 4, `every key write took the lock (saw ${keyLocks} requests)`);
     // Creating a new subject only takes the registry lock.
     assert.deepEqual([...new Set(requested)].sort(), ['xray.entities', 'xray.local_keys'],
         'one keystore lock name for every key writer on every page, plus the registry lock');
-    const names = storedNames();
-    for (const n of ['entity:a', 'entity:b', 'xray:user', `entity:${ID_MISSING}`]) {
-        assert.ok(names.includes(n), `${n} survived`);
-    }
-    assert.ok(!names.includes('entity:c'), 'the delete held');
+    assert.deepEqual(storedNames(), ['entity:a', 'entity:b']);
 });
 
 // ---- hardening: wholesale writers take the same lock -----------------------
@@ -817,7 +708,7 @@ test('a replace-all backup restore racing a key write is never undone: it takes 
         });
         await settle();
     };
-    await A.installDerivedKey('entity:n', TV3.privateKey, {});
+    await restoreEntry(A, 'entity:n', TV3);
     assert.ok(restore, 'sanity: the restore started mid-write');
     await restore;
     await settle();
@@ -837,7 +728,7 @@ test('a workspace reset racing a key write is never undone: it takes the keystor
         clearing = resetWorkspace({ idb: { deleteDatabase() {} } });
         await settle();
     };
-    await A.installDerivedKey('entity:n', TV3.privateKey, {});
+    await restoreEntry(A, 'entity:n', TV3);
     assert.ok(clearing, 'sanity: the reset started mid-write');
     const { cleared } = await clearing;
     assert.ok(cleared.includes('local_keys'), 'sanity: the reset clears the keystore');
@@ -874,11 +765,7 @@ test('keystore writes (and the exported lock) refuse to run outside an extension
         for (const protocol of ['https:', 'http:', 'file:']) {
             globalThis.location = { protocol, href: `${protocol}//page.example/` };
             const refused = /extension/;
-            await assert.rejects(() => A.createKey('entity:z', {}), refused, `${protocol} createKey`);
-            await assert.rejects(() => A.importKey('entity:z', TV2.privateKey, {}), refused, `${protocol} importKey`);
-            await assert.rejects(() => A.installDerivedKey('entity:z', TV2.privateKey, {}), refused, `${protocol} installDerivedKey`);
-            await assert.rejects(() => A.upsertKeys([{ name: 'entity:z', privateKey: TV2.privateKey }]), refused, `${protocol} upsertKeys`);
-            await assert.rejects(() => A.deleteKey('entity:a'), refused, `${protocol} deleteKey`);
+            await assert.rejects(() => A.forgetSyncIdentity(), refused);
             let ran = false;
             await assert.rejects(async () => withKeyStoreLock(async () => { ran = true; }), refused, `${protocol} withKeyStoreLock`);
             assert.equal(ran, false, `${protocol}: the locked section never ran`);
@@ -888,7 +775,7 @@ test('keystore writes (and the exported lock) refuse to run outside an extension
 
         for (const protocol of ['chrome-extension:', 'moz-extension:']) {
             globalThis.location = { protocol, href: `${protocol}//abcdef/src/reader/reader.html` };
-            await A.installDerivedKey(`entity:${protocol.slice(0, 3)}`, TV2.privateKey, {});
+            await restoreEntry(A, `entity:${protocol.slice(0, 3)}`, TV2);
             assert.equal(await withKeyStoreLock(async () => 'ran'), 'ran', `${protocol}: the exported lock runs its section`);
         }
     } finally {
@@ -941,5 +828,5 @@ test('guard: no module outside local-key-manager.js touches LocalKeyManager.keys
         if (/\{[^}]*\bkeys\b[^}]*\}\s*=\s*LocalKeyManager\b/.test(body)) offenders.push(`${f}: destructures LocalKeyManager.keys`);
         if (/LocalKeyManager\s*\.\s*save\b/.test(body)) offenders.push(`${f}: calls LocalKeyManager.save()`);
     }
-    assert.deepEqual(offenders, [], 'reads go through getKey / listKeys; writes through createKey / importKey / installDerivedKey / upsertKeys / deleteKey');
+    assert.deepEqual(offenders, [], 'reads go through getKey / listKeys; archival restores use the store locks');
 });

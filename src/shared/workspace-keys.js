@@ -16,9 +16,10 @@
 // its publish stamps), plus the per-entity key registry and the
 // portal's pasted viewer npubs. Extend when a new content store ships.
 export const WORKSPACE_CONTENT_KEYS = /* @__PURE__ */ Object.freeze([
-    'entities',                 // entity records (keypairs joined from local_keys)
+    'entities',                 // entity records (archived public references joined from local_keys)
     'local_keys',               // per-entity keys + the xray:user sync key
     'article_claims',           // claims + their publish stamps
+    'claim_corrections',       // private annotations, never part of the signed claims
     'article_quotes',           // standalone attributed quotes (kind 30073)
     'article_questions',        // captured & normalized questions (kind 30072)
     'evidence_links',           // 30055 edges + attestation metadata

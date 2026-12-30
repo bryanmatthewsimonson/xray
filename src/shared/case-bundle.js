@@ -1,29 +1,15 @@
-// Case collaboration bundles — Phase 11.8 (docs/ASSESSMENTS_DESIGN.md
-// "Known limitations": entity pubkeys are per-install, so cross-user
-// aggregation only works between users who share entity keys).
-//
-// A bundle carries a case entity and every entity its claims
-// reference — INCLUDING their private keys — so a collaborator who
-// imports it tags claims under the SAME entity pubkeys, and both
-// sides' published claims aggregate in the `#p` queries / case
-// dashboard. Treat bundle files like nsec backups: anyone holding one
-// can sign as those entities.
-//
-// Import is conflict-safe: a different key already installed under an
-// entity's name is never overwritten — the entity is reported as a
-// conflict (claims published under the two keys won't merge; pick one
-// side's bundle and re-tag).
-
+// Case collaboration shares stable IDs and public subject references.
+// Only the reader for older v1 bundles handles a supplied secret.
+import { Crypto } from './crypto.js';
 import { Storage } from './storage.js';
 import { Utils } from './utils.js';
 import { ClaimModel } from './claim-model.js';
 import { EntityModel, ENTITY_TYPES } from './entity-model.js';
-import { LocalKeyManager } from './local-key-manager.js';
 import { memberUrlSets } from './case-membership.js';
 import { listArticles } from './archive-cache.js';
 
 export const CASE_BUNDLE_FORMAT = 'xray-case-bundle';
-export const CASE_BUNDLE_VERSION = 1;
+export const CASE_BUNDLE_VERSION = 2;
 
 /**
  * The CLAIM-mediated orbit only: the case itself, every entity a
@@ -31,12 +17,7 @@ export const CASE_BUNDLE_VERSION = 1;
  * canonical targets of any of those (aliases must travel with their
  * canonical or the importer's alias graph dangles).
  *
- * This narrow walk deliberately remains the BUNDLE's orbit: the
- * bundle exports entity PRIVATE KEYS, and widening what one click
- * hands over from ~a handful to the full tag-union (hundreds on a
- * real case) is its own decision (CASE_WORKSPACE_KICKOFF §6 Q2 —
- * unresolved). Do not point the bundle at the union without a scope
- * selector + a count in its confirm.
+ * Keep the scope limited to subjects referenced by claims.
  */
 export async function collectClaimOrbitEntityIds(caseEntityId) {
     const ids = new Set([caseEntityId]);
@@ -99,7 +80,6 @@ export async function collectCaseEntityIds(caseEntityId, { articles } = {}) {
  * `buildCaseBundleJson` serializes it.
  */
 export async function collectCaseBundle(caseEntityId) {
-    // NARROW orbit on purpose — the bundle ships private keys (Q2).
     const ids = await collectClaimOrbitEntityIds(caseEntityId);
     const all = await EntityModel.getAll();   // ONE snapshot: every record joined with its key in one pass
     const caseEntity = all[caseEntityId];
@@ -115,15 +95,8 @@ export async function collectCaseBundle(caseEntityId) {
             description:  e.description || '',
             nip05:        e.nip05 || '',
             canonical_id: e.canonical_id || null,
-            keyName:      e.keyName || null,
-            ...(e.subject_pubkey ? { subject_pubkey: e.subject_pubkey } : {}),
+            ...(!EntityModel.isForeign(e) && e.keypair?.pubkey ? { subject_pubkey: e.keypair.pubkey } : {}),
             ...(e.external_ids ? { external_ids: e.external_ids } : {}),
-            // The collaboration payload. Reference-only entities (no
-            // local key) export without one — the importer gets the
-            // record but can't sign for it.
-            privkey:      (e.keypair && e.keypair.privateKey) || null,
-            // Foreign keyless entities (KS.3) round-trip their wire
-            // pubkey so the importer keeps referencing it.
             foreign_pubkey: e.foreign_pubkey || null
         });
     }
@@ -148,11 +121,7 @@ export function isCaseBundle(parsed) {
         && Array.isArray(parsed.entities));
 }
 
-/**
- * Import a parsed bundle: install keys (conflict-safe), upsert entity
- * records under their ORIGINAL ids. Returns
- * `{ caseId, added, updated, keysInstalled, conflicts, skipped }`.
- */
+// Read historical keys only to recover the matching public reference.
 export async function importCaseBundle(parsed) {
     if (!isCaseBundle(parsed)) throw new Error('Not an X-Ray case bundle');
     if (parsed.version > CASE_BUNDLE_VERSION) {
@@ -160,7 +129,7 @@ export async function importCaseBundle(parsed) {
     }
 
     const existingAll = await EntityModel.readRecordsStrict();   // before any key; a StoreRefusedError stops the import
-    let added = 0, updated = 0, keysInstalled = 0;
+    let added = 0, updated = 0;
     const conflicts = [];   // a DIFFERENT key already installed under this id
     const invalid = [];     // malformed/unimportable rows (bad type, bad key)
     let skipped = 0;
@@ -170,55 +139,33 @@ export async function importCaseBundle(parsed) {
             skipped++;
             continue;
         }
-        // SECURITY: the keyName is ALWAYS derived from the entity id and
-        // the bundle's own `keyName` is ignored. Trusting it would let a
-        // crafted bundle bind a record to the reserved `xray:user`
-        // primary-identity slot — exfiltrating it on a later re-share, or
-        // planting an attacker key as the user's identity. A legitimate
-        // bundle's keyName is already `entity:<id>`, so this is
-        // behavior-preserving. (CLAUDE.md private-key rule.)
-        const keyName = `entity:${row.id}`;
-
-        // Validate the type BEFORE touching key material, so an unknown
-        // type from a newer exporter can't orphan an installed key.
         if (!ENTITY_TYPES.includes(row.type)) {
             invalid.push(`${row.name}: unknown entity type "${row.type}"`);
             continue;
         }
 
-        let keyOk = true;
-        if (row.privkey && (existingAll[row.id]?.subject_pubkey || existingAll[row.id]?.foreign_pubkey || row.subject_pubkey)) {
-            conflicts.push(row.name + ': conflicting legacy key and public reference');
-            continue;
-        }
-        if (row.privkey) {
-            try {
-                const before = LocalKeyManager.getKey(keyName);
-                await LocalKeyManager.importKey(keyName, row.privkey, {
-                    entityId: row.id, entityName: row.name, entityType: row.type
-                });
-                if (!before) keysInstalled++;
-            } catch (err) {
-                if (err && err.name === 'StoreRefusedError') throw err;
-                const msg = String(err && err.message || err);
-                // Distinguish a genuine same-id-different-key conflict
-                // (kept your key) from a malformed key in the bundle.
-                if (/conflict/i.test(msg)) conflicts.push(`${row.name}: ${msg}`);
-                else invalid.push(`${row.name}: ${msg}`);
-                keyOk = false;
-            }
-        }
-        if (!keyOk) continue;   // record under a conflicting/bad key would mislead
-
         try {
+            let subject = row.subject_pubkey;
+            if (row.privkey) {
+                if (parsed.version >= 2 || subject || row.foreign_pubkey ||
+                    typeof row.privkey !== 'string' || !/^[0-9a-f]{64}$/i.test(row.privkey)) {
+                    invalid.push(row.name + ' — invalid legacy key');
+                    continue;
+                }
+                try { subject = Crypto.getPublicKey(row.privkey.toLowerCase()); }
+                catch { invalid.push(row.name + ' — invalid legacy key'); continue; }
+            }
             const existed = !!existingAll[row.id];
-            await EntityModel.importRecord(row);   // importRecord re-derives keyName
+            const { id, name, type, description, nip05, canonical_id, foreign_pubkey, external_ids } = row;
+            await EntityModel.importRecord({ id, name, type, description, nip05, canonical_id,
+                foreign_pubkey, external_ids, subject_pubkey: subject });
             if (existed) updated++; else added++;
         } catch (err) {
             if (err && err.name === 'StoreRefusedError') throw err;
-            invalid.push(`${row.name}: ${err.message || err}`);
+            const issues = /conflict|Missing original key/i.test(err.message) ? conflicts : invalid;
+            issues.push(`${row.name}: ${err.message || err}`);
         }
     }
 
-    return { caseId: parsed.case_id || null, added, updated, keysInstalled, conflicts, invalid, skipped };
+    return { caseId: parsed.case_id || null, added, updated, keysInstalled: 0, conflicts, invalid, skipped };
 }

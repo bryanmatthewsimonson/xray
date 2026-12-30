@@ -8,6 +8,7 @@
 // deterministic NIP-33 `d` tag, NIP-73/22 URL anchoring, strict write
 // validation, and tolerant read parsing.
 
+import { entityForSource } from './entity-id.js';
 import { normalize as normalizeUrl } from './metadata/url-normalizer.js';
 import {
     QUOTE_ATTRIBUTION_CHAINS,
@@ -50,8 +51,8 @@ function firstTag(tags, name) {
     return t ? String(t[1] || '') : '';
 }
 
-function entityPubkey(entityId, entitiesById) {
-    const ent = entityId && entitiesById && entitiesById[entityId];
+function entityPubkey(entityId, entitiesById, url) {
+    const ent = entityForSource(entityId && entitiesById && entitiesById[entityId], url);
     const pk = ent && ((ent.keypair && ent.keypair.pubkey) || ent.pubkey);
     return pk && HEX64_RE.test(pk) ? pk.toLowerCase() : '';
 }
@@ -118,12 +119,12 @@ export function buildQuoteEvent(quote, { userPubkey = '', entitiesById = {}, cre
 
     const speakerName = String(quote.speaker || '').trim() || entityName(quote.speaker_entity_id, entitiesById);
     if (speakerName) tags.push(cleanTag('speaker', speakerName));
-    const speakerPk = entityPubkey(quote.speaker_entity_id, entitiesById);
+    const speakerPk = entityPubkey(quote.speaker_entity_id, entitiesById, url);
     if (speakerPk) tags.push(cleanTag('p', speakerPk, '', 'speaker'));
 
     const citedByName = String(quote.cited_by || '').trim() || entityName(quote.cited_by_entity_id, entitiesById);
     if (citedByName) tags.push(cleanTag('cited-by', citedByName));
-    const citedByPk = entityPubkey(quote.cited_by_entity_id, entitiesById);
+    const citedByPk = entityPubkey(quote.cited_by_entity_id, entitiesById, url);
     if (citedByPk) tags.push(cleanTag('p', citedByPk, '', 'cited-by'));
 
     if (quote.original_source_url) {
@@ -141,7 +142,7 @@ export function buildQuoteEvent(quote, { userPubkey = '', entitiesById = {}, cre
             seenAboutName.add(name.toLowerCase());
             tags.push(cleanTag('entity', name, 'about'));
         }
-        const pk = entityPubkey(eid, entitiesById);
+        const pk = entityPubkey(eid, entitiesById, url);
         if (pk && !seenAboutPk.has(pk)) {
             seenAboutPk.add(pk);
             tags.push(cleanTag('p', pk, '', 'about'));
@@ -308,12 +309,12 @@ export function buildQuestionEvent(question, { userPubkey = '', entitiesById = {
 
     const askedByName = String(question.asked_by || '').trim() || entityName(question.asked_by_entity_id, entitiesById);
     if (askedByName) tags.push(cleanTag('asked-by', askedByName));
-    const askedByPk = entityPubkey(question.asked_by_entity_id, entitiesById);
+    const askedByPk = entityPubkey(question.asked_by_entity_id, entitiesById, url);
     if (askedByPk) tags.push(cleanTag('p', askedByPk, '', 'asked-by'));
 
     const directedToName = String(question.directed_to || '').trim() || entityName(question.directed_to_entity_id, entitiesById);
     if (directedToName) tags.push(cleanTag('directed-to', directedToName));
-    const directedToPk = entityPubkey(question.directed_to_entity_id, entitiesById);
+    const directedToPk = entityPubkey(question.directed_to_entity_id, entitiesById, url);
     if (directedToPk) tags.push(cleanTag('p', directedToPk, '', 'directed-to'));
 
     const seenBeats = new Set();
@@ -333,7 +334,7 @@ export function buildQuestionEvent(question, { userPubkey = '', entitiesById = {
             seenAboutName.add(name.toLowerCase());
             tags.push(cleanTag('entity', name, 'about'));
         }
-        const pk = entityPubkey(eid, entitiesById);
+        const pk = entityPubkey(eid, entitiesById, url);
         if (pk && !seenAboutPk.has(pk)) {
             seenAboutPk.add(pk);
             tags.push(cleanTag('p', pk, '', 'about'));

@@ -293,10 +293,16 @@
           <button class="xr-opt__btn" id="local-import-toggle">Import nsec…</button>
           <button class="xr-opt__btn" id="identity-save-current">Save current as profile…</button>
           <button class="xr-opt__btn" id="local-export-toggle">Show nsec…</button>
-          <!-- Phase 24.3 — keystore-loss recovery: re-derive missing
-               entity keys from the active primary identity. -->
-          <button class="xr-opt__btn" id="restore-entity-keys" title="Re-derive missing entity keys from the active primary identity (derived-era entities recover their original pubkey)">Restore legacy entity keys</button>
+          <button class="xr-opt__btn" id="review-entity-references">Review public references…</button>
+          <button class="xr-opt__btn" id="review-saved-references">Review saved matches…</button>
+          <button class="xr-opt__btn" id="reprocess-archive">Reprocess archive…</button>
+          <input id="saved-reference-plan" type="file" accept=".json,application/json" hidden />
         </div>
+        <p class="xr-opt__hint">Only your selected identity signs new records. Existing entity keys stay in your archive. Reprocess archive includes public reference review. It checks saved articles, earlier versions and claim quotes locally. You can inspect the counts before saving.</p>
+        <p class="xr-opt__hint">Use Review saved matches for a decision file. X-Ray checks the signed sources and shows the selected subjects, source exceptions and any separate local correction before saving.</p>
+        <p class="xr-opt__hint">Alias reviews show which names will stay separate or point to another subject. X-Ray saves all approved links together without changing signed history.</p>
+        <p class="xr-opt__hint">A historical review file can also check specific encrypted sync records locally using their saved profiles. Only public references are recovered.</p>
+        <div id="reference-status" class="xr-opt__hint" role="status" aria-live="polite"></div>
         <div class="xr-opt__field" id="identity-new-row" style="display:none; margin-top:8px">
           <span class="xr-opt__label">Label for the new identity (e.g. "Epistack")</span>
           <input type="text" id="identity-new-label" placeholder="Epistack" spellcheck="false" autocomplete="off" />

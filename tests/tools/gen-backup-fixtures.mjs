@@ -171,7 +171,7 @@ async function contentTemplates() {
             // create time, so a random key and derived_from null). Its key
             // is the local_keys entry below, reached ONLY through keyName —
             // the record carries no pubkey of its own (I14 pins that it
-            // loads, survives restoreDerivedKeys, and signs).
+            // loads with a stable public reference and stays archived).
             [orgId]: {
                 id: orgId, name: 'Fixture Council', type: 'organization',
                 description: '', nip05: '', canonical_id: null,
@@ -190,6 +190,10 @@ async function contentTemplates() {
                 quote: QUOTE_1, entities: [orgId], is_key: false, created: T, updated: T,
                 publishedAt: null, publishedEventId: null, publishedPubkeys: []
             }
+        },
+        claim_corrections: {
+            [claimId]: { correctsClaimId: claimId, entityId: orgId, source_url: A_URL, quote: QUOTE_1,
+                text: 'Local note on the fixture budget.' }
         },
         article_quotes: {
             quote_0000000000000001: {

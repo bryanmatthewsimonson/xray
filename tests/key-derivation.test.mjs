@@ -70,35 +70,26 @@ test('deriveChildKey: rejects a malformed parent key', async () => {
     await assert.rejects(() => Crypto.deriveChildKey('nope', ENTITY_KEY_DOMAIN, 'x'), /64 hex/);
 });
 
-// ---- entity lifecycle: derive on create, restore after keystore loss --
+// ---- entity lifecycle: historical lookup only --
 
 async function reset() {
     _store.clear();
     LocalKeyManager.keys.clear();
 }
 
-test('legacy child keys recover after keystore loss', async () => {
+test('legacy entity slots are public-only views and survive registry deletion', async () => {
     await reset();
     await Storage.primaryIdentity.set(PARENT);
-    const e = await createLegacyEntity({ name: 'Test Person', type: 'person' });
-    const key = LocalKeyManager.getKey(e.keyName);
-    assert.ok(key, 'key installed');
-    assert.equal(key.metadata.derived, true, 'stamped derived');
-    const expected = await Crypto.deriveChildKey(PARENT, ENTITY_KEY_DOMAIN, e.id);
-    assert.equal(key.privateKey, expected, 'key IS the derived child');
-    const originalPubkey = key.pubkey;
-
-    // Simulate keystore loss: wipe local_keys but keep the entity record.
-    LocalKeyManager.keys.clear();
-    _store.delete('local_keys');
-    assert.equal(LocalKeyManager.getKey(e.keyName), null);
-
-    const { restored, skipped } = await EntityModel.restoreDerivedKeys();
-    assert.equal(restored.length, 1);
-    assert.equal(skipped.length, 0);
-    assert.equal(restored[0].pubkey, originalPubkey, 'the SAME pubkey came back');
-    assert.equal(restored[0].verified, true, 'derivation root matched the active primary');
-    assert.equal(LocalKeyManager.getKey(e.keyName).pubkey, originalPubkey);
+    const e = await createLegacyEntity({ name: 'Legacy', type: 'person' });
+    const entry = LocalKeyManager.getKey(e.keyName);
+    assert.equal(entry.pubkey, e.keypair.pubkey);
+    assert.equal(entry.privateKey, undefined);
+    assert.equal(e.keypair.privateKey, null);
+    assert.equal((await EntityModel.getAll())[e.id].keypair.nsec, null);
+    const saved = _store.get('local_keys');
+    await EntityModel.delete(e.id);
+    assert.ok(saved && saved === _store.get('local_keys'));
+    await assert.rejects(EntityModel.create(e), /archived key/);
 });
 
 test('new subjects have a stable reference without requiring a primary or installing a key', async () => {
@@ -108,83 +99,23 @@ test('new subjects have a stable reference without requiring a primary or instal
     assert.equal(e.subject_pubkey, e.keypair.pubkey);
     assert.equal(LocalKeyManager.keys.size, 0);
     await Storage.primaryIdentity.set(PARENT);
-    assert.deepEqual((await EntityModel.restoreDerivedKeys()).restored, []);
+    assert.equal(EntityModel.restoreDerivedKeys, undefined);
     assert.equal((await EntityModel.get(e.id)).keypair.pubkey, e.subject_pubkey);
     assert.equal(LocalKeyManager.keys.size, 0);
 });
 
-test('restoreDerivedKeys never clobbers a present key and requires a primary', async () => {
+test('neither a matching nor a different primary automatically replaces a missing slot', async () => {
     await reset();
     await Storage.primaryIdentity.set(PARENT);
-    const e = await createLegacyEntity({ name: 'Present Key', type: 'person' });
-    const before = LocalKeyManager.getKey(e.keyName).privateKey;
-    const { restored } = await EntityModel.restoreDerivedKeys();
-    assert.equal(restored.length, 0, 'present keys are left alone');
-    assert.equal(LocalKeyManager.getKey(e.keyName).privateKey, before);
-
-    await Storage.primaryIdentity.clear();
-    await assert.rejects(() => EntityModel.restoreDerivedKeys(), /no primary identity/);
-});
-
-// ---- CW.4: the derivation-root guard --------------------------------
-
-const PARENT_B = '22'.repeat(32);
-
-test('CW.4: legacy derivation root survives; restore under a DIFFERENT primary refuses instead of minting a wrong pubkey', async () => {
-    await reset();
-    await Storage.primaryIdentity.set(PARENT);
-    const e = await createLegacyEntity({ name: 'Rooted Person', type: 'person' });
-    const originalPubkey = LocalKeyManager.getKey(e.keyName).pubkey;
-    assert.equal(e.derived_from, Crypto.getPublicKey(PARENT), 'create records WHICH primary derived the key');
-
-    // Keystore loss, then a profile switch — the exact §2.5.1 footgun.
-    LocalKeyManager.keys.clear();
+    const e = await createLegacyEntity({ name: 'Missing', type: 'person' });
     _store.delete('local_keys');
-    await Storage.primaryIdentity.set(PARENT_B);
-
-    const wrong = await EntityModel.restoreDerivedKeys();
-    assert.equal(wrong.restored.length, 0, 'nothing restored under the wrong primary');
-    assert.equal(wrong.skipped.length, 1, 'the mismatch is REPORTED, not silent');
-    assert.equal(wrong.skipped[0].id, e.id);
-    assert.equal(wrong.skipped[0].derived_from, Crypto.getPublicKey(PARENT));
-    assert.equal(LocalKeyManager.getKey(e.keyName), null, 'no wrong key was minted');
-
-    // Switching back to the recorded root restores the ORIGINAL pubkey.
-    await Storage.primaryIdentity.set(PARENT);
-    const right = await EntityModel.restoreDerivedKeys();
-    assert.equal(right.restored.length, 1);
-    assert.equal(right.restored[0].pubkey, originalPubkey, 'original pubkey back under the right root');
-});
-
-test('CW.4: an unstamped entity never receives a replacement key', async () => {
-    await reset();
-    await Storage.primaryIdentity.set(PARENT);
-    const e = await createLegacyEntity({ name: 'Legacy Rootless', type: 'person' });
-    // Simulate a pre-CW.4 record: strip the stamp (the shim stores
-    // Storage's JSON-serialized value — handle both encodings).
-    const raw = _store.get('entities');
-    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-    delete parsed[e.id].derived_from;
-    _store.set('entities', typeof raw === 'string' ? JSON.stringify(parsed) : parsed);
-    LocalKeyManager.keys.clear();
-    _store.delete('local_keys');
-
-    for (const primary of [PARENT_B, PARENT]) {
-        await Storage.primaryIdentity.set(primary);
-        const result = await EntityModel.restoreDerivedKeys();
-        assert.equal(result.restored.length, 0);
-        assert.equal(result.skipped[0].id, e.id);
-        assert.equal(LocalKeyManager.getKey(e.keyName), null);
-        assert.equal((await EntityModel.get(e.id)).derived_from, undefined);
+    await LocalKeyManager.refresh();
+    for (const identity of [PARENT, '22'.repeat(32)]) {
+        await Storage.primaryIdentity.set(identity);
+        assert.equal((await EntityModel.get(e.id)).keypair, null);
+        assert.equal(_store.has('local_keys'), false);
     }
-});
-
-test('installDerivedKey: idempotent on the same key, CONFLICT on a different one', async () => {
-    await reset();
-    const k1 = await Crypto.deriveChildKey(PARENT, ENTITY_KEY_DOMAIN, 'entity_x');
-    const first = await LocalKeyManager.installDerivedKey('entity:entity_x', k1, {});
-    const again = await LocalKeyManager.installDerivedKey('entity:entity_x', k1, {});
-    assert.equal(first.pubkey, again.pubkey, 'idempotent');
-    const k2 = await Crypto.deriveChildKey(PARENT, ENTITY_KEY_DOMAIN, 'entity_y');
-    await assert.rejects(() => LocalKeyManager.installDerivedKey('entity:entity_x', k2, {}), /conflict/i);
+    for (const method of ['signEvent', 'installDerivedKey', 'createKey', 'importKey', 'upsertKeys', 'deleteKey']) {
+        assert.equal(LocalKeyManager[method], undefined);
+    }
 });

@@ -5,7 +5,7 @@
     "status": "retired",
     "family": "Historical entity metadata and creator binding",
     "historical": {
-      "entity-profile": "src/shared/event-builder.js#buildProfileEvent"
+      "entity-profile": "tests/tools/legacy-identity.mjs#buildProfileEvent"
     }
   },
   {
@@ -253,7 +253,7 @@
     "status": "retired",
     "family": "Historical creator-binding manifest",
     "historical": {
-      "owned-keys": "src/shared/identity-builders.js#buildOwnedKeysManifest"
+      "owned-keys": "tests/tools/legacy-identity.mjs#buildOwnedKeysManifest"
     }
   },
   {

@@ -11,7 +11,7 @@
 //                       (bounded by a timeout so a dead bunker can't
 //                       hang the portal); NIP-07 is skipped entirely.
 //   'sync-key'        — the reserved `xray:user` LocalKeyManager slot
-//                       (signs entity-sync 30078 + the 10002 relay list).
+//                       (historical sync author, now read-only).
 //   'publish-history' — the union of `publishedPubkeys` recorded on
 //                       claims (append-only since Phase 11.1) plus any
 //                       `publishedPubkey` singletons.
@@ -89,7 +89,7 @@ export async function resolveIdentities() {
     const signer = await resolveSignerPubkey();
     if (signer.pubkey) add(signer.pubkey, 'signer');
 
-    // EntityModel.getAll() joins keypairs from LocalKeyManager, so the
+    // EntityModel.getAll() reads public references from LocalKeyManager, so the
     // key registry must be hydrated before either lookup below.
     try { await LocalKeyManager.init(); } catch (err) {
         Utils.error('Portal identity: LocalKeyManager init failed', err);

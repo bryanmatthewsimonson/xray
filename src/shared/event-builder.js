@@ -14,7 +14,8 @@ import { ContentExtractor } from './content-extractor.js';
 import { buildRespondsToTag, RESPONDS_TO_RELATIONSHIPS } from './metadata/builders.js';
 import { normalize as normalizeUrl } from './metadata/url-normalizer.js';
 import { articleHash } from './audit/article-hash.js';
-import { generateEntityId, canonicalIdOf } from './entity-model.js';
+import { generateEntityId } from './entity-model.js';
+import { claimEntityId, entityForSource } from './entity-id.js';
 import { buildImetaTag, parseImetaTags, isPublicBlossomUrl, findArchivedMediaForSource } from './blossom.js';
 
 // Strict NIP-73 web URL projection (fragment-free, http(s) only, no embedded
@@ -204,7 +205,7 @@ const EventBuilder = {
   // the same stable identity used for that author's comments elsewhere.
   // Additive + optional: existing 4-arg callers are unaffected and emit
   // no author p-tag, exactly as before.
-  buildArticleEvent: async (article, entities, userPubkey, claims = [], authorAccountPubkey = null) => {
+  buildArticleEvent: async (article, entities, userPubkey, claims = [], authorAccountPubkey = null, registry = null) => {
     const markdownContent = EventBuilder.assembleArticleBody(article);
 
     // Header fields are interpolated raw between the `---` markers; a
@@ -465,8 +466,10 @@ const EventBuilder = {
 
     // Add entity tags
     const taggedPubkeys = new Set();
+    // Relay push has an in-memory registry and no Reader storage bridge.
+    const lookup = async id => entityForSource(registry ? registry[id] : await getEntity(id), article.url);
     for (const entityRef of entities) {
-      const entity = await getEntity(entityRef.entity_id);
+      const entity = await lookup(entityRef.entity_id);
       if (entity && entity.keypair) {
         // Add pubkey reference
         tags.push(['p', entity.keypair.pubkey, '', entityRef.context]);
@@ -479,7 +482,7 @@ const EventBuilder = {
 
         // If this entity is an alias, also tag the canonical entity
         if (entity.canonical_id) {
-          const canonical = await getEntity(entity.canonical_id);
+          const canonical = await lookup(entity.canonical_id);
           if (canonical && canonical.keypair && !taggedPubkeys.has(canonical.keypair.pubkey)) {
             tags.push(['p', canonical.keypair.pubkey, '', entityRef.context]);
             taggedPubkeys.add(canonical.keypair.pubkey);
@@ -721,32 +724,6 @@ const EventBuilder = {
     return hash.substring(0, 16);
   },
 
-  // Build kind 0 profile event for entity. `about` (19.7, additive
-  // param) is the enriched dossier-assembled text from
-  // entity-profile.js#buildProfileAbout (maintainer line + type +
-  // aliases); when absent the pre-19.7 boilerplate ships unchanged.
-  // `externalIds` emits NIP-39 ['i', ...] tags.
-  buildProfileEvent: (entity, canonicalNpub, about = null, externalIds = []) => {
-    const tags = [];
-    if (canonicalNpub) {
-      tags.push(['refers_to', canonicalNpub]);
-    }
-    for (const extId of (externalIds || [])) {
-      if (extId) tags.push(['i', String(extId), '']);
-    }
-    return {
-      kind: 0,
-      pubkey: entity.keypair.pubkey,
-      created_at: Math.floor(Date.now() / 1000),
-      tags,
-      content: JSON.stringify({
-        name: entity.name,
-        about: about || `${entity.type} entity created by X-Ray`,
-        nip05: entity.nip05 || undefined
-      })
-    };
-  },
-
   // Build kind 30040 claim event — thin, entity-centric (Phase 10.2).
   //
   // Wire format (see docs/CLAIMS_REDESIGN.md):
@@ -800,8 +777,8 @@ const EventBuilder = {
     // (best effort — the publish sweep keeps canonicals in the batch).
     const seenAboutIds = new Set();
     for (const eid of (Array.isArray(claim.about) ? claim.about : [])) {
-      const cid = canonicalIdOf(eid, dict);
-      const ent = dict[cid] && dict[cid].keypair ? dict[cid] : dict[eid];
+      const cid = claimEntityId(eid, dict, claim.id, claim.source_url || articleUrl, 'about');
+      const ent = entityForSource(dict[cid]?.keypair ? dict[cid] : dict[eid], claim.source_url || articleUrl);
       if (!ent || !ent.keypair || seenAboutIds.has(ent.id)) continue;
       seenAboutIds.add(ent.id);
       tags.push(['p', ent.keypair.pubkey, '', 'about']);
@@ -811,8 +788,8 @@ const EventBuilder = {
     // Source — an entity id, free text, or null (= the article).
     if (claim.source) {
       if (/^entity_/.test(claim.source)) {
-        const scid = canonicalIdOf(claim.source, dict);
-        const s = dict[scid] && dict[scid].keypair ? dict[scid] : dict[claim.source];
+        const scid = claimEntityId(claim.source, dict, claim.id, claim.source_url || articleUrl, 'source');
+        const s = entityForSource(dict[scid]?.keypair ? dict[scid] : dict[claim.source], claim.source_url || articleUrl);
         if (s && s.keypair) {
           tags.push(['p', s.keypair.pubkey, '', 'source']);
           tags.push(['source', s.name]);
@@ -954,7 +931,7 @@ const EventBuilder = {
       tags: [
         ['d', `${entity.id}:${articleUrl}:${relationshipType}`],
         ['r', articleUrl],
-        ['p', entity.keypair.pubkey, '', relationshipType],
+        ['p', entityForSource(entity, articleUrl).keypair.pubkey, '', relationshipType],
         ['entity-name', entity.name],
         ['entity-type', entity.type],
         ['relationship', relationshipType],

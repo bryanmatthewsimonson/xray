@@ -23,6 +23,7 @@
 import { createReviewedClaim } from './claim-lookup.js';
 import { authorDirectory } from '../network/author-directory.js';
 import { authorChip } from '../shared/researcher.js';
+import { Storage } from '../shared/storage.js';
 import {
     ClaimModel,
     CLAIM_TYPE_ICONS,
@@ -708,12 +709,13 @@ export async function renderClaimsBar(claims, { limit = DEFAULT_CLAIMS_LIMIT } =
           </section>`;
     }
 
-    const [assessMap, adjudicationMap, canon, entitiesById, allLinks] = await Promise.all([
+    const [assessMap, adjudicationMap, canon, entitiesById, allLinks, corrections] = await Promise.all([
         assessmentsByCanonicalRef(),
         adjudicationsByClaimId(),
         makeClaimRefCanonicalizer(),
         EntityModel.getAll().catch(() => ({})),
-        EvidenceLinker.getAll().catch(() => ({}))
+        EvidenceLinker.getAll().catch(() => ({})),
+        Storage.get('claim_corrections', {})
     ]);
 
     const claimsById = new Map();
@@ -770,6 +772,10 @@ export async function renderClaimsBar(claims, { limit = DEFAULT_CLAIMS_LIMIT } =
             ? `<div class="xr-claims__triple">From ${authorChip(contributor(from))} · Excluded from your publications</div>`
             : '';
         const about = describePartySync(c.about, '', entitiesById);
+        const note = corrections?.[c.id];
+        const correction = note?.correctsClaimId === c.id && note.source_url === c.source_url &&
+            note.article_hash === c.article_hash && note.quote === c.quote && c.about?.includes(note.entityId)
+            ? `<div class="xr-claims__triple"><strong>Local correction</strong> · ${escapeHtml(note.text)}</div>` : '';
         const source = describeSourceSync(c.source, entitiesById);
         const links = linksByClaim.get(c.id) || [];
         const assessment = assessMap.get(c.id) || null;
@@ -853,6 +859,7 @@ export async function renderClaimsBar(claims, { limit = DEFAULT_CLAIMS_LIMIT } =
               </div>
             </div>
             <div class="xr-claims__text" data-action="locate" title="Show this claim's passage in the article">${escapeHtml(c.text)}</div>
+            ${correction}
             ${quoteLine}
             ${renderAssessmentBadges(assessment, globalThis.document)}
             ${adjudication ? renderAdjudicationBadges(adjudication.propositions, adjudication.activeVerdictByPropId, globalThis.document) : ''}

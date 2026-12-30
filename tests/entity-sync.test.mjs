@@ -98,23 +98,25 @@ test('entity-sync: serialize → nip44 encrypt → decrypt → deserialize round
     assert.equal(parsed.id,   entity.id);
     assert.equal(parsed.name, entity.name);
     assert.equal(parsed.type, entity.type);
-    assert.equal(parsed.keypair.privateKey, entityPriv);
-    assert.equal(parsed.keypair.pubkey,     entityPub);
+    assert.equal(parsed.keypair, undefined);
+    assert.equal(parsed.subject_pubkey, entityPub);
+    assert.ok(!payload.includes(entityPriv) && !payload.includes(entity.keypair.nsec));
+    assert.equal(JSON.parse(payload).keyName, undefined);
     assert.equal(parsed.updated, entity.updated);
     assert.equal(parsed.publishedEventId, entity.publishedEventId);
-    assert.equal(parsed.schemaVersion, 1);
+    assert.equal(parsed.schemaVersion, 2);
 });
 
-test('entity-sync: serialize refuses entities without a local keypair', () => {
+test('entity-sync: serialize refuses entities without a bound public reference', () => {
     assert.throws(() => serializeEntityForSync({
         id: 'entity_0000000000000000', name: 'X', type: 'person',
         keypair: { pubkey: 'ab'.repeat(32) }   // no privateKey
-    }), /missing a local keypair/);
+    }), /Invalid local subject reference/);
 
     assert.throws(() => serializeEntityForSync({
         id: 'entity_0000000000000000', name: 'X', type: 'person'
         // no keypair at all
-    }), /missing a local keypair/);
+    }), /Invalid local subject reference/);
 
     assert.throws(() => serializeEntityForSync({
         // no id
@@ -147,6 +149,8 @@ test('entity-sync: deserialize accepts a minimally-valid payload', () => {
     assert.ok(valid);
     assert.equal(valid.id, 'entity_0000000000000000');
     assert.equal(valid.type, 'thing');
+    assert.equal(valid.keypair, undefined);
+    assert.equal(valid.subject_pubkey, Crypto.getPublicKey('a'.repeat(64)));
 });
 
 test('entity-sync: HMAC tamper is rejected on decrypt (belt and braces for self-ECDH)', async () => {
@@ -155,7 +159,7 @@ test('entity-sync: HMAC tamper is rejected on decrypt (belt and braces for self-
     const convKey = await Crypto.nip44GetConversationKey(priv, pub);
 
     const entity = {
-        id: 'entity_aabbccddee112233', name: 'x', type: 'thing',
+        id: 'entity_aabbccddee112233', name: 'x', type: 'thing', keyName: 'entity:entity_aabbccddee112233',
         keypair: { privateKey: 'a'.repeat(64), pubkey: Crypto.getPublicKey('a'.repeat(64)) }
     };
     const payload = serializeEntityForSync(entity);

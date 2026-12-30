@@ -545,6 +545,15 @@ export async function listAll() {
     return req(store.getAll());
 }
 
+// Keep bulk identity reads separate from article proofs. Historical
+// review reads individual signed sync records by ID via getByEventId.
+export async function listEventsByKinds(kinds, { idsOnly = false } = {}) {
+    const db = await openEventJournalDb();
+    const index = db.transaction(EVENTS_STORE, 'readonly').objectStore(EVENTS_STORE).index('kind');
+    const sets = await Promise.all(kinds.map(k => req(idsOnly ? index.getAllKeys(k) : index.getAll(k))));
+    return sets.flat();
+}
+
 /** Read primary keys only for membership checks, keeping signed payloads in IDB. */
 export async function listEventIds() {
     const db = await openEventJournalDb();

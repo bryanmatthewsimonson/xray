@@ -77,7 +77,8 @@ test('deserializeEntityFromSync accepts X-Ray-shaped payload (16-char id, privat
     });
     const out = deserializeEntityFromSync(payload);
     assert.ok(out, 'must accept X-Ray shape');
-    assert.equal(out.keypair.privateKey, 'a'.repeat(64));
+    assert.equal(out.subject_pubkey, Crypto.getPublicKey('a'.repeat(64)));
+    assert.equal(out.keypair, undefined);
 });
 
 test('deserializeEntityFromSync accepts userscript-shaped payload (64-char id, privkey)', () => {
@@ -92,11 +93,8 @@ test('deserializeEntityFromSync accepts userscript-shaped payload (64-char id, p
     });
     const out = deserializeEntityFromSync(payload);
     assert.ok(out, 'must accept userscript shape');
-    // Must normalize `privkey` to `privateKey` on the way out so
-    // downstream X-Ray code only sees one field name.
-    assert.equal(out.keypair.privateKey, 'd'.repeat(64));
-    assert.equal(out.keypair.privkey, undefined,
-        'userscript-only field name must be normalized away');
+    assert.equal(out.subject_pubkey, Crypto.getPublicKey('d'.repeat(64)));
+    assert.equal(out.keypair, undefined);
 });
 
 test('deserializeEntityFromSync rejects malformed input', () => {

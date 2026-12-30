@@ -511,22 +511,20 @@ test('entity: canonicalIdOf — pure chain walk with cycle guard and dangling fa
     assert.equal(await EntityModel.resolveCanonical('entity_0000000000000000'), null);
 });
 
-// --- markProfilePublished (Phase 19.7; fact-sheet stamps retired 2026-07-20) --
-
-test('entity: markProfilePublished stamps the profile hash WITHOUT bumping updated', async () => {
+test('researcher publication retains historical profile stamps and leaves the edit time alone', async () => {
     resetState();
     const e = await EntityModel.create({ name: 'Corpus Person', type: 'person' });
-    const updatedBefore = e.updated;
-
-    const stamped = await EntityModel.markProfilePublished(e.id, {
-        profileEventId: 'evt_profile', profileHash: 'p'.repeat(64)
+    const records = JSON.parse(_stateStore.get('entities'));
+    const stamps = { publishedProfileEventId: 'old-event', publishedProfileHash: 'old-hash', profilePublishedAt: 12 };
+    Object.assign(records[e.id], stamps);
+    _stateStore.set('entities', JSON.stringify(records));
+    const after = await EntityModel.markPublished(e.id, 'researcher-event', {
+        pubkey: 'a'.repeat(64), createdAt: 51, revision: 'updated', urls: ['wss://relay.example']
     });
-    assert.equal(stamped.publishedProfileHash, 'p'.repeat(64));
-    assert.equal(stamped.publishedProfileEventId, 'evt_profile');
-    assert.ok(Number.isFinite(stamped.profilePublishedAt));
-    assert.equal(stamped.updated, updatedBefore,
-        'stamping a publish must not look like a local edit — or republish self-triggers forever');
-    assert.equal(await EntityModel.markProfilePublished('entity_0000000000000000', {}), null);
+    for (const [key, value] of Object.entries(stamps)) assert.equal(after[key], value);
+    assert.equal(after.updated, e.updated);
+    assert.equal(after.publishedEventId, 'researcher-event');
+    assert.equal(EntityModel.markProfilePublished, undefined);
 });
 
 test('retype-in-place (CW.2): update({type}) keeps id, keyName, and pubkey — the sanctioned migration for mistyped entities', async () => {

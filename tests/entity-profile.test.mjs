@@ -1,5 +1,5 @@
 // Entity-profile tests — Phase 19.7, post fact-layer retirement
-// (2026-07-20): the kind-0 `about` is the honest self-description +
+// (2026-07-20): the kind-30071 `about` is the honest self-description +
 // type + aliases ONLY. The kind-30067 fact sheet and the fact-derived
 // field lines are gone; the module-surface pin below keeps them gone.
 
@@ -11,7 +11,7 @@ globalThis.chrome = globalThis.chrome || {
 };
 
 const profileModule = await import('../src/shared/entity-profile.js');
-const { buildProfileAbout, profileAboutHash, profileContentHash } = profileModule;
+const { buildProfileAbout } = profileModule;
 
 function fixtureDossier() {
     return {
@@ -65,15 +65,7 @@ test('retirement pin: the fact-sheet surface is GONE from the module', () => {
         'the about no longer points at a fact sheet');
 });
 
-test('republish hashing: about hash is content-only; profile hash covers name+about+nip05', async () => {
-    const d = fixtureDossier();
-    const about = buildProfileAbout(d);
-    assert.equal(await profileAboutHash(about), await profileAboutHash(about), 'stable');
-    assert.notEqual(await profileAboutHash(about), await profileAboutHash(about + 'x'));
-
-    const entity = { name: 'W.H.O.', nip05: '' };
-    const h1 = await profileContentHash(entity, about);
-    assert.equal(h1, await profileContentHash({ name: 'W.H.O.', nip05: '' }, about), 'stable');
-    assert.notEqual(h1, await profileContentHash({ name: 'WHO renamed', nip05: '' }, about),
-        'a rename moves the hash — the 19.8 republish-gate fix holds');
+test('the kind-0 republish gate is retired', () => {
+    assert.equal(profileModule.profileContentHash, undefined);
+    assert.equal(profileModule.profileAboutHash, undefined);
 });

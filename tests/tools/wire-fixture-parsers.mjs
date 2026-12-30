@@ -28,7 +28,7 @@ import { parseSameAsLabelEvent, parseOwnedKeysManifest, parseEntityRecordEvent, 
 import { parseFollowListEvent } from '../../src/shared/follow-publish.js';
 import { parseFeedEvent } from '../../src/shared/entity-feed.js';
 import { ASSESSMENT_LABEL_NAMESPACE } from '../../src/shared/assessment-taxonomy.js';
-import { serializeEntityForSync, deserializeEntityFromSync } from '../../src/shared/entity-sync.js';
+import { deserializeEntityFromSync } from '../../src/shared/entity-sync.js';
 import { Crypto } from '../../src/shared/crypto.js';
 import { stripMetadataHeader, articleHash } from '../../src/shared/audit/article-hash.js';
 import { parseBlossomServerListEvent } from '../../src/shared/blossom.js';
@@ -135,9 +135,9 @@ export const PARSERS = {
         const plaintext = await Crypto.nip44Decrypt(ev.content, convKey);
         const entity = deserializeEntityFromSync(plaintext);
         return { parsed: entity, checks: [nonNull('deserializeEntityFromSync', entity),
-            ['plaintext = serializeEntityForSync(entity with TV3 keypair)', plaintext, serializeEntityForSync(ctx.syncEntityWithKey(f.inputs.entity))],
+            ['legacy plaintext validates', JSON.parse(plaintext), { schemaVersion: 1, ...ctx.syncEntityWithKey(f.inputs.entity) }],
             ['id', entity.id, f.inputs.entityId], ['name', entity.name, f.inputs.entity.name], ['type', entity.type, f.inputs.entityType],
-            ['keypair is TV3 (inside the ciphertext only)', [entity.keypair.pubkey, entity.keypair.privateKey], [ctx.keys.TV3.pubkey, ctx.keys.TV3.privateKey]],
+            ['only the TV3 reference survives decoding', [entity.subject_pubkey, entity.keypair], [ctx.keys.TV3.pubkey, undefined]],
             ['pull filter tags', [tag(ev, 'd'), tag(ev, 'L'), tags(ev, 'l')[0]], [f.inputs.entityId, 'xray/entity-sync', ['l', 'v1', 'xray/entity-sync']]],
             ['entity-type', tag(ev, 'entity-type'), f.inputs.entityType]
         ] };

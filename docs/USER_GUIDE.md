@@ -124,7 +124,7 @@ cover identity, Vault and optional tools such as AI, Jev and the companion.
 | Profile | What changes |
 |---|---|
 | **Private Local / Cloud Vault Only** | Blocks public releases and rebroadcasts, as does Reader mode. Encrypted Cloud Vault sync remains a separate choice. |
-| **Share Research Publicly** | Allows core releases and enables assessments, claim links, forensic findings, verdicts, integrity findings, labels, entity profiles, mentions and account links. Disables public audit, extraction and follow-list switches. |
+| **Share Research Publicly** | Allows core releases and enables assessments, claim links, forensic findings, verdicts, integrity findings, labels, enriched entity descriptions, mentions and account links. Disables public audit, extraction and follow-list switches. |
 | **Custom (Advanced)** | Allows core releases and keeps current switches. Adjust the optional families in Advanced and save there. Follow-list publication has a separate consent prompt. |
 
 Saving a profile publishes nothing. Core releases include full articles,
@@ -145,9 +145,8 @@ never generates a key behind your back — the first time you open
   the browser and signs on-device. Choose **New identity…**, enter a label,
   then **Generate & switch**, or
   **Import nsec…** to bring an existing identity. **Show nsec** reveals
-  it for backup; **Reset** discards it. Your primary signing key lives
-  under its own storage slot, deliberately *outside* the per-entity key
-  registry, so exporting entity keys can never leak your `nsec`.
+  it for backup. **Reset** discards it. X-Ray keeps your primary signing
+  identity separate from public subject references.
 - **NIP-07.** Signing is delegated to a separate signer extension
   (nos2x, Alby). Install it first, then pick this option; each publish
   prompts the signer in-context. When NIP-07 is active, X-Ray routes
@@ -166,14 +165,65 @@ Your selected identity signs all new events. Each event still has its own
 signature. Older signatures, keys, aliases and relationships stay in place.
 Selecting another identity can publicly connect the two accounts through
 shared subject references. Review the subject list before publishing.
-**Signing identity (public key)** shows the selected account's public key
-in hexadecimal. It identifies the same account as the `npub` in Settings.
-The review never displays your private `nsec`.
 
-**Keep recovery files private.** Full backups and legacy case bundles may
-contain private keys. Encrypted sync writes require the matching Local
-identity. You can still read compatible older backups. If a legacy key
-has no recorded origin, recover it from the original backup.
+With **Local** selected, use **Review public references** to check for
+missing links in the current archive. X-Ray verifies the signed history on
+this device and previews the number of repairs. Confirming updates only
+the entity registry. It preserves keys, signed events and existing aliases.
+Foreign subjects remain read-only. Conflicting references and IDs without
+enough evidence stay unresolved. This action does not publish anything.
+
+If you have a public reference plan from an earlier backup review, choose
+**Review saved matches** in the same panel. Select the small JSON plan.
+X-Ray checks it against local signed history and shows the proposed count
+before changing the registry. A different signer or a conflicting match
+stops the repair. Other potential matches stay outside this operation.
+After confirmation, the local dry run reports the remaining gaps.
+
+An alias review file uses the same button. X-Ray checks the identity,
+names, types, public references and current links, then previews the
+changes together. Reversing an alias takes one registry write. Existing
+claims and signed relationships retain their original references. Future
+claim descriptions follow the corrected names. Applying a completed
+review again leaves the archive unchanged.
+
+A saved claim review file selects only the listed repairs. X-Ray
+rechecks the evidence locally and refuses a new repair if the profile,
+claim, relationship or alternative claim evidence has changed. The
+preview lists how many other matches are outside the file.
+
+**Reprocess archive** includes public reference review, so you can skip
+the JSON import. If you already applied it, only additional recoveries
+appear. This operation reads saved captures, older versions, and signed
+article imports on this device. It checks sources with missing claim
+subjects or speakers first. It never opens the original sites or sends
+content to a model.
+
+For a missing local reference X-Ray requires a matching recorded root,
+an existing tag, and supporting archived text. It calculates the original
+public reference in memory without installing a signing key. For an
+import, it checks the signed article, source URL, typed tag and context
+against a unique read-only subject already in the registry.
+
+Sometimes two archives used the same entity ID with different public
+references. X-Ray can restore the original profile when the selected
+identity signed a matching claim and relationship for that URL and
+role, and signed claims account for each competing reference through a
+separate existing read-only subject. Conflicting article tags or claims
+on the same ID stop the repair. Original identities stay separate.
+Confirming saves only the registry and runs
+the local publication preview. No articles, aliases, claims, keys or
+signed events are replaced. Repeating the review skips completed repairs.
+
+A fresh capture is useful if the saved copies lack the passage or media
+you need. When two historical public references disagree, review the
+original identity evidence. A fresh transcript cannot resolve that choice.
+
+**Keep recovery files private.** Full backups preserve your historical
+keys, signed events and local corrections. The entity list shows only
+public references. X-Ray can verify older records to recover a reference
+without installing a signing key. Keep any older case bundles private
+because they may contain secret keys.
 
 ### 2.3 Relays
 
@@ -1297,16 +1347,19 @@ tagged. `[SCREENSHOT-14]`
   For an alias, choose **View main case**.
   The signing keys and alias links stay intact. Previously archived cases
   can be restored under **Archived**.
-- **Keys** — per-entity `npub`/`nsec` and case bundles. Case bundles and
-  entity `nsec`s are **password-grade** material — treat them accordingly.
+- **Subject reference** — copy the public `npub` used to connect an
+  entity with claims and relationships. You can share these references in
+  a case bundle. Use a full backup to preserve historical private keys.
 - **Network activity about this entity** — an on-demand relay query for
   claims and other events about the open entity, with **assess** controls
   and **Adopt…** for foreign entity pubkeys seen in the feed
   (adopt-on-sight — always a confirm, as an alias or a separate entity).
   For the standalone follows feed, see
   [§10](#10-the-network-following-other-researchers).
-- **Sync** — reconcile the local entity registry against the network
-  (NIP-78 encrypt-to-self).
+- **Sync** — use your selected Local identity to encrypt and sign subject
+  references for your other devices. Pull can still read historical
+  encrypted records. It recovers their public references and leaves
+  archived keys untouched.
 
 ### Find the same subject under another name
 
@@ -1450,11 +1503,12 @@ Two exports (side panel → **Export case**):
 
 - **Case file (JSON / Markdown)** — a machine-readable case file plus a
   readable report of the claims, assessments, and contradictions.
-- **Collaboration bundle** — a shareable bundle that carries the case's
-  orbit entities **including their private keys**, so a collaborator can
-  tag claims under the *same* entity pubkeys and both sides' published
-  claims aggregate under one identity. Treat it like an `nsec` backup;
-  importing one never overwrites a key you already hold.
+- **Collaboration bundle** — share the case and related subject references
+  with a collaborator. Matching subject references let you find both
+  researchers’ claims together. Each researcher signs with their own
+  identity. Version 2 bundles contain no private keys. When importing a
+  version 1 bundle, X-Ray uses any included key to recover the public
+  reference and skips conflicts with existing subjects.
 
 ---
 

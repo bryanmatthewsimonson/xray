@@ -28,7 +28,8 @@ export function validate(rows) {
         check(typeof sites === 'object' && !Array.isArray(sites), 'expected a shape map');
         check(Object.keys(sites).length > 0, 'missing shapes');
         for (const [shape, site] of Object.entries(sites)) {
-            check(/^[a-z0-9-]+$/.test(shape) && /^src\/[\w/-]+\.js#\w+$/.test(site), 'invalid shape or builder');
+            const allowed = row.historical ? /^tests\/tools\/legacy-identity\.mjs#\w+$/ : /^src\/[\w/-]+\.js#\w+$/;
+            check(/^[a-z0-9-]+$/.test(shape) && allowed.test(site), 'invalid shape or builder');
         }
     }
 }

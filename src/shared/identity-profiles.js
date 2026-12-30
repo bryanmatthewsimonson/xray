@@ -15,10 +15,8 @@
 //     make the portal/reconcile attribute the old npub's publishes to
 //     the new one. `resetWorkspace()` is the paired half: it clears the
 //     content stores + caches and keeps settings and identities.
-//   - Entity keypairs (LocalKeyManager `local_keys`, incl. the reserved
-//     `xray:user` entity-sync slot) are workspace content, not user
-//     identity: reset clears them; the sync key is lazily re-minted by
-//     the next sync.
+//   - The archived entity slots and old sync decryption key are
+//     workspace content. Switching profiles leaves them untouched.
 //
 // Storage shape under `identity_profiles`:
 //   { [pubkey]: { pubkey, npub, label, privateKey, nsec, created } }

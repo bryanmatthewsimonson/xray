@@ -19,7 +19,7 @@ import { Utils } from './utils.js';
 import { dedupeReplaceable } from './nostr-events.js';
 import { EventBuilder } from './event-builder.js';
 import { LocalKeyManager } from './local-key-manager.js';
-import { EntityModel, ENTITY_TYPES, ENTITY_KEY_DOMAIN } from './entity-model.js';
+import { EntityModel, ENTITY_TYPES } from './entity-model.js';
 import { ClaimModel, parseClaimEvent, generateClaimId } from './claim-model.js';
 import { generateQuoteId, normalizeQuoteRecord } from './quote-model.js';
 import { generateQuestionId, normalizeQuestionRecord } from './question-model.js';
@@ -469,7 +469,7 @@ function isSyntheticArticle(ev) {
     return tVals.includes(CASE_BRIEF_MARKER) || tVals.includes(ENTITY_PAGE_MARKER);
 }
 
-function isEntitySyncEvent(ev) {
+export function isEntitySyncEvent(ev) {
     if (!ev || ev.kind !== 30078) return false;
     const lTag = firstTag(ev, 'L');
     return ENTITY_SYNC_LABELS.has(lTag);
@@ -810,7 +810,9 @@ async function buildEntityPubkeyIndex() {
     for (const e of Object.values(all || {})) {
         if (!e || !e.id) continue;
         const pk = (e.keypair && e.keypair.pubkey) || e.foreign_pubkey;
-        if (pk) map.set(pk.toLowerCase(), e.id);
+        // A recovered historical id is valid for old references. New imports
+        // should keep using the existing primary foreign row for this pubkey.
+        if (pk && (!e.referenceRecovery?.sourceId || !map.has(pk.toLowerCase()))) map.set(pk.toLowerCase(), e.id);
     }
     return map;
 }
@@ -885,7 +887,7 @@ export async function applyRelayPull(records, {
         byKind.get(ev.kind).push(ev);
     }
 
-    // 2a. Encrypted entity-sync blobs (30078) — restores entity private keys first.
+    // 2a. Encrypted entity-sync blobs (30078) — recover public references first.
     if (decryptEntitySync) {
         const syncEvents = (byKind.get(30078) || []).filter(isEntitySyncEvent);
         if (syncEvents.length > 0) {
@@ -900,15 +902,13 @@ export async function applyRelayPull(records, {
     }
 
     // Recover the reviewed signer's records before other descriptions
-    // of the same subject. Only restore a secret for an exact legacy match.
+    // of the same subject. Keep all archived key slots unchanged.
     let entityByPubkey = await buildEntityPubkeyIndex();
     const kind30071s = dedupeReplaceable(byKind.get(30071) || []);
     if (kind30071s.length > 0) {
-        const primary = await Storage.primaryIdentity.get().catch(() => null);
         const active = await Signer.getPublicKey().catch(() => null);
         kind30071s.sort((a, b) => Number(b.pubkey === active) - Number(a.pubkey === active));
         const existingRecs = await EntityModel.readRecordsStrict();
-        const ownedToInstall = [];
         const ownedRows = [];
         for (let i = 0; i < kind30071s.length; i++) {
             if (!(await waitIfPaused(controller))) { summary.cancelled = true; return summary; }
@@ -923,48 +923,7 @@ export async function applyRelayPull(records, {
                 continue;
             }
             try {
-                let recoveredOwned = false;
-                if (!existingRecs[parsed.id] && primary?.privateKey && parsed.creatorPubkey === primary.pubkey) {
-                    const derivedPriv = await Crypto.deriveChildKey(primary.privateKey, ENTITY_KEY_DOMAIN, parsed.id);
-                    const derivedPub = Crypto.getPublicKey(derivedPriv).toLowerCase();
-                    if (parsed.entityPubkey === derivedPub) {
-                        const keyName = `entity:${parsed.id}`;
-                        ownedToInstall.push({
-                            name: keyName,
-                            privateKey: derivedPriv,
-                            metadata: {
-                                entityId: parsed.id,
-                                entityType: parsed.type,
-                                entityName: parsed.name,
-                                derived: true,
-                                source: 'relay-sync-30071'
-                            },
-                            created: parsed.createdAt || undefined
-                        });
-                        ownedRows.push({
-                            row: {
-                                id: parsed.id,
-                                name: parsed.name,
-                                type: ENTITY_TYPES.includes(parsed.type) ? parsed.type : 'person',
-                                description: parsed.description || '',
-                                nip05: parsed.nip05 || '',
-                                canonical_id: parsed.canonicalId || null,
-                                external_ids: parsed.externalIds || [],
-                                derived_from: primary.pubkey,
-                                keyName,
-                                created: parsed.createdAt || Math.floor(Date.now() / 1000),
-                                updated: parsed.createdAt || Math.floor(Date.now() / 1000),
-                                publishedAt: parsed.createdAt || Math.floor(Date.now() / 1000),
-                                publishedEventId: parsed.eventId
-                            },
-                            updated: parsed.createdAt || 0
-                        });
-                        existingRecs[parsed.id] = true;
-                        entityByPubkey.set(derivedPub, parsed.id);
-                        recoveredOwned = true;
-                    }
-                }
-                if (!recoveredOwned && !existingRecs[parsed.id] && parsed.creatorPubkey === active &&
+                if (!existingRecs[parsed.id] && parsed.creatorPubkey === active &&
                     !LocalKeyManager.getKey('entity:' + parsed.id)) {
                     ownedRows.push({
                         row: {
@@ -979,9 +938,7 @@ export async function applyRelayPull(records, {
                     });
                     existingRecs[parsed.id] = true;
                     entityByPubkey.set(parsed.entityPubkey, parsed.id);
-                    recoveredOwned = true;
-                }
-                if (!recoveredOwned) {
+                } else {
                     if (parsed.entityPubkey) {
                         const imported = await EntityModel.importForeign({
                             name: parsed.name,
@@ -1008,7 +965,6 @@ export async function applyRelayPull(records, {
             }
         }
         if (ownedRows.length > 0) {
-            await LocalKeyManager.upsertKeys(ownedToInstall, { preserveExisting: true });
             const merged = await EntityModel.mergePulledRows(ownedRows);
             summary.models.entities.added += merged.added;
             summary.models.entities.existing += merged.unchanged;

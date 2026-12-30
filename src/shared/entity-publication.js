@@ -7,7 +7,7 @@ import { buildProfileAbout } from './entity-profile.js';
 import { buildEntityRecordEvent } from './identity-builders.js';
 
 export async function planEntityRecords({ ids, entities, pubkey, relays, enriched = false, force = false }) {
-    const seen = new Set(), records = [], subjects = [], unresolved = [];
+    const seen = new Set(), resolved = new Set(), records = [], subjects = [], unresolved = [];
     const families = new Map();
     if (enriched) {
         for (const e of Object.values(entities)) {
@@ -30,9 +30,17 @@ export async function planEntityRecords({ ids, entities, pubkey, relays, enriche
         }
         const foreign = EntityModel.isForeign(entity);
         subjects.push({ name: entity.name, type: entity.type, subject, foreign });
+        // A missing/cyclic canonical chain must not cause a partial replacement
+        // that drops the signed refers_to link. Retry after reconciliation.
+        const parent = entities[entity.canonical_id];
+        if (entity.canonical_id && (!resolved.has(entity.canonical_id) || parent?.type !== entity.type)) {
+            if (!foreign) unresolved.push(entity.name || id);
+            return;
+        }
+        resolved.add(id);
         if (foreign) return;
         if (subject === pubkey) throw new Error('The signing identity cannot be its own subject reference.');
-        const canonicalNpub = entities[entity.canonical_id]?.keypair?.npub || null;
+        const canonicalNpub = parent ? Crypto.hexToNpub(parent.keypair.pubkey) : null;
         const about = enriched && !entity.canonical_id ? buildProfileAbout({
             subject: entity,
             identity: { family: families.get(id) || [] }

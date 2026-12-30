@@ -31,7 +31,24 @@ export async function createLegacyEntity(fields) {
     row.keyName = 'entity:' + id;
     row.derived_from = primary.pubkey;
     const child = await Crypto.deriveChildKey(primary.privateKey, ENTITY_KEY_DOMAIN, id);
-    await LocalKeyManager.installDerivedKey(row.keyName, child, { entityId: id, derived: true });
+    const keys = await Storage.getStrict('local_keys', {});
+    const pubkey = Crypto.getPublicKey(child);
+    keys[row.keyName] = { name: row.keyName, privateKey: child, pubkey, npub: Crypto.hexToNpub(pubkey),
+        nsec: Crypto.hexToNsec(child), metadata: { entityId: id, derived: true } };
+    await Storage.set('local_keys', keys);
+    await LocalKeyManager.refresh();
     await Storage.set('entities', records);
     return EntityModel.get(id);
+}
+
+// Set up a historical decryption identity without invoking a production writer.
+export async function seedSyncKey(privateKey) {
+    const { Storage } = await import('../src/shared/storage.js');
+    const { LocalKeyManager } = await import('../src/shared/local-key-manager.js');
+    const keys = await Storage.getStrict('local_keys', {});
+    const pubkey = Crypto.getPublicKey(privateKey);
+    keys['xray:user'] = { name: 'xray:user', privateKey, pubkey, npub: Crypto.hexToNpub(pubkey),
+        nsec: Crypto.hexToNsec(privateKey) };
+    await Storage.set('local_keys', keys);
+    await LocalKeyManager.refresh();
 }

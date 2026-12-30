@@ -267,11 +267,6 @@ function renderDetail(entity) {
           <code class="xr-side__key-value">${escapeHtml(entity.keypair ? entity.keypair.npub : '—')}</code>
           <button type="button" class="xr-side__ghost-btn" id="xr-copy-npub">Copy</button>
         </div>
-        <div class="xr-side__key-row">
-          <span class="xr-side__key-label">Legacy nsec</span>
-          <code class="xr-side__key-value" id="xr-nsec-value">${entity.keypair && entity.keypair.privateKey ? '••••••••••••••••' : 'None'}</code>
-          ${entity.keypair && entity.keypair.privateKey ? '<button type="button" class="xr-side__ghost-btn" id="xr-reveal-nsec">Reveal</button>' : ''}
-        </div>
       </div>
 
       <div class="xr-side__linked-accounts">
@@ -347,9 +342,9 @@ function renderDetail(entity) {
           <button type="button" class="xr-side__ghost-btn" id="xr-export-case-json">Export JSON</button>
           <button type="button" class="xr-side__ghost-btn" id="xr-export-case-md">Export Markdown</button>
         </div>
-        <p class="xr-side__hint" style="margin-top:10px">Share case and subject references with collaborators. <strong>Older entries may contain private keys.</strong> Keep the bundle private.</p>
+        <p class="xr-side__hint" style="margin-top:10px">Share this case and its subject references. The bundle includes names and descriptions. Signing keys stay private.</p>
         <div class="xr-side__case-export-row">
-          <button type="button" class="xr-side__ghost-btn" id="xr-share-case-bundle">Share case bundle (includes keys)</button>
+          <button type="button" class="xr-side__ghost-btn" id="xr-share-case-bundle">Share case bundle</button>
         </div>
         <p class="xr-side__hint" style="margin-top:6px">Your collaborator imports it via the entity list's <em>Import</em> button.</p>
       </div>
@@ -479,23 +474,11 @@ function renderDetail(entity) {
         wireAddCasePicker(entity);
     };
 
-    // Keypair controls.
+    // Public subject reference.
     $('#xr-copy-npub').addEventListener('click', () => {
         if (entity.keypair && entity.keypair.npub) copyToClipboard(entity.keypair.npub);
     });
-    const revealBtn = $('#xr-reveal-nsec');
-    if (revealBtn) revealBtn.addEventListener('click', () => {
-        if (!entity.keypair || !entity.keypair.nsec) return;
-        const el = $('#xr-nsec-value');
-        if (el.textContent === entity.keypair.nsec) {
-            el.textContent = '••••••••••••••••';
-            revealBtn.textContent = 'Reveal';
-        } else {
-            el.textContent = entity.keypair.nsec;
-            revealBtn.textContent = 'Copy';
-            revealBtn.onclick = () => copyToClipboard(entity.keypair.nsec);
-        }
-    });
+
 }
 
 // ------------------------------------------------------------------
@@ -518,7 +501,7 @@ async function loadNetworkClaims(entity, selected) {
     const eq = await feedKeys(entity, selected);
     if (stale() || (selected && !eq.match)) return;
     if (eq.pubkeys.length === 0) {
-        host.innerHTML = `<div class="xr-side__canonical-none">The public reference is unavailable. Check legacy key recovery in Settings.</div>`;
+        host.innerHTML = `<div class="xr-side__canonical-none">The public reference is unavailable. Review public references in Settings → Signing.</div>`;
         return;
     }
     const relays = await Storage.relays.getReadUrls();
@@ -949,19 +932,16 @@ async function renderInconsistencies(entity) {
     }
 }
 
-/** Share a case and its references, including legacy key material if present. */
+/** Share a case and its public subject references. */
 async function shareCaseBundle(entity) {
     try {
         const bundle = await collectCaseBundle(entity.id);
-        const withKeys = bundle.entities.filter(e => e.privkey).length;
-        const warning = withKeys ? '\n\nThis file includes ' + withKeys +
-            ' legacy PRIVATE KEYS. Anyone with the file can use those keys. Share it like a password.' : '';
-        if (!confirm('Export “' + entity.name + '” and its subject references?' + warning)) return;
+        if (!confirm('Export “' + entity.name + '” and its public subject references?')) return;
         const exportedAt = new Date().toISOString();
         const slug = entity.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'case';
         downloadText(`xray-case-bundle-${slug}-${exportedAt.slice(0, 10)}.json`,
             buildCaseBundleJson(bundle, exportedAt), 'application/json');
-        toast(`Bundle exported: ${bundle.entities.length} entities (${withKeys} with keys)`, 'success', 5000);
+        toast(`Bundle exported: ${bundle.entities.length} entities`, 'success', 5000);
     } catch (err) {
         alert(`Bundle export failed: ${err.message || err}`);
     }
@@ -1380,6 +1360,8 @@ async function exportRegistry() {
         ...e,
         // Strip the merged keypair to match the stored shape; export
         // represents what `entities` storage would hold on reimport.
+        keyName: null,
+        ...(!EntityModel.isForeign(e) && e.keypair?.pubkey ? { subject_pubkey: e.keypair.pubkey } : {}),
         keypair: undefined
     }));
     const blob = new Blob([JSON.stringify(raw, null, 2)], { type: 'application/json' });
@@ -1400,19 +1382,19 @@ async function handleImport(file) {
         const text = await file.text();
         const parsed = JSON.parse(text);
 
-        // Collaboration bundle (Phase 11.8): entities + their keys,
+        // Collaboration bundle with public subject references,
         // preserved under the exporter's ids so claims aggregate.
         if (isCaseBundle(parsed)) {
             const r = await importCaseBundle(parsed);
             await refreshEntities();
             renderList();
-            const bits = [`${r.added} added`, `${r.updated} updated`, `${r.keysInstalled} key${r.keysInstalled === 1 ? '' : 's'} installed`];
+            const bits = [`${r.added} added`, `${r.updated} updated`];
             const problems = r.conflicts.length + (r.invalid ? r.invalid.length : 0) + (r.skipped || 0);
             if (problems) bits.push(`${problems} skipped`);
             toast(`Case bundle imported — ${bits.join(', ')}`,
                 problems ? 'warning' : 'success', 6000);
             if (r.conflicts.length) {
-                alert('Key conflicts (kept your existing keys — claims under the two keys will not merge):\n\n'
+                alert('Reference conflicts (kept your existing subjects):\n\n'
                       + r.conflicts.join('\n'));
             }
             if (r.invalid && r.invalid.length) {
@@ -1558,9 +1540,9 @@ async function renderSyncBody() {
 }
 
 async function forgetIdentity() {
-    if (!confirm('Remove the legacy sync key from this device? Pushed events stay on relays. Local entities + their keypairs are untouched.')) return;
+    if (!confirm('Remove the legacy sync key from this device? Pushed events stay on relays. Archived entity keys stay on this device.')) return;
     try {
-        await LocalKeyManager.deleteKey(USER_KEY_NAME);
+        await LocalKeyManager.forgetSyncIdentity();
         toast('Legacy sync key removed from this device', 'success');
         await renderSyncBody();
     } catch (err) {
