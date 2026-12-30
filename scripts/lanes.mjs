@@ -291,6 +291,7 @@ export const UNASSIGNED = Object.freeze([
     'src/shared/audit/findings-claims.js',
     'src/shared/audit/import.js',
     'src/shared/backup-file.js',
+    'src/shared/brand.css',
     'src/shared/build-info.js',
     'src/shared/diagnostics.js',
     'src/shared/dossier-time.js',

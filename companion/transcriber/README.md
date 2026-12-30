@@ -3,7 +3,9 @@
 One installation handles full video and audio archives, AssemblyAI and
 Deepgram transcription, and optional local WhisperX transcription. You can
 archive a video without enabling transcription, configuring a provider or
-installing any local models.
+installing any local models. For a public media file, the extension can
+also send the file URL directly to a cloud provider without the companion.
+See the [route comparison](../../docs/USER_GUIDE.md#27-transcription).
 
 ## On-demand setup
 
@@ -235,6 +237,8 @@ media URL — see "What URLs are accepted" below),
 
 ### `GET /jobs/{job_id}`
 
+The following fields illustrate a transcription job. See [media archiving](#media-archiving) for the authorization stage.
+
 ```json
 {
   "job_id": "…",
@@ -254,7 +258,7 @@ media URL — see "What URLs are accepted" below),
   Cloud: download 0–0.15, upload 0.15–0.30, transcribe 0.30–0.99 (the
   provider diarizes inside its one job — no separate stages), done 1.0.
 - `uploading` and `provider` are additive fields (older extension
-  builds ignore them); `uploading` only ever appears on cloud jobs.
+  builds ignore them). For transcription, `uploading` denotes cloud audio transfer.
 - `queue_position` is 1-based among queued jobs (1 = next to run); null
   once the job is running or finished.
 - `result` is set when `status` is `"done"` (see below).
@@ -268,7 +272,37 @@ Returns `{"status": ...}` — `"cancelled"` for a queued or running job
 (a running job's worker process is terminated), or the unchanged
 terminal status for a job that already finished.
 
+### Media archiving
+
+These HTTP endpoints apply to manual mode. For browser-managed startup
+use [on-demand setup](#on-demand-setup).
+
+1. Send `POST /media/prepare` with JSON such as
+   `{"url":"https://example.org/episode.mp4","quality":"720"}`.
+   Choose `audio`, `480`, `720` (default), `1080`, `2160` or `max`.
+   Optional `also_transcribe` uses the transcription `provider` and
+   `api_key` fields. With a cloud provider this can send audio separately
+   from the archive upload. A successful submission returns HTTP 202
+   with `job_id`, `quality` and `status`.
+2. Poll `GET /jobs/{job_id}`. At `awaiting_auth` inspect `prepared`,
+   including the SHA-256 and byte count. The extension signs a short-lived
+   BUD-02 kind 24242 authorization for the digest. Keep the signing key
+   in the extension.
+3. Send `POST /media/jobs/{job_id}/upload` with `server_url` and
+   `authorization` (the full `Nostr <base64>` header value). Optional
+   `mirrors` is an array of objects with `server_url` and `authorization`.
+   Use HTTPS for public destinations. Anyone with the hash may be able
+   to read a public upload.
+4. On HTTP 202, poll the same job to completion and check the returned
+   upload results. To abandon a prepared file, use
+   `POST /jobs/{job_id}/cancel`. Unclaimed files expire. Cancelling
+   cannot retract data already sent to a server.
+
 ### `GET /health`
+
+Check `media_archive` for upload support, `media_archive_v2` for the
+extended workflow and `allow_lan_blossom` for private LAN destinations.
+These are separate from transcription availability.
 
 `{"status": "ok", "device": "cuda"|"cpu"|"unknown", "queue_depth": n,
 "version": "...", "ffmpeg": true|false, "local_available": true|false, "hf_token": true|false,
@@ -422,6 +456,9 @@ a **new** terminal):
 | `TRANSCRIBER_ASSEMBLYAI_MODEL` | `assemblyai-stt-3-7,universal-2` | AssemblyAI `speech_models` preference list (comma-separated; their API tries entries in order) |
 | `TRANSCRIBER_DEEPGRAM_MODEL` | `nova-3` | Deepgram `model` |
 | `TRANSCRIBER_CLOUD_CONCURRENCY` | `3` | Concurrent cloud jobs (local jobs always run one at a time) |
+| `TRANSCRIBER_MEDIA_CONCURRENCY` | `2` | Parallel media jobs |
+| `TRANSCRIBER_MEDIA_AUTH_TTL_S` | `1800` | Seconds a prepared file waits for authorization before cleanup |
+| `TRANSCRIBER_ALLOW_LAN_BLOSSOM` | off | Set to `1` for private LAN Blossom servers. Loopback works by default. |
 
 Working files live in `%LOCALAPPDATA%\xray-transcriber\` (`tmp\` for
 per-job audio, always deleted after the job; `jobs\` for result JSON).

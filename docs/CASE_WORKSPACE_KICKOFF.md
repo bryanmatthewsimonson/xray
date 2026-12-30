@@ -1,5 +1,7 @@
 # Case-as-workspace — the type fix, the orbit fix, and the identity question
 
+> **Superseded.** Cases now share the [unified archive](USER_GUIDE.md#9-cases-the-investigation-workspace).
+
 > **Status:** design draft, **2026-07-17**, written for maintainer
 > review. **NOT approved.** Nothing here is a decision; §6 is the list
 > of things only the maintainer can settle. This file exists to be

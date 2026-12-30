@@ -1,5 +1,8 @@
 # X-Ray reset plan — the fresh-eyes audit and the road to a wide release
 
+> **September review and governance history.** See [current status](STATUS.md)
+> for implementation progress and [the constitution](CONSTITUTION.md) for adopted rules.
+
 **Status:** proposal. Nothing here is ratified; every recommendation is
 the maintainer's call (CONSTITUTION Art. 11), and "keep unchanged" is a
 complete answer to every question in §11. **Date:** 2026-09-06.

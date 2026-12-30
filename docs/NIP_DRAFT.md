@@ -1211,7 +1211,7 @@ Only query an external identifier after disclosing it to the user and receiving 
 
 This NIP makes events public by default. Clients MUST clearly indicate at publish time that an event will be visible to anyone with relay access. Encrypted backups (kind 30078) MUST be opt-in.
 
-Reading metadata is private — relay queries do not authenticate the reader — provided the relay is not under [NIP-42](42.md) authentication. Clients SHOULD avoid using NIP-42-authenticated relays for metadata read queries unless the user has explicitly enabled such a relay.
+Relays can observe the network address, timing and filters of a query, including URLs or identifiers. [NIP-42](https://github.com/nostr-protocol/nips/blob/master/42.md) authentication can also associate a read with a signing identity. Clients SHOULD avoid using NIP-42-authenticated relays for metadata read queries unless the user has explicitly enabled such a relay.
 
 Relay-supplied events are untrusted input. Clients MUST verify each incoming event — the id equals the hash of the serialized event, and the BIP-340 signature binds that id to its `pubkey` — before rendering, storing, or acting on it. The reference implementation enforces this at its single relay-read choke point.
 
@@ -1219,8 +1219,8 @@ Publishing kind 32126 discloses the author's captured-account → entity link gr
 
 This NIP does not specify a ranking algorithm. Recommended approaches:
 
-- **First-order trust** — show events from authors in the user's [NIP-02](02.md) contact list and local trust lists, hide others by default.
-- **Bridging-based ranking** — for clients with the compute budget or a [NIP-85](85.md) trusted-assertion provider, rank events by a Birdwatch-style matrix-factorization intercept term computed over (rater, event, helpfulness vote) triples. Notes that score helpful across diverse rater clusters surface higher than notes that score helpful within a single cluster.
+- **First-order trust** — show events from authors in the user's [NIP-02](https://github.com/nostr-protocol/nips/blob/master/02.md) contact list and local trust lists, hide others by default.
+- **Bridging-based ranking** — for clients with the compute budget or a [NIP-85](https://github.com/nostr-protocol/nips/blob/master/85.md) trusted-assertion provider, rank events by a Birdwatch-style matrix-factorization intercept term computed over (rater, event, helpfulness vote) triples. Notes that score helpful across diverse rater clusters surface higher than notes that score helpful within a single cluster.
 
 ## Reference implementations
 
@@ -1482,7 +1482,7 @@ The `helpful` tag value MUST be one of:
 
 Helpfulness votes are typically applied to kind 30050 / 30051 / 30052 events, but MAY be applied to any kind whose author intends to receive them.
 
-A user revoking a vote SHOULD do so via [NIP-09](09.md) deletion request rather than by publishing a new vote with a different value. Clients SHOULD honor NIP-09 deletions of helpfulness votes.
+A user revoking a vote SHOULD do so via [NIP-09](https://github.com/nostr-protocol/nips/blob/master/09.md) deletion request rather than by publishing a new vote with a different value. Clients SHOULD honor NIP-09 deletions of helpfulness votes.
 
 <a id="kind-30053"></a>
 ## Kind 30053 — TopicTrust
@@ -1514,9 +1514,9 @@ The `weight` tag is an integer 0–100. The `expires` tag is optional; assertion
 
 The `d` tag's `<topic>` SHOULD be the same value used in `t` tags throughout the rest of NOSTR (lowercase, hyphenated). The `<target-pubkey-hex-prefix>` is the first 16 hex chars of the target pubkey.
 
-A user MAY publish a TopicTrust assertion encrypted to themselves (using [NIP-44](44.md) v2 with their own pubkey as recipient) when they want to record an assertion privately. Encrypted assertions appear in NOSTR with `content` as the NIP-44 ciphertext. Encrypted assertions do NOT contribute to other users' bridging scores.
+A user MAY publish a TopicTrust assertion encrypted to themselves (using [NIP-44](https://github.com/nostr-protocol/nips/blob/master/44.md) v2 with their own pubkey as recipient) when they want to record an assertion privately. Encrypted assertions appear in NOSTR with `content` as the NIP-44 ciphertext. Encrypted assertions do NOT contribute to other users' bridging scores.
 
-Clients computing trust graphs SHOULD treat the absence of an assertion as neutral, NOT as distrust. A separate distrust primitive is out of scope for this NIP and should be modeled via [NIP-51](51.md) mute lists or [NIP-56](56.md) reports.
+Clients computing trust graphs SHOULD treat the absence of an assertion as neutral, NOT as distrust. A separate distrust primitive is out of scope for this NIP and should be modeled via [NIP-51](https://github.com/nostr-protocol/nips/blob/master/51.md) mute lists or [NIP-56](https://github.com/nostr-protocol/nips/blob/master/56.md) reports.
 
 <a id="kind-30060"></a>
 ## Kind 30060 — DossierSnapshot

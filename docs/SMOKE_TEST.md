@@ -1,12 +1,28 @@
 # X-Ray — End-to-end smoke test
 
-Manual walkthrough that exercises every shipped surface across
-Phases 0–16 + the v0.5.x cleanup. The §0–§9 core takes ~20 minutes per
-browser; a full pass through the Phase 11–16 sections is a half-day.
-Run before any release tag, after any cross-cutting refactor, and
-when adding a contributor.
+Use this checklist for pre-release and cross-cutting changes in Chromium
+and Firefox. Start with [setup](#setup). The [walk ledger](#walk-ledger)
+records actual runs. Older numbered sections are regression recipes from
+specific phases. For current names and availability check the
+[user guide](USER_GUIDE.md) and [feature switches](USER_GUIDE.md#25-feature-flags).
+Use disposable identities, synthetic sources and controlled relays.
+Keep credentials and key-bearing files out of reports.
 
-This doc replaces the v1-era checklist that lived on issue #1.
+## Current regression checks
+
+Run `npm run smoke` after building. It covers the seven page boots,
+the Research Library and extraction review. The following manual checks
+extend that coverage. Record any skipped browsers, services and roles.
+
+| Area | Steps and expected evidence |
+|---|---|
+| Identity and brand | Compare the toolbar and tab art with each [page heading](../src/shared/brand.css). Narrow the side panel and open a context card and a note editor. Check that the title and buttons remain readable. Settings → User guide should open the current guide. |
+| Capture and review | Follow the [first investigation](USER_GUIDE.md#your-first-investigation). Reload the same URL with one changed sentence, then a counter-only change. Check the word diff and published baseline. Accept one quote and one question, check attribution, and inspect the result after reopening. |
+| Library and cases | Compare two sources, inspect a verbatim passage, save to a project and reopen the brief. Switch signing profiles and check that the local case remains visible with its original authorship. |
+| Ask / Retrieve | With vector search and reranking off, find a distinctive sentence and open the source. Restrict by case and confirm unrelated sources disappear. Test optional enrichment and cited answers separately with approved test services. |
+| Media and analysis | Compare direct cloud with a companion job and check the disclosure before sending. Inspect small-asset uploads on open and cancel a large archive job before authorization. Check the provider name and destination when switching models. |
+| Sync and recovery | Compare a full backup, a shareable file and a signed bundle. In a second clean profile, recover Cloud Vault with the original primary and verify notes and original bytes. Preview and cancel a public push. Confirm no event was sent. Test a partial relay failure separately. |
+| Context and Network | Create a passage note and YouTube timestamp. Test local-only lookup, Circle Sync with a second person and explicit URL discovery separately. Verify attribution, URL filters and what happens on an unfollow. |
 
 ## Walk ledger
 
@@ -55,23 +71,15 @@ how `ROADMAP.md` came to advertise finished walks as pending for weeks.
 | 2026-11-16 | **Baseline before the RESET_PLAN R3 refactor** (issue #449; `main` at `3775a55`, Windows 11, Node 24.18.1: the gates, `npm run smoke`, then an **AGENT walk, headless** — Edge 157.0.4341.46 `--headless=new`, a fresh profile, one invented article page and a stub NIP-01 relay both served on loopback, the smoke launcher's dead proxy as the backstop; no live site, no real relay, no API key, no spend — not a human soak row) | **PARTIAL: what a headless agent can reach works, with one defect (issue #468); what only a person can see is unobserved.** **Gates.** `npm install`, `npm run build` (ten bundles), `npm run lint` (0 errors, 250 warnings), `npm run lint:js` (every file at its baseline), `npm run check:version` (0.8.0 twice) and `npm run check:budget` (8970.6 of 9033.0 KiB) exit 0. `npm test`: 3549 tests, 3542 pass, 7 fail — the seven Windows-only failures of issue #448 (two fixture-hash tests, five path guards), and none beyond them. **`npm run smoke`.** Playwright's own Chromium (build 1248) would not start on this machine (`spawn UNKNOWN`; started by hand, Windows reports a side-by-side configuration error), so the smoke is **unobserved on Chromium here**. With `XR_CHROME` set to Edge: `pages` PASS (network, options, portal, reader and sidepanel each reach the ready stamp with no error) and `ma6` PASS, 9 s in all. **Walk: 56 checks, 54 pass.** Two controls first: the observers saw a canary exception and a canary `[X-Ray]` console.error, and a navigation to a public https origin died at the proxy. Then, by section row. (S.1, S.2, O.1, O.2) Settings opens on Signing with the first-run banner and "not configured yet"; the three default relay rows render; Remove ×3 → Add relay → Save → reload leaves the one relay; New identity… → Generate & switch → Save reads "Active method: Local — npub1…", after the rotation confirm. (0.4, 2.1–2.4, 7.1, 7.3) The toolbar **handler** — called in the worker as `chrome.action.onClicked.dispatch(tab)`, never clicked — opened a reader tab with the title, AUTHOR, PUBLICATION, PUBLISHED and URL, ten paragraphs, the outbound link kept and the page's nav and footer left out; the captured tab kept its URL and markup with nothing injected; the Markdown tab kept the list numbered 14 and 15; Reader → Markdown → Preview → Reader left the content hash alone; the `articles` row carried the reader's hash. (0.5, on `about:blank` in place of `chrome://newtab`) The same handler opened Settings and the worker logged why. (4.1–4.3) A real mouse drag over a name opened the popover with the search box filled in; "New as: person" made the entity (`derived_from` = the signing pubkey), underlined the name and added a chip; a second mention took the existing entity from the results list. (5.1, 5.2) "Add as claim" opened the modal with the sentence filled in; saved with an About entity and ⭐ key, it showed a card and marked the passage. (4.3a) Captured again unchanged, nothing published: the same hash, no "Content changed" banner and no archive banner after a 6 s wait, one archive version, the tag and the claim back (the name underlined at its first mention only, which is how `rehydrateEntityMarks` is written). (2.7, the failure path) Publish to a relay that refuses the connection (`ws://127.0.0.1:1`): "Published: article REJECTED by all 1 relays, 0/1 entity profile, 0/1 claim, 0/1 relationship. …", nothing marked published, the button back to "Publish". (2.7, 2.15, 4.7, 5.6, 5.7, S.5) Publish to the stub relay: toast "Published: article on 1/1 relays, 1/1 entity profile, 1/1 claim, 1/1 relationship."; the relay received kinds 30023, 0, 30040 and 32125; every id and BIP-340 signature verified with the repo's own `crypto.js`; the article was signed by the Local identity, its `x` tag the hash shown at capture, its first `r` the page URL, one `link` tag with its anchor text and no `cites`, a `p` tag for the entity's own key, which signed the kind 0. The archive row was marked published with the event id and the claim showed 🌐. (7.15; 7.7 without its Load archive step) The published, unedited page captured again raised no banner, and a second publish sent one 30023 with the same `d`, the same `x` and a byte-identical body. My Archive and the entity browser, each opened as a tab: the article read back from the stub relay ("Articles 1 Claims 1 Entities 1"), the entity listed with 🌐. One changed word ("safe" → "unsafe") against a prior captured since the publish: "1 paragraph edited"; Show changes struck the old word and inserted the new one in that paragraph alone; Dismiss removed the banner; the displaced versions were kept. (7.5) The relay archive banner offered the published copy, and Load archive brought back its body and its hash. (7.3a, and the first half of 7.3b) 🗑 named the article, "its 3 prior versions" and what is KEPT; the row went and the claim stayed. No uncaught exception on any page; the only console errors were the refused relay's. **The two failed checks have one root — issue #468.** After the publish, a re-capture in which only "Updated 3 hours ago · 1,204 views" had moved raised "Content changed since your last capture … 2 paragraphs edited", and Show changes marked nothing but backslashes. Three more runs narrowed it: with an unpublished prior, no banner; with no escaped character in the body, no banner; with a published prior and one changed word, "2 paragraphs edited" where one changed. The second failed check, on row 2.5, is the gap JOURNAL 2026-09-30 already records: the Preview tab, and the body after Load archive, show `5 \* 3`, `\[1\]` and `final\_budget\_v2\_draft` with their backslashes. **Not observed — a headless walk cannot see it:** a click on the toolbar icon, `Ctrl/Cmd+Shift+X` and the right-click menu (the handler ran, its triggers did not); the worker going to sleep and waking (the attached debugger keeps it alive); any live site, so no platform handler, no MAIN-world script on a real page and no CSP-strict page; a real relay, and how another client shows the events (2.8); NIP-07 and bunker signing; Firefox; the entity browser in the browser's own side panel; a profile that already holds data, or an upgrade across schema versions; the OS notification behind row 0.5; whether any surface looks right. Out of scope and not walked: LLM passes, transcription, PDFs, cases, audits, backup and restore, the Network client. The 2026-11-14 row's live-page captures in Edge were made on this source: `git diff 2dc6ed0 3775a55` touches only this file. The walk script is a one-off kept outside the repo, so this row cannot be re-run from a checkout. **Handed to the maintainer, not run:** five checks, written out in the PR that adds this row — the everyday profile's own data, a publish after the worker has slept, the three real capture triggers, a tweet and a Substack post on the live sites, and Firefox. |
 | 2026-11-24 | **Pre-refactor baseline — maintainer checks 1–5** (issue #449 follow-up; maintainer, everyday Chromium-family profile on macOS, freshly built `main` at `503a5e9`) | **PARTIAL: 1–2 PASS, 3–5 SKIPPED by the maintainer ("not priority").** (1) Existing data in My Archive and Entity Browser: **PASS** (verdict as reported; the five tab counts were not reported). (2) Publish after the service worker slept ≥ 2 min to a real relay: **PASS** (verdict as reported; toolbar-icon capture trigger confirmed via check 2). (3) Remaining capture triggers (`Cmd+Shift+X` and right-click menu), (4) live X tweet and Substack handlers, and (5) Firefox: **SKIPPED by the maintainer** as not priority — unobserved, not passed; listed in "Not yet walked" below. Maintainer accepted 3–5 as skipped to close #449. |
 | 2026-12-18 | **Dec 15–17 feature wave (PRs #488–#495)** — unified archive & bidirectional Relay Sync (#488), Blossom media archiving + inline image linking (#489/#491/#493), TypeSafe Jev classification/triage/sponsors/cleanup/vision (#490), multi-provider OpenAI & Google Gemini LLM integration (#492/#495), and local In-Page & YouTube Overlay (#494) | **PASS (single-user surfaces); Circle Sync UNOBSERVED.** Maintainer tested all features in the Dec 15–17 wave except multi-user NOSTR Circle Sync (currently sole user, so cross-user Circle Sync remains unobserved). |
+| 2026-12-30 | **Agent, headless Chromium, disposable profile** on #512 plus the guide and branding changes | **Passed** `pages`, `library` and `ma6`. Checked the shared icon reference and rendered header mark on all seven extension pages, including an in-page note editor. Captured a synthetic article. Firefox, real providers, public relay writes and multi-user Circle Sync were outside this run. |
 
-**Not yet walked** (each blocks nothing on its own, but is unobserved):
-a NIP-46 bunker signer — the only realistic provider that might restamp
-`created_at`, the sole case the T2 equality check would reject; the K9
-entity-create surfaces; the K15 portal fold; the Settings "Capture
-Page" button (known broken, pre-existing); and the whole **Transcribe
-Anywhere** §Local transcription (LT.1–LT.14) — code-complete but
-unwalked, including the Media-modal escape hatch and the portal panel,
-both surfaces with zero automated coverage; and, for **DC.1 direct
-cloud transcription**, only DC-1 (flag-off absence) and DC-5's picker
-sub-line wording — the section is otherwise walked; and **LJ.e**, any
-LLM job's REAL call running past 5 minutes with no DevTools attached
-(20.m/20.n and LJ.a–LJ.d were agent-walked, but a debugger keeps the
-worker alive — only a real long run observes Chrome's teardown); and any
-LLM job in **Firefox** since the 2026-09-25 sender check (the job ops
-answer only a sender on `runtime.getURL('')`'s origin — Chrome-walked,
-never run on `moz-extension://`); and a pass on a **discovered** model (the "Newer — not yet verified with X-Ray" group, PR #408) — none was listed on 2026-09-29 — and the account check in **Firefox**; and, for the re-capture banner, a page with an **embedded tweet archived before PR #411** captured again (the one-time hash change #411 accepted); and, since the **2026-11-16 baseline** (re-checked **2026-11-24** — checks 1 and 2 passed, toolbar-icon trigger confirmed via check 2, 3–5 skipped as not priority): the keyboard shortcut (`Cmd+Shift+X`) and right-click capture triggers, a live tweet and a Substack post on the live sites, and Firefox.
+**Outstanding manual coverage** includes NIP-46 signing, real multi-user
+Circle Sync, a complete LT.1–LT.14 run (some individual transcription
+paths have been walked), DC-1 and DC-5 wording, and a model job lasting
+over five minutes without DevTools attached. Check Firefox sender handling
+and discovered models separately. Historical gaps in K9, K15 and the
+Settings capture action need rechecking against the current UI. See
+[release readiness](STATUS.md#release-readiness) for more context.
 
 > **Capture model (no FAB).** There is no in-page floating button or
 > capture panel. Trigger capture by **clicking the toolbar icon**,
@@ -84,10 +92,12 @@ never run on `moz-extension://`); and a pass on a **discovered** model (the "New
 ## Setup
 
 ```sh
-git clone …
+git clone https://github.com/bryanmatthewsimonson/xray.git
 cd xray
-npm install
-npm run build           # produces dist/*.bundle.js (ten entry points)
+npm ci                  # Node.js 22+
+npm run build           # twelve bundles
+npx playwright install --no-shell chromium
+npm run smoke
 npm test                # must exit 0 — a hardcoded count here rots silently
 ```
 
@@ -96,7 +106,7 @@ npm test                # must exit 0 — a hardcoded count here rots silently
 1. `chrome://extensions`
 2. Enable **Developer mode** (top-right toggle).
 3. **Load unpacked** → select the repo root.
-4. The 🩻 X-Ray icon should appear. Pin it.
+4. Pin the purple [X-Ray icon](../icons/icon-48.png).
 
 ### Firefox (latest stable; 128 ESR if you can)
 
@@ -272,12 +282,12 @@ clicking through every URL.
 
 | # | Test | Pass criteria |
 |---|---|---|
-| 0.1 | `npm run build` exits 0 with no errors | ✅ all seven bundles emitted under `dist/` (content, background, options, sidepanel, reader, portal, api-interceptor) |
-| 0.2 | `npm test` exits 0 | ✅ 1018/1018 (or current-on-main count) passing |
+| 0.1 | `npm run build` exits 0 | ✅ twelve bundles and PDF assets in `dist/`, `npm run check:budget` passes |
+| 0.2 | `npm test` exits 0 | ✅ no failed tests |
 | 0.3 | Reload extension after a build → no console errors in the SW log | ✅ the SW log under `chrome://extensions` → "Inspect views: service worker" is clean |
 | 0.4 | Click toolbar icon on a normal http page | ✅ captures the page → a reader tab opens (no popup window, no in-page panel) |
 | 0.5 | Click toolbar icon on `chrome://newtab` | ✅ Options page opens (fallback, since content script can't run there) |
-| 0.6 | Right-click toolbar icon | ✅ menu has Toggle Capture / Entity Browser / Settings… / Capture tips |
+| 0.6 | Right-click toolbar icon | ✅ menu links to Research Library, My Archive, Entity Browser, PDF by URL, Settings and Capture tips |
 
 ---
 
@@ -396,12 +406,15 @@ verify the page actually shows Disqus comments inline).
 | 4.5 | Type-filter chips work; search filters by name | ✅ entity count in the footer updates |
 | 4.6 | Click an entity → detail view shows editable fields + npub + nsec (behind reveal) | ✅ Save enables only when a field changes |
 
-### Kind-0 publishing
+### Entity publishing
+
+Use the selected publishing identity and a newly created entity.
+Choose a public profile and turn off Entity corpus for the first check.
 
 | # | Test | Pass criteria |
 |---|---|---|
-| 4.7 | Tag an entity on an article → publish | ✅ batch toast says "1 entity profile" alongside article |
-| 4.8 | Look up the entity's npub on a NOSTR client | ✅ kind-0 event with the entity's name visible |
+| 4.7 | Tag the new entity, check the release sheet and publish to a test relay | ✅ kind 30071 uses the selected identity, no legacy profile |
+| 4.8 | Enable Entity corpus and publish a newly tagged article | ✅ check the expanded description and separate, initially unchecked feed-note option |
 | 4.9 | Side panel detail view shows 🌐 published indicator + recent date | ✅ |
 
 ### Aliases
@@ -410,7 +423,7 @@ verify the page actually shows Disqus comments inline).
 |---|---|---|
 | 4.10 | Create two same-type entities (e.g. "Donald J. Trump" + "Donald Trump") | ✅ |
 | 4.11 | On the alias's detail view → click "Link to…" → pick the canonical | ✅ alias chevron appears in the list |
-| 4.12 | Publish an article tagging the alias | ✅ both entities' kind-0 events get published; alias's event has `refers_to` tag |
+| 4.12 | Publish an article tagging the alias | ✅ check the alias record's canonical reference against the selected entity |
 
 ---
 
@@ -517,12 +530,12 @@ sharing a case so a collaborator's claims aggregate with yours.
 
 | # | Test | Pass criteria |
 |---|---|---|
-| 11b.8 | On the case entity → **Share case bundle (includes keys)** → confirm the warning | ✅ `xray-case-bundle-<name>-<date>.json` downloads; toast reports N entities, M with keys |
-| 11b.9 | On the **second** install: entity list → **Import** → pick the bundle | ✅ toast reports added / updated / keys installed |
-| 11b.10 | Compare an entity's **npub** on both installs (detail view) | ✅ **identical** — the collaboration property |
-| 11b.11 | On the second install, capture a page and tag a claim about the shared case → Publish (flag on) → on the first install open the case → **Load from relays** | ✅ the collaborator's claim appears in *Claims about this entity* (same `#p`) |
-| 11b.12 | Independently create a case with the same name on both installs, then import the other's bundle | ✅ import reports a **key conflict**, keeps your existing key, and still imports the non-conflicting entities |
-| 11b.13 | Options → Advanced → **Erase all** → reopen Options | ✅ the publish toggle is back to **off** (flags cleared with everything else) |
+| 11b.8 | Export a collaboration bundle from a disposable case | ✅ version 2 includes public subject references and excludes private keys |
+| 11b.9 | Import the bundle in a second profile | ✅ the case and subjects appear, and the second identity remains selected |
+| 11b.10 | Compare a shared subject on both installs | ✅ both use the same public reference |
+| 11b.11 | Publish a related claim from the second profile to a test relay | ✅ the first profile sees attribution to the second signer |
+| 11b.12 | Import the same bundle again | ✅ review duplicate handling and verify existing local links |
+| 11b.13 | Clear signing key and settings in the disposable profile | ✅ verify the extra publishing switches reset |
 
 ---
 
@@ -1029,6 +1042,9 @@ await EvidenceLinker.deleteForClaim(claim.id);
 
 ## Phase 16 — Moral lens (lens-readings, 16.1–16.4)
 
+> Historical developer checks only. The feature is parked and its
+> Settings control was removed. Skip this section on a normal build.
+
 Rows 16.1–16.9 are **keyless** (registry authoring + gating negatives +
 the code-enforced pre-flight refusals — no network is reachable from any
 of them); rows 16.10+ need a **real Anthropic API key** and spend real
@@ -1122,22 +1138,23 @@ chrome.storage.local.remove(['lens_jurisdictions']);
 
 ---
 
-## Identity & workspace (profiles + fresh-workspace reset)
+## Identity & workspace (profiles and archive reset)
 
-All keyless. Settings ▸ Signing (Local method selected) + Settings ▸
-Advanced ▸ Workspace.
+Use disposable data. Make a full backup before testing either reset.
+Settings → Signing controls the identity. Advanced → Archive data controls
+the shared archive.
 
 | # | Test | Pass criteria |
 |---|---|---|
 | IW.1 | Signing ▸ Identity → **New identity…** → label "Epistack" → Generate & switch | ✅ Active line shows **Epistack** + a fresh npub; profile row appears marked ACTIVE; "Active method" line shows the new npub |
 | IW.2 | With a pre-existing unlabeled key active, **Save current as profile…** → "Personal" | ✅ row appears; Active line switches from "unsaved identity" to **Personal**; the save button disappears |
-| IW.3 | **Use** on the other profile | ✅ active row swaps; status warns that existing records keep their old stamps and points at Start fresh workspace |
+| IW.3 | **Use** on the other profile | ✅ the active identity changes and existing records keep their attribution |
 | IW.4 | **Remove** on the ACTIVE profile's row | ✅ no Remove button is offered on the active row at all |
 | IW.5 | **Import nsec…** with a known nsec + label | ✅ imports, saves, switches; same npub as the key's origin |
 | IW.6 | Advanced ▸ **Download backup (JSON)** | ✅ file downloads; contains `identity_profiles` and content stores; does **not** contain `xray:llm:key` |
-| IW.7 | Advanced ▸ **Start fresh workspace…** → type `RESET` | ✅ backup auto-downloads first; entities/claims/links/assessments/findings/adjudications/platform accounts empty; side panel and portal show empty state after reload; saved identities + relays + flags + LLM key intact |
-| IW.8 | After IW.7, capture any page and publish | ✅ publishes under the new npub; portal (after refresh) attributes nothing to it from before the reset |
-| IW.9 | Portal header | ✅ input reads "View another archive…"; **Identity settings** button opens the Options page; pasted viewer npubs are gone after IW.7 (they're workspace content) |
+| IW.7 | Advanced → **Reset archive data…** → type `RESET` | ✅ the storage snapshot downloads first. It contains keys and omits IndexedDB. After reopening tabs the archive and entity keys are cleared, settings and saved identities remain. |
+| IW.8 | Capture a new source after reset and publish to a test relay | ✅ the new event has the active signer. Prior public events remain on the relay. |
+| IW.9 | Open My Archive and switch between local and external views | ✅ the view changes without changing the active signing profile |
 
 ---
 
@@ -1149,12 +1166,12 @@ and at least one entity tagged on Device A.
 
 | # | Test | Pass criteria |
 |---|---|---|
-| 6.1 | Open side panel → expand **🔒 Sync across devices** → "Generate new" or paste an existing nsec → Save identity | ✅ npub appears in the header; nsec reveal works |
-| 6.2 | Click **⬆ Push** | ✅ log shows "Pushed N, skipped 0, failed 0" |
-| 6.3 | Immediately click **⬇ Pull** | ✅ log shows "Added 0, updated 0, unchanged N" — the same-device idempotency check |
-| 6.4 | On Device B: copy the nsec from Device A's reveal → paste into Device B's side panel → Save → **⬇ Pull** | ✅ Device B's entity browser now lists the same entities as Device A |
-| 6.5 | On Device B: edit one entity's name → Push → on Device A: Pull | ✅ Device A's entry updates (last-write-wins on `updated`) |
-| 6.6 | Click **Clear remote** (NIP-09) | ✅ log shows N delete batches published; subsequent pull fetches 0 |
+| 6.1 | Choose the same disposable Local identity under Signing on A and B | ✅ verify the public identifier on both devices |
+| 6.2 | Push subject records from A to a test relay | ✅ new encrypted records use the `xray-subject-v2:` prefix |
+| 6.3 | Pull again on A | ✅ no duplicated subjects |
+| 6.4 | Pull on B | ✅ shared subject references match, without importing an entity secret |
+| 6.5 | Edit a subject on B, push and pull on A | ✅ verify the updated record and earlier aliases |
+| 6.6 | Check a legacy encrypted record alongside a new one | ✅ earlier signatures and archived key material remain intact |
 
 ---
 
@@ -1169,7 +1186,7 @@ and at least one entity tagged on Device A.
 | 7.3 | DevTools → Application → IndexedDB → `xray-archive` → `articles` | ✅ entry exists for the URL hash |
 | 7.3a | On an open capture with claims, click the 🗑 header button (S4) | ✅ the confirm names the article, counts prior versions, and states what is KEPT (claims/audits by count, published relay events, source bytes) — never a bare "are you sure" |
 | 7.3b | Confirm 7.3a's delete, then re-run 7.3 and re-capture the URL | ✅ the IndexedDB row is gone; claims still list in the reader for the URL; the fresh re-capture starts a NEW row with no prior versions |
-| 7.3c | Options → Advanced → "Clear all X-Ray storage" | ✅ the confirm says SETTINGS only and points at "Start fresh workspace" for content — after confirming, entities/claims/archives are intact, relays/signing key are gone |
+| 7.3c | Settings → Advanced → **Clear signing key and settings…** | ✅ confirm mentions the local signing key. The active key and preferences clear. Saved profiles and research remain. |
 
 ### Paywall fallback
 
@@ -1301,7 +1318,7 @@ dossier detail is CD.5's deliverable.)
 **2026-07-20: the fact layer (typed fields, Add-fact, fact conflicts,
 the kind-30067 fact sheet) is RETIRED — the old fact walks are gone.**
 What remains testable: the dossier (claims/identity/judgments), entity
-health, case scope, and kind-0 + mention-note publishing.
+health, case scope, subject records and the optional feed note.
 
 | # | Test | Pass criteria |
 |---|---|---|
@@ -1309,9 +1326,9 @@ health, case scope, and kind-0 + mention-note publishing.
 | 19.d | Portal dossier | ✅ identity (family/aliases/accounts), captured content rows, judgment distributions (never a score), and co-tagged relationships render; every judgment count routes to its own surface |
 | 19.f | Side panel footer → **Health** | ✅ the duplicate report lists suspect pairs with evidence; **Merge…** offers a keep-which choice and links the alias (dossiers re-unify — re-open the dossier and both families' claims aggregate); **Not duplicates** persists across rescans; **Unlink** undoes a merge |
 | 19.g | Case entity detail → **Case scope** | ✅ scope question / status / opened / closed save and re-render; the case export (JSON + Markdown) carries a "Case scope (author's framing)" block; the portal case view header shows the framing; each member chip has a **dossier →** link |
-| 19.i | **Flag OFF** (default): publish an article with tagged entities; watch the network panel / relay log | ✅ **no entity kind-0 or kind-1 mention note leaves the device** — the publish summary shows no corpus segment |
-| 19.j | Options → Entity corpus → ON (read the disclosure) → publish an article with tagged entities | ✅ each tagged entity's kind-0 emits (maintainer line + type + aliases — no biography lines) plus one kind-1 mention note per entity, entity-signed |
-| 19.k | Publish the same article again with nothing changed | ✅ no corpus events re-emit (the hash gate skips); rename the entity + publish → the kind-0 re-emits; portal dossier's **Republish profile** force-publishes the kind-0 |
+| 19.i | Publish a tagged source with Entity corpus off | ✅ subject descriptions use kind 30071 and the selected signer |
+| 19.j | Enable Entity corpus. Inspect the release sheet | ✅ check the enhanced subject descriptions and the unchecked feed-note option |
+| 19.k | Opt into the article note and confirm the article | ✅ check the author, source and subject reference. No legacy profile is written. |
 
 ---
 
@@ -1325,7 +1342,7 @@ the case in the portal ("My Archive" → the case row).
 |---|---|---|
 | 20.a | Tag a case on ~3 captured articles (no claims yet) → open it in the portal | ✅ the header shows **"Local corpus: N sources · 0 with claims · …"** (not "0 sources"); the Evidence block lists all N as rows, each with a **"no claims yet"** chip + an **Extract claims →** button |
 | 20.b | Click **Extract claims →** on a claimless row | ✅ the archived article opens in the reader (writable); marking a claim about the case and returning → the row flips to *processed* (no "no claims yet" chip) on the next case open |
-| 20.c | Case view → **Add sources…** | ✅ an inline picker lists archived articles NOT in the case; filter + check a few + **Add** tags them (canonical case id); an already-published one shows the **"won't carry the case until re-published"** hint; the case re-renders with the new rows |
+| 20.c | Case view → **Sources ▾ → Manage sources…** | ✅ an inline picker lists archived articles NOT in the case; filter + check a few + **Add** tags them (canonical case id); an already-published one shows the **"won't carry the case until re-published"** hint; the case re-renders with the new rows |
 | 20.d | A tag-member row → **✕ remove**; a row that is also claim-referenced | ✅ remove detaches the tag and the row drops; a claim-referenced row shows **"tagged + claimed"** (no remove — its claims keep it a member) |
 | 20.e | Side panel → the case entity → **Add archived articles** | ✅ the same picker in the side panel adds sources; the count updates |
 | 20.f | Case view **Case graph** block | ✅ an SVG with the case at center, member-article nodes, tagged/claimed entity nodes, dashed co-tag links between entities, and ⚠ contradiction edges where claims contradict; clicking an entity opens its dossier, an article opens the reader |
@@ -1342,14 +1359,13 @@ the case in the portal ("My Archive" → the case row).
 
 ## Phase 21 — Podcast transcript import (21.1–21.3)
 
-Import a transcript from the portal (library header **Import transcript…**
-or a case view's button beside "Add sources…"). Any transcript works — a
-Rootclaim debate transcript with `Speaker:` lines is ideal.
+Choose **Import transcript…** under **My Archive → Add ▾** or a case's
+**Sources ▾** menu. Use a short transcript with `Speaker:` lines.
 
 | # | Test | Pass criteria |
 |---|---|---|
 | 21.a | Paste a WebVTT transcript with `<v Name>` voices | ✅ the live preview reads **"Detected: WebVTT · N turns · M speakers — …"**; parser warnings (if any) show below |
-| 21.b | Library-header import, Title only (no Episode URL) → **Import** | ✅ the reader opens with a speaker-labeled body (**bold Speaker:** paragraphs); the URL field shows a `file:///imported/…` id and is editable; a hash line is present |
+| 21.b | My Archive → Add ▾ → Import transcript…, Title only (no Episode URL) → **Import** | ✅ the reader opens with a speaker-labeled body (**bold Speaker:** paragraphs); the URL field shows a `file:///imported/…` id and is editable; a hash line is present |
 | 21.c | Case-view import (paste `Speaker:` lines, Title, Import) | ✅ the case **re-renders with the new source immediately** (before you touch the reader tab) — it counts in the local corpus and appears in the graph |
 | 21.d | In the opened transcript, select a sentence inside a turn → **Add as claim** | ✅ "Who said it" is prefilled with **that turn's speaker** (resolve-or-create the person entity), not the host/byline |
 | 21.e | Fill the **Podcast IDs** (feed GUID, iTunes id) + Episode URL → **Publish** | ✅ the raw kind-30023 event carries `podcast_guid` + `i` `podcast:guid:…` (lowercased), `podcast_episode_guid` + `i` `podcast:item:guid:…` (case-preserved), `itunes_id` (string), `feed_url` as a second `r`, and `transcript_meta` `srt:N:M` |
@@ -1399,8 +1415,8 @@ run; a human (or a Chrome-driven agent) must click through them.
 | LT.8 | Media modal escape hatch — exclusivity guard | Paste any text into the transcript textarea, then click "Transcribe from source": the error "Attach a pasted transcript OR transcribe from source — not both in one save." appears and the modal stays open (no save, no job) |
 | LT.9 | Media modal escape hatch — non-https capture | On a capture whose `article.url` is not `https://` (an `http://` page, or a synthetic `file:///imported/...` transcript-import URL), click "Transcribe from source": the error "This capture has no https:// URL to fetch media from…" appears and no job starts |
 | LT.10 | Media modal — stale-intent regressions | Open the modal, leave the transcript empty, type an **invalid** Feed URL, click "Transcribe from source" (delegates to Save's own validation: the Feed-URL error appears, modal stays open). Fix the Feed URL and click the **plain Save** button (not Transcribe from source again): metadata saves and **no companion job starts**. Repeat, but instead of fixing the Feed URL alone, also paste a transcript before the plain Save: **no job starts**, and the pasted transcript **is** attached (not later overwritten by an unrequested job) — the intent flag is single-use, consumed at Save entry, so a validation bail can't leave it armed for an unrelated later Save |
-| LT.11 | Portal panel — flag gating | `localTranscription` off: the portal header's "🎙 Transcribe a URL" button is absent — **hidden**, not disabled. Turn the flag on, reload the portal tab: the button appears next to "Import transcript…" |
-| LT.12 | Portal panel — run | Click the button: the panel mounts below the header (a second click collapses it via the header toggle). A non-https or malformed URL keeps Transcribe disabled; a well-formed `https://` URL enables it. With the companion **not** running, click Transcribe: a clear failure message appears in the status line — no silent hang, no uncaught console exception. With the companion running against a real podcast-episode (or off-platform video) URL: the status line updates through the companion's progress stages, then reads "Transcribed via <provider>/locally · N turns · M speaker(s) · opened in the reader.", and a new reader tab opens with the diarized transcript. In a case context, the record is added to the case. Inspect the result: `article.platform === 'media'` and the header reads `**Media**: [<title>](<url>)`, not `**Podcast**:` |
+| LT.11 | Portal panel — flag gating | With `localTranscription` off, **Transcribe a URL…** is absent under **My Archive → Add ▾**. Enable the flag and reload to see it. |
+| LT.12 | Portal panel — run | Choose **Transcribe a URL…**. The panel opens below the header. A non-https or malformed URL keeps Transcribe disabled; a well-formed `https://` URL enables it. With the companion **not** running, click Transcribe: a clear failure message appears in the status line — no silent hang, no uncaught console exception. With the companion running against a real podcast-episode (or off-platform video) URL: the status line updates through the companion's progress stages, then reads "Transcribed via <provider>/locally · N turns · M speaker(s) · opened in the reader.", and a new reader tab opens with the diarized transcript. In a case context, the record is added to the case. Inspect the result: `article.platform === 'media'` and the header reads `**Media**: [<title>](<url>)`, not `**Podcast**:` |
 | LT.13 | Portal panel — close mid-job | Start a job, then click **Close** before it finishes. The panel unmounts immediately. When the job later completes: the transcript is still **saved** (and added to the case, if one was active) — but **no surprise reader tab opens** and the closed panel shows no further status updates. Re-open the panel (or switch to a sibling importer) afterward: no orphaned second instance, no duplicate job |
 | LT.14 | Old-companion refusal | With a pre-wave companion running (its `/health` carries no `generic_urls`), attempt a non-YouTube URL: refused **client-side**, naming `git pull` + `uv sync`, and **no POST** is made to the companion |
 
@@ -1408,15 +1424,15 @@ run; a human (or a Chrome-driven agent) must click through them.
 
 ## Book import (EPUB — Model B)
 
-Import an `.epub` from the portal Library header (**Import book…**). Any
+Import an `.epub` via **My Archive → Add ▾ → Import book…**. Any
 small EPUB with a handful of chapters works.
 
 | # | Test | Pass criteria |
 |---|---|---|
-| EP.a | Library-header **Import book…** → pick a small `.epub` | ✅ progress shows; on completion the portal gains **one record per chapter**, all tagged with a single **book entity** (a `thing`); each chapter has a synthetic `file:///imported/epub/…` URL |
+| EP.a | My Archive → Add ▾ → **Import book…** → pick a small `.epub` | ✅ progress shows; on completion the portal gains **one record per chapter**, all tagged with a single **book entity** (a `thing`); each chapter has a synthetic `file:///imported/epub/…` URL |
 | EP.b | Open a chapter in the reader | ✅ markdown body renders; **byline = author**, **publisher = book title**, **published_at = release date**; a hash line is present; inline images resolve from the archived figures |
 | EP.c | Open the book entity in the side panel | ✅ its description carries author · date · `ISBN …` (whichever the EPUB provided); the chapters group under it |
-| EP.d | Open a case's **Add sources…** picker (or side-panel **Add to case**) and select some book chapters | ✅ chapters appear as **individual article rows** (there is no book-level "add all"); selecting them tags each with the case (per-article membership) and the case re-renders. The picker caps display at 200 rows |
+| EP.d | Open a case's **Sources ▾ → Manage sources…** picker (or side-panel **Add to case**) and select some book chapters | ✅ chapters appear as **individual article rows** (there is no book-level "add all"); selecting them tags each with the case (per-article membership) and the case re-renders. The picker caps display at 200 rows |
 | EP.e | (If available) import an EPUB with a very large spine | ✅ the import is capped at **500 chapters** and the importer **discloses the truncation** rather than write-storming |
 
 ---
@@ -1455,18 +1471,19 @@ episode page works), then use the reader's **🎙 Media…** toolbar button.
 
 ---
 
-## Phase 24 — Durable, creator-bound entity identity (24.1–24.3)
+## Phase 24 — Subject references and signing in 0.9.0
 
-Requires a Local-mode primary identity (Options → Signing → Local).
+Use synthetic records and a disposable test relay. Review [signing and
+archive recovery](USER_GUIDE.md#22-signing-identity) first.
 
 | # | Test | Pass criteria |
 |---|---|---|
-| 24.a | Create a new entity (tag one in the reader) → sidepanel entity detail | ✅ the entity has a pubkey; its `local_keys` entry carries `metadata.derived: true` (inspect via Options backup or devtools) |
-| 24.b | **Keystore-loss drill**: note the entity's npub → devtools: `chrome.storage.local.remove('local_keys')` → reload → Options → **Restore entity keys** | ✅ status reports the entity restored; its npub is **identical** to the noted one |
-| 24.c | Publish the entity's profile (reader batch or portal dossier → publish) → inspect the raw kind-0 | ✅ carries `['p', <your pubkey>, '', 'creator']` AND a `delegation` tag (4 elements, NIP-26 form); the `about` opens with "An X-Ray subject record maintained by npub…" |
-| 24.d | Same publish → portal → refresh | ✅ a kind-30069 **Owned keys** row exists (labeled, N entities); the entity's row shows **✓ creator-bound** |
-| 24.e | Options → switch/create/import an identity | ✅ a confirm enumerates the rotation consequences (sync blobs, stamps, derived keys) BEFORE anything changes; cancel aborts cleanly |
-| 24.f | Republish entity batches twice without changes | ✅ the 30069 manifest is NOT republished the second time (fingerprint gate) |
+| 24.a | Create a subject before selecting a signer | ✅ tagging and drafting work |
+| 24.b | Open **Review public references** under Local signing | ✅ preview counts before applying any changes |
+| 24.c | Publish a newly tagged article | ✅ the selected identity signs the subject record and article |
+| 24.d | Inspect the relay log | ✅ no new entity-signed kind 0 or OwnedKeys manifest |
+| 24.e | Switch identities and review public references | ✅ earlier signed history and aliases remain intact |
+| 24.f | Repeat a completed reference repair | ✅ no additional change to already repaired records |
 
 ---
 
@@ -1483,7 +1500,7 @@ as slices land.
 | 25.c | Network → Follows → paste P's **npub** (+ a label) | ✅ entry renders with label + npub side by side; garbage input errors without adding |
 | 25.d | As P: publish an article + a claim + a verdict. As F: Feed → ↻ Refresh | ✅ P's group shows the article/claim/verdict rows newest-first, npub beside the label; the verdict arrives WITHOUT any second query (authors axis) |
 | 25.e | F: Unfollow P → Refresh | ✅ feed empties (or P's group gone); nothing else about the workspace changed |
-| 25.f | Settings ▸ Advanced ▸ Start fresh workspace (after export) | ✅ the follow list is cleared with the workspace (`follow_sets` is workspace content) |
+| 25.f | Settings ▸ Advanced ▸ Reset archive data… (after full backup) | ✅ the follow list is cleared with the workspace (`follow_sets` is workspace content) |
 | 25.g | F: Refresh → close the tab → reopen the Network page | ✅ the feed renders from cache immediately (no query); Refresh still pulls fresh |
 | 25.h | As P: publish something new. As F: Refresh | ✅ an "✨ N new since…" strip appears above the feed; a second Refresh with nothing new shows no strip |
 | 25.i | F: follow P WITHOUT a label → Refresh; then feed group header + Follows tab | ✅ P's kind-0 profile name shows with a "profile name"/"profile:" badge (their claim, not verified); npub still beside it |
@@ -1577,14 +1594,14 @@ Network required (real fetches). Use 2–3 easy-tier URLs from
 
 | # | Step | Expected |
 |---|---|---|
-| P28.a | Case view ▸ **Import URLs…** ▸ paste 2–3 URLs (mix a plain list with a markdown line) | ✅ "N URLs detected" previews the parsed count; markdown link syntax is parsed out |
+| P28.a | Case view ▸ Sources ▾ ▸ **Import URLs…** ▸ paste 2–3 URLs (mix a plain list with a markdown line) | ✅ "N URLs detected" previews the parsed count; markdown link syntax is parsed out |
 | P28.b | **Import** | ✅ one row per URL updates live: "✓ imported" with the page title replacing the URL; the summary line reports counts and "added to case"; the case reloads with the new sources as member rows |
 | P28.c | Re-run the same list | ✅ every row reads "✓ already archived" (no re-fetch); still tagged into the case (idempotent) |
 | P28.d | Include a paywalled journal landing page | ✅ imports with "✓ imported (thin — possible paywall/abstract)" — flagged, never silently dropped |
 | P28.e | Include a direct PDF URL | ✅ "↷ PDF — open via the reader" — skipped, not archived, batch continues |
 | P28.f | Include a dead URL (404) | ✅ "✗ failed HTTP 404" on that row; every other row imports; the batch never aborts |
 | P28.g | Open an imported row in the reader | ✅ renders like a normal capture (title/byline/body); Load archive banner logic behaves; the record publishes with the standard 30023 path |
-| P28.h | Portal header ▸ **Import URLs…** (library mount, no case) | ✅ same flow without the case tagging; summary omits "added to case" |
+| P28.h | My Archive ▸ Add ▾ ▸ **Import URLs…** (library mount, no case) | ✅ same flow without the case tagging; summary omits "added to case" |
 | P28.i | Import URLs panel with `llmAssist` OFF / on-but-keyless / on+key | ✅ the suggest checkbox is absent / disabled with an Options hint / enabled |
 | P28.j | Check the analyze box ▸ Import 2 NEW URLs | ✅ a spend-confirm names the call count and says already-archived rows are skipped; rows gain "✨ analyzed — Suggest in the reader is instant"; the summary reports "N pages analyzed" |
 | P28.k | Open an analyzed page in the reader ▸ **✨ Suggest…** | ✅ the modal opens with NO new Anthropic call (DevTools Network quiet — the import's cached extract serves it); Accept routes through the normal model firewalls with `llm:<model>` provenance |
@@ -1599,7 +1616,7 @@ Network required (real fetches). Use 2–3 easy-tier URLs from
 
 ## Post-28 — Pre-analyze, corpus passes, entity pages (2026-07-20)
 
-Needs a case-bound workspace with a few captured members, `caseSynthesis`
+Needs a case in the unified archive with a few captured members, `caseSynthesis`
 + `llmAssist` + a key. These walks exercise the workflow wave: the map
 cache, the corpus-level analyses, and the entity page.
 

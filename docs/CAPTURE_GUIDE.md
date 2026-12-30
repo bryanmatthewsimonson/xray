@@ -1,10 +1,15 @@
 # Capture Guide
 
-X-Ray captures articles and social-media posts as NOSTR events. It works
-automatically on most websites, but the "hard-tier" platforms (Facebook,
-Instagram, TikTok) need a little help from you to get a good capture.
+Open the specific post, article or recording and let it finish loading.
+Use the toolbar button, context menu or capture shortcut. Check the result
+in Reader before marking claims. **Saving a capture and publishing signed
+events are separate steps.** Check [data sharing](USER_GUIDE.md#24-models-and-data-sharing)
+and [Blossom settings](USER_GUIDE.md#archive-media-on-blossom) first.
+With the relevant options enabled, opening a capture can send text for
+classification or upload small assets before you publish.
 
-This guide covers:
+Start with the [first investigation](USER_GUIDE.md#your-first-investigation)
+for setup. Use the recipes below when a site needs extra steps.
 
 - [Instagram](#instagram)
 - [Facebook](#facebook)
@@ -195,28 +200,15 @@ These "just work" without special handling:
 - **YouTube** (`youtube.com/watch?v=<id>`) — transcript included when
   available, language selection for origin + user language, per-cue
   clickable timestamps that link back into the video.
-  - **Transcribe locally** (optional, flag `localTranscription` +
-    the `companion/transcriber/` service) — **not YouTube-specific.**
-    Trigger it three ways: right-click **any https page** → "Capture &
-    transcribe locally with X-Ray"; the reader's 🎙 Transcribe button
-    on any capture where X-Ray found a media signal (embedded player,
-    declared podcast/video, or capture-time hints); or the portal's
-    "Transcribe a URL" panel, for a URL you haven't captured at all.
-    All three run yt-dlp + WhisperX + speaker diarization on your own
-    machine and make the speaker-labeled, timestamped transcript the
-    capture body. Claims marked on it carry the media URL plus
-    start–end offsets (`t=start,end` on a YouTube anchor, `#t=<s>` on
-    everything else). Long jobs take minutes — the reader (or portal
-    panel) shows progress, survives tab closes/restarts, and resumes
-    the same job. **Anti-bot sites** may refuse the companion's
-    unauthenticated download the same way they'd refuse a logged-out
-    browser — point the companion's `TRANSCRIBER_COOKIES_FILE` (scoped
-    to specific hosts via `TRANSCRIBER_COOKIES_HOSTS`) at an exported
-    cookie jar. Setup: `companion/transcriber/README.md`. After
-    transcription, **🗣 Speakers…** binds each detected voice to a
-    person entity (pick the same person for two labels when
-    diarization split one voice) — that binding is the claim
-    provenance for everything they said, and it publishes with the
+  - **When captions are missing**, open **Transcribe ▾** in Reader.
+    YouTube usually needs the companion to download the recording. Choose
+    local processing or a cloud provider. For direct public audio and
+    video files, AssemblyAI and Deepgram can fetch the URL themselves.
+    Check [transcription setup and disclosures](USER_GUIDE.md#27-transcription)
+    before choosing a route. For restricted downloads see the
+    [companion's host-scoped cookie settings](../companion/transcriber/README.md).
+    Follow the job in Reader, then use **Speakers…** to bind each voice
+    to a person. Review these names and the timestamps before publishing the
     capture.
   - **To capture comments, scroll down to the comments first.** YouTube
     loads comments lazily — they don't exist on the page until you
@@ -333,9 +325,8 @@ Notes on the attach:
 When the transcript is all you have, import it as a standalone record
 from the portal ("My Archive"):
 
-- **Library header** — the `Import transcript…` button.
-- **A case view** — beside `Add sources…`; importing here drops the
-  record straight into that case, and the case re-renders immediately.
+- **My Archive → Add ▾ → Import transcript…** opens the standalone form.
+- **Case → Sources ▾ → Import transcript…** adds the result to the open case.
 
 Paste or upload, watch the same `Detected: …` preview, fill **Title**
 (required) and any metadata, and **Import** — X-Ray archives the
@@ -434,9 +425,8 @@ apply to the standalone portal import:
 
 ## Books (EPUB import)
 
-A whole book can come in as a corpus of its own. From the portal ("My
-Archive"), the Library header's **Import book…** button takes an
-**`.epub`** file and turns it into **one capture per chapter**, all
+A whole book can come in as a corpus of its own. **My Archive → Add ▾
+→ Import book…** takes an **`.epub`** file and turns it into **one capture per chapter**, all
 grouped under a single **book entity** (a `thing`) so the chapters hang
 together and can later join a case.
 
@@ -468,8 +458,8 @@ single book-level "add all chapters".
 
 When you already have a *list* of sources — a research worksheet, a
 bibliography, a set of links — you don't have to open and capture each
-one by hand. From the portal, **Import URLs…** (in the Library header, or
-on a case view) batch-captures a pasted list:
+one by hand. Choose **Import URLs…** under **My Archive → Add ▾** or the
+case's **Sources ▾** menu. Paste your list and review the results.
 
 - **Paste plain URLs or a whole markdown worksheet** — X-Ray parses the
   links out either way.

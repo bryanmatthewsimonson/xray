@@ -36,6 +36,7 @@ the entry's heading anchor in its monthly file.
 
 ## 2026-12
 
+- **2026-12-30** — [One X-Ray mark and a guide for the current archive](journal/2026-12.md#2026-12-30--one-x-ray-mark-and-a-guide-for-the-current-archive) · docs, branding, options, verification
 - **2026-12-30** — [Preserve archive history when retiring entity signing](journal/2026-12.md#2026-12-30--preserve-archive-history-when-retiring-entity-signing) · identity, archive, recovery, publishing
 - **2026-12-30** — [Separate relay checks from client observations](journal/2026-12.md#2026-12-30--separate-relay-checks-from-client-observations) · ubiquity, workflows, interoperability
 - **2026-12-30** — [Give signed findings a right of reply](journal/2026-12.md#2026-12-30--give-signed-findings-a-right-of-reply) · ubiquity, governance, publishing, audits
@@ -219,7 +220,7 @@ the entry's heading anchor in its monthly file.
 - **2026-07-18** — [Delete works from a read-only archive open (read-only ≠ un-deletable)](journal/2026-07.md#2026-07-18--delete-works-from-a-read-only-archive-open-read-only--un-deletable) · bug
 - **2026-07-18** — [Case-brief appendix metadata: outlet/date-annotated sources + a People/Organizations index](journal/2026-07.md#2026-07-18--case-brief-appendix-metadata-outletdate-annotated-sources--a-peopleorganizations-index) · design
 - **2026-07-18** — [Case brief: numbered citations + a Sources list (readability at 100+ members)](journal/2026-07.md#2026-07-18--case-brief-numbered-citations--a-sources-list-readability-at-100-members) · design
-- **2026-07-18** — ["Open a PDF by URL" — a reader entry surface for the ?pdf=<url> path](journal/2026-07.md#2026-07-18--open-a-pdf-by-url--a-reader-entry-surface-for-the-pdfurl-path) · design
+- **2026-07-18** — ["Open a PDF by URL" — a reader entry surface for the `?pdf=<url>` path](journal/2026-07.md#2026-07-18--open-a-pdf-by-url--a-reader-entry-surface-for-the-pdfurl-path) · design
 - **2026-07-18** — [Corpus reduce lost to a service-worker teardown ("no response") — SW keepalive](journal/2026-07.md#2026-07-18--corpus-reduce-lost-to-a-service-worker-teardown-no-response--sw-keepalive) · bug, external
 - **2026-07-18** — [Corpus reduce truncated on the breadth brief ("hit its output limit")](journal/2026-07.md#2026-07-18--corpus-reduce-truncated-on-the-breadth-brief-hit-its-output-limit) · bug, design
 - **2026-07-18** — [A background re-render KILLED the running corpus analysis (token-scoped render guard)](journal/2026-07.md#2026-07-18--a-background-re-render-killed-the-running-corpus-analysis-token-scoped-render-guard) · bug, pattern

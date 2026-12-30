@@ -154,7 +154,7 @@ function paint() {
     if (state.mode === 'list') {
         const scoped = decorateUnlocated(filterByRing(state.allItems));
         root.innerHTML = '<div class="xr-ov-head">'
-            + '<span class="xr-ov-title">🩻 X-Ray Page Context</span>'
+            + '<span class="xr-ov-title xr-brand">X-Ray Page Context</span>'
             + '<div class="xr-ov-head-actions">'
             + '<button type="button" class="xr-ov-btn" data-xr-ov-action="open-reader">Open in Reader</button>'
             + '<button type="button" class="xr-ov-btn xr-ov-btn--quiet" data-xr-ov-action="close" aria-label="Close">✕</button>'
@@ -167,7 +167,7 @@ function paint() {
     // Default: `cards` mode (clicked highlight / gutter marker / YouTube tick / auto-pop)
     const scoped = decorateUnlocated(filterByRing(state.items));
     root.innerHTML = '<div class="xr-ov-head">'
-        + '<span class="xr-ov-title">🩻 X-Ray</span>'
+        + '<span class="xr-ov-title xr-brand">X-Ray</span>'
         + '<div class="xr-ov-head-actions">'
         + '<button type="button" class="xr-ov-btn" data-xr-ov-action="show-all">Full context</button>'
         + '<button type="button" class="xr-ov-btn xr-ov-btn--quiet" data-xr-ov-action="close" aria-label="Close">✕</button>'

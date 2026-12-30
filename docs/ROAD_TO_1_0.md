@@ -1,8 +1,11 @@
 # Road to 1.0 — readiness punch list
 
+> **Historical readiness audit.** See [current status](STATUS.md) before
+> taking on a finding. [Signing in 0.9.0](USER_GUIDE.md#22-signing-identity) supersedes the entity-key model.
+
 **Status:** working plan, hand-maintained. **Date:** 2026-08-09.
 
-> **OPEN BLOCKER added 2026-08-11, not in the original audit:**
+> **Former blocker added 2026-08-11, not in the original audit:**
 > **NIP-07 silently breaks case-bound entity identity.** Entity key
 > derivation needs the primary *private* key, which NIP-07 never
 > exposes, so `entity-model.js:313` silently falls back to a random,

@@ -14,11 +14,13 @@ modules still carry userscript-era idioms (see Conventions).
 
 ## Commands
 
+Use Node.js 22 or later.
+
 ```sh
-npm install            # required first — a fresh clone has no node_modules
+npm ci                 # required first — a fresh clone has no node_modules
 npm run build          # esbuild → dist/*.bundle.js (+ .map). No transpile step.
 npm run watch          # incremental rebuild
-npm test               # node --test tests/*.test.mjs  (~3000 tests, must be green)
+npm test               # node --test tests/*.test.mjs  (must be green)
 npm run smoke          # browser smoke: loads the built extension in headless Chromium
                        #   (needs `npx playwright install chromium` once); CI runs it too
 npm run smoke:setup    # first install, Reader privacy and public/custom profiles
@@ -35,7 +37,7 @@ npm run clean          # rm -rf dist
 
 - **Run a single test file:** `node --test tests/youtube-comments.test.mjs`
 - **Tests fail with `ERR_MODULE_NOT_FOUND` (`@mozilla/readability`, etc.)
-  if you skipped `npm install`** — that's the #1 false alarm in a fresh
+  if you skipped `npm ci`** — that's the #1 false alarm in a fresh
   container, not a real regression.
 - Tests are `node --test` over `.mjs` files importing the ES modules in
   `src/` directly. `fake-indexeddb` backs the archive-cache tests; there
@@ -50,21 +52,21 @@ npm run clean          # rm -rf dist
 
 ## Build model (esbuild → dist/)
 
-`esbuild.config.mjs` produces ten bundles from entry points. The manifest
-and HTML shells reference `dist/*.bundle.js`; **`src/` is never loaded
-directly except the two MAIN-world page scripts.** Entry points:
+[esbuild.config.mjs](esbuild.config.mjs) produces twelve bundles.
+HTML and CSS, including [shared branding](src/shared/brand.css), load
+directly from the extension package. Use `npm run icons` to regenerate
+the toolbar and page artwork from `icons/source.svg`.
 
 - `src/content/index.js` → `content.bundle.js` (IIFE, isolated world, every tab)
 - `src/background/index.js` → `background.bundle.js` (**ESM** service worker, `conditions: ['worker','browser']`)
-- `src/options|sidepanel|reader|portal|network/index.js` → matching IIFE bundles (loaded by their HTML shells)
+- `src/options|sidepanel|reader|portal|network|library|overlay/index.js` → matching IIFE bundles (loaded by their HTML shells)
 - `src/page/api-interceptor.js` → `api-interceptor.bundle.js` (IIFE; runs in the page MAIN world — **no shared imports allowed**, the file's IIFE is the whole module)
 - `src/reader/pdf-engine.js` → `pdf-engine.bundle.js` (ESM) and `src/reader/pdf-worker-entry.js` → `pdf.worker.bundle.js` (IIFE) — the pdf.js text/figure extractor and its worker; the build also copies pdf.js runtime assets (cmaps / standard fonts / wasm) into `dist/`
 
 `src/page/nip07-bridge.js` is loaded **unbundled** straight from `src/` as a
 MAIN-world content script (and is a `web_accessible_resource`). There is no
-popup surface and no in-page FAB/panel — the toolbar click (and the
-`Ctrl/Cmd+Shift+X` command and the right-click menu) **captures the page and
-opens it in the reader** via the `xray:capture` message.
+popup. The toolbar button, capture shortcut and context menu open Reader.
+The optional in-page context card uses a separate extension frame.
 
 ## Architecture (the big picture)
 
@@ -86,14 +88,13 @@ the single most important thing here.
    notifications, YouTube transcript fetch, and screenshot capture. MV3
    SWs sleep/wake, so startup re-reads the debug pref and re-attaches a
    `chrome.storage.onChanged` listener every wake.
-3. **Extension pages** (`src/options/`, `src/reader/`, `src/sidepanel/`,
-   `src/portal/`, `src/network/`) — options is the single settings hub
-   (Relays / Signing / Advanced); reader renders the captured
-   article + publish flow; sidepanel is the entity browser + per-entity
-   dossier; portal is the full-tab "My Archive" page (Phase 12) — a
-   read-mostly view of everything published, reconciled against relays,
-   with per-case dashboards; network is the flag-gated "truth-seeker"
-   client (Phase 25) — Feed / Queue / Follows over the people you follow.
+3. **Extension pages** under `src/` include `options` (Settings),
+   `reader` (review and publishing), `sidepanel` (entities and dossiers),
+   `portal` (My Archive, cases, retrieval, reconciliation and recovery),
+   `library` (reading, comparisons, investigations and projects),
+   `network` (Feed, Queue and Follows) and `overlay` (passage or video
+   context and notes). Check [the flag table](docs/USER_GUIDE.md#25-feature-flags)
+   for availability and defaults.
 4. **MAIN world page scripts** (`src/page/`) — `nip07-bridge.js` exposes
    `window.nostr` to the extension via tagged `postMessage` envelopes;
    `api-interceptor.js` hooks `fetch`/XHR on FB/IG/YouTube to capture
@@ -121,14 +122,13 @@ Every single-call LLM pass is a **job** on `xray:llm:job:*`
 under the job id before any response hop, the page long-polls and acks
 only once it holds the result — persisted, or shown on a visible review
 surface; a held-open message dies at MV3's 5-minute request kill and
-takes the paid result with it — JOURNAL 2026-09-05). The pass table in
-`background/llm-jobs.js` is the allowlist: corpus map / reduce, entity
-page, hypothesis edges, claim links, the forensic corpus pass, the entity
-audit, and the reader's Quick audit (`audit-run`, formerly
-`xray:audit:run`). The job ops answer extension pages only, and the
-worker refuses a request-scoped pass whose scope key does not end in its
-request's hash. A new LLM pass is a pass-table line plus its caller;
-`tests/llm-jobs.test.mjs` names the four per-unit passes still held open.
+takes the paid result with it — JOURNAL 2026-09-05). The allowlist
+in `shared/llm-jobs.js` and dispatch in `background/llm-jobs.js` cover
+corpus map and reduce, entity page, hypothesis edges, claim links,
+forensic corpus, entity audit, Quick audit, retrieval answers, quotes,
+questions, and facts and definitions. Operations answer extension pages
+only. Request-scoped passes bind the scope key to the request hash.
+See `tests/llm-jobs.test.mjs` before changing dispatch or persistence.
 
 ### Shared layer (`src/shared/`)
 
@@ -154,8 +154,9 @@ namespace object (`export const Storage = …`, `export const Signer = …`).
   2026-09-24):** every incremental `local_keys` write goes
   through `local-key-manager.js` — a locked read-modify-write of fresh
   storage that aborts on a failed read; `save()` is gone and `upsertKeys` is the
-  only path that overwrites an occupied name, the three wholesale
-  writers (backup restore, workspace reset/removal) replace or clear
+  only incremental path that overwrites an occupied name. Wholesale
+  writers (backup and Vault restore, archive reset, legacy consolidation
+  and removal) replace or clear
   `local_keys` directly but take the same lock via `withKeyStoreLock`. That lock is the Web Lock `xray.local_keys`, a
   cross-page primitive deliberately outside the `xray:*` bus; it refuses
   to run outside an extension origin, and content scripts hold no
@@ -164,7 +165,7 @@ namespace object (`export const Storage = …`, `export const Signer = …`).
   `entity-model.js`, a locked read-modify-write of a fresh STRICT read
   under the Web Lock `xray.entities` (a failed read writes nothing);
   the wholesale writers (backup restore and merge, archive reset, legacy
-  workspace consolidation/removal) write or clear `entities` directly
+  workspace consolidation/removal and Vault restore) write or clear `entities` directly
   under `withEntityStoreLock`. Restore, reset, and legacy consolidation
   nest the registry lock inside the keystore lock (never the reverse);
   backup merge takes only the registry lock (it never merges
@@ -187,9 +188,12 @@ namespace object (`export const Storage = …`, `export const Signer = …`).
   unit-tested against the BIP-340 vectors. Don't hand-roll alternatives.
 - **`event-builder.js`** — builds the NOSTR events (NIP-23 `30023` — now
   carrying the canonical-article-hash `x` tag, Phase 13.4 — claims
-  `30040`, comments `30041`, entity profiles `0`, entity↔article
+  `30040`, comments `30041`, selected-signer subject records `30071`,
+  historical entity profiles `0`, entity↔article
   relationships `32125`, platform accounts `32126`, relay lists `10002`,
-  entity-sync `30078`) and the archive-reader inverses. Evidence kind
+  entity sync and Cloud Vault `30078`) and the archive-reader inverses.
+  `atom-builders.js` covers questions `30072` and attributed quotes
+  `30073`. [The draft](docs/NIP_DRAFT.md) describes media and sync tags. Evidence kind
   `30043` is retired (Phase 11); assessments `30054`, cross-claim
   relationships `30055`, and their kind-`1985` label mirrors are built in
   `metadata/builders.js`; the epistemic-audit family `30056`–`30061` in
@@ -214,6 +218,11 @@ namespace object (`export const Storage = …`, `export const Signer = …`).
   **Wire-format changes in any of these have compatibility
   consequences for anyone consuming X-Ray events — call them out
   explicitly.**
+- **Research and recovery.** `shared/rag/` indexes local records. Vector
+  providers and optional reranking can receive unpublished passages.
+  `shared/vault-sync.js` handles encrypted personal sync. Public transfer
+  in `portal/relay-sync-view.js` and automatic asset archiving in
+  `reader/blossom-flow.js` have separate disclosures and controls.
 - **`content-detector.js` / `content-extractor.js`** — URL+DOM platform
   detection; Readability + Turndown → Markdown.
 - **`platforms/`** — per-site handlers (`index.js` dispatches). They run in
@@ -238,7 +247,7 @@ namespace object (`export const Storage = …`, `export const Signer = …`).
   `truth-publish.js` (publish selection), `adjudicate-modal.js` /
   `integrity-modal.js` (reader authoring UI). Publishing is gated behind
   `truthAdjudicationPublishing` (default off).
-- **Moral lens (Phase 16)** — `lens-taxonomy.js` (jurisdiction types,
+- **Moral lens (Phase 16, parked, no Settings control)** — `lens-taxonomy.js` (jurisdiction types,
   the four lens assertion types, dispositions, admissibility),
   `jurisdiction-model.js` (the local jurisdiction registry — key
   `lens_jurisdictions`; zero built-ins), `lens-schemas.js` (the §7
@@ -266,29 +275,19 @@ namespace object (`export const Storage = …`, `export const Signer = …`).
 
 ## Companion service (`companion/transcriber/`)
 
-A **separate local Python service** (uv-managed, FastAPI; yt-dlp →
-WhisperX → pyannote diarization on 127.0.0.1:8756; optional cloud
-engines — AssemblyAI/Deepgram, chosen per job from the extension's
-Settings/engine picker with keys in extension storage riding each
-request memory-only, or via `TRANSCRIBER_PROVIDER`/env keys as
-server-side defaults; audio-leaves-machine disclosure in its README)
-behind the "Transcribe" YouTube capture path. It is NOT part of the
-extension build or zip (`package.json` `webExt.ignoreFiles` excludes
-it; CI's `node --check`/tests never touch it). Setup + API contract:
-`companion/transcriber/README.md`. The extension must behave exactly
-as before whenever the service is absent — that degradation is a
-tested contract, not an aspiration.
+The optional [Python companion](companion/transcriber/README.md)
+starts on demand through native messaging or runs as a manual HTTP
+server on `127.0.0.1:8756`. For public HTTPS media, yt-dlp and ffmpeg
+prepare audio for local WhisperX and pyannote or upload it to AssemblyAI
+or Deepgram. A separate prepare/authorize/upload workflow archives
+media on Blossom. The extension signs the upload authorization. The
+service stays outside the extension ZIP. Run its Python tests separately.
 
-Since DC.1 (`docs/DIRECT_CLOUD_TRANSCRIBE_KICKOFF.md`) that sentence
-carries TWO meanings, and both hold. The old one: with no companion and
-no direct flag, every transcription surface degrades exactly as before.
-The new one: with the default-off `directCloudTranscription` flag on,
-`shared/direct-transcribe.js` transcribes with **no companion at all** —
-the service worker hands AssemblyAI the media URL and they fetch the
-audio themselves. That module is a SIBLING of `transcriber-client.js`,
-never an extension of it: it imports only the credential key NAME, since
-`companionFetch` attaches the companion's shared token to every request.
-Its provider origin is a pinned https literal (guard:
+With `directCloudTranscription` enabled, the extension can instead give a
+direct public media URL to AssemblyAI or Deepgram to fetch. Keep direct
+clients separate from `transcriber-client.js` because `companionFetch`
+attaches the companion's shared token. For the AssemblyAI client,
+the provider origin is a pinned https literal (guard:
 `tests/provider-host-pin.test.mjs`), and its result normalizer
 (`shared/provider-normalize.js`) is a JS twin of the companion's
 `providers/normalize.py` held in parity by a fixture BOTH suites read
@@ -567,10 +566,10 @@ without the other is the design's named long-term risk.
   lenses. **Consult it before starting 1.0 work** — it carries the
   `file:line` evidence and says which track a change belongs to. Kills
   need maintainer ratification (Art. 11) before anything is removed.
-- **`docs/STATUS.md`** — the one-page status (hand-maintained until
-  RESET_PLAN R6 generates it): the 1.0 blockers with their evidence,
-  every default-off flag with its check date and last casework
-  evidence, the parked shelf, and the open-PR cap.
+- [Documentation index](docs/README.md) and [current status](docs/STATUS.md)
+  connect workflows, readiness issues, cleanup and verification evidence.
+  The [September snapshot](docs/STATUS-2026-09-26.md) retains the original
+  blocker and flag reviews.
 - **`docs/JOURNAL.md`** — the GENERATED index (newest first) of the
   engineering journal: bugs, design decisions, and external-platform
   changes. The entries live in **`docs/journal/YYYY-MM.md`**, one file

@@ -1,17 +1,24 @@
 # X-Ray — Migration Roadmap (v4.2 parity)
 
-X-Ray is a Chrome/Firefox MV3 WebExtension port of the
-`nostr-article-capture` userscript. The original port started from
-userscript **v1.8.0**; the userscript has since been rewritten twice
-and is now at **v4.2.0**. This document is the single source of truth
-for what has landed in the extension and what remains — organized by
-the phase structure laid out in [issue #20](https://github.com/bryanmatthewsimonson/xray/issues/20).
+## Current work
 
-Related docs:
+The original project ported the NOSTR article capture userscript to
+Chrome and Firefox. For the current implementation, open work and verification
+gaps, see [Status](STATUS.md). See the [user guide](USER_GUIDE.md) for
+controls and the [changelog](../CHANGELOG.md#unreleased) for release scope.
 
-- [`docs/JOURNAL.md`](JOURNAL.md) — chronological log of bugs,
-  design decisions, and external platform changes. Worth a read
-  when a capture target breaks or a design choice needs context.
+Since the migration phases below, the extension has moved to a single
+archive, subject records signed by the selected identity, two-way public relay sync and
+encrypted Cloud Vault recovery. New research tools include the separate
+Research Library, claim dependencies, quoted evidence, questions,
+retrieval and case briefs. Additional services cover transcription,
+Blossom media, classification, model choice and in-page context.
+
+## Migration history
+
+The phase descriptions, completion flags and walk notes below record
+decisions at the time of the port. The [journal](JOURNAL.md) traces later
+changes. The [walk ledger](SMOKE_TEST.md#walk-ledger) records actual runs.
 
 Per-phase GitHub issues are the working trackers:
 
@@ -34,6 +41,8 @@ scope for a given phase*.
 ---
 
 ## Status snapshot
+
+Historical phase register through August 2026.
 
 ```
 Phase 0  ████████████████████  complete
@@ -217,34 +226,12 @@ TxAny    ████████████████████  CODE-COMP
                                 LT.1–LT.14)
 ```
 
-Parity with the v4.2 userscript is long reached; the project now ships
-claims, assessments, the "My Archive" portal, epistemic audits, forensic
-findings, opt-in LLM assist, truth adjudication, the moral lens, entity
-dossiers, the case workspace with corpus synthesis, durable creator-bound
-entity identity, the Network client, and capture / intake automation.
-**v0.7.0 was tagged 2026-07-16** — the first GitHub Release since v0.5.1
-(v0.6.0 was tagged but never cut as a Release), covering Phases 15.6–24.3.
-Phases 25–28 have since merged, followed by the post-28 workflow wave
-(corpus-level audits, the fact-layer retirement, Entity Pages — see the
-snapshot above). The **case-bound workspaces** track
-(`docs/CASE_BOUND_WORKSPACES_KICKOFF.md`, its own 28.x numbering) is
-COMPLETE as of 2026-07-20 (PRs #223–#231): one workspace per corpus,
-fail-closed namespace isolation, and cross-workspace visibility only
-through the deliberate read-only graph. The **FLF Epistack entry has
-been submitted** (deadline was 2026-07-19; docs/EPISTACK_ENTRY.md); the
-tool continues to be tailored maintainer-driven from real casework. The
-**Transcribe Anywhere** wave (`docs/TRANSCRIBE_ANYWHERE_KICKOFF.md`) is
-CODE-COMPLETE as of 2026-08-15 — the local-transcription companion and
-its extension surfaces now work on any public https media URL, not
-only YouTube — with its §5 acceptance walks still outstanding (tracked
-in `docs/SMOKE_TEST.md`'s §Local transcription, rows LT.1–LT.14). The
-0.8.0 release smoke walk passed 2026-07-20, and the Phase 11–15
-section walks were completed with it. **The Phase 16 and 19 section
-walks are also complete** (maintainer,
-2026-08-02 correction — the walks were run well before this date but
-never recorded, so this file carried "pending" long after the fact). No
-section walk is outstanding, aside from the Transcribe Anywhere wave
-noted above (code-complete, its own walks not yet run).
+The v4.2 parity milestone preceded v0.8.0. The case-bound workspaces
+implemented in July (#223–231) were subsequently retired in #488.
+[Consolidate legacy data](USER_GUIDE.md#26-backups) before deleting any
+old copies. For media, the [three transcription routes](USER_GUIDE.md#27-transcription)
+now include direct cloud processing alongside companion jobs. The moral
+lens is parked. Earlier phase descriptions retain the original terminology.
 
 ---
 

@@ -440,7 +440,7 @@ async function onIdentityAction(btn) {
         if (act === 'use') {
             if (!confirm(ROTATION_WARNING)) return;
             const profile = await IdentityProfiles.activate(pubkey);
-            flash(status, `Switched to "${profile.label}". New captures publish under this identity; existing records keep their old stamps — use Start fresh workspace (Advanced) for a clean slate.`);
+            flash(status, `Switched to "${profile.label}". New captures publish under this identity. The local archive is shared across profiles.`);
         } else if (act === 'rename') {
             // Label-only: bindings (workspaces, derived entity keys,
             // publish stamps) all key on the PUBKEY, so a relabel is
@@ -1716,12 +1716,11 @@ async function clearAll() {
     // — but those keys (publications/people/organizations/
     // keypair_registry) are the LEGACY userscript stores; the modern
     // workspace (entities, local_keys, claims, the archives) lives
-    // elsewhere and is untouched here. That is what "Start fresh
-    // workspace" (above, Advanced) is for — say so.
+    // elsewhere and is untouched here. Reset archive data is separate.
     if (!confirm('Erase X-Ray SETTINGS: relays, preferences, the local signing key, '
-        + 'the LLM API key, feature flags, and legacy userscript-era stores. '
-        + 'Your workspace CONTENT (entities, claims, captured articles, archives) is NOT touched — '
-        + 'use "Start fresh workspace" for that. This cannot be undone. Continue?')) return;
+        + 'provider keys, companion token, feature flags, and legacy stores. '
+        + 'Saved identity profiles and archive content remain. '
+        + 'Reset archive data is separate. This cannot be undone. Continue?')) return;
     await storageClearExtension();
     // Reset experimental flags too — otherwise a wipe leaves the
     // public judgment-publishing path enabled.

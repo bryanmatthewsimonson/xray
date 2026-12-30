@@ -33,7 +33,7 @@ function paintOverlayFocus() {
     const f = state.focus;
     if (!f) { box.hidden = true; box.innerHTML = ''; return; }
     box.innerHTML = '<div class="xr-ov-focus-head">'
-        + `<strong style="font-size:12px" title="${escOverlay(f.url)}">🩻 X-Ray context for this page</strong>`
+        + `<strong class="xr-brand" style="font-size:12px" title="${escOverlay(f.url)}">X-Ray context for this page</strong>`
         + '<button type="button" class="xr-side__ghost-btn" data-xr-ov-action="dismiss-focus">Dismiss</button>'
         + '</div>'
         + '<div style="padding:8px 10px;display:flex;flex-direction:column;gap:8px">'
