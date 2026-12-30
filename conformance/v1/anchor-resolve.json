@@ -1,0 +1,101 @@
+{
+  "version": 1,
+  "operation": "resolveAnchor",
+  "cases": [
+    {
+      "id": "anchor.unique",
+      "args": ["Before the vote, the chair spoke.",[{"type":"TextQuoteSelector","exact":"the chair"}]],
+      "expected": {"range":{"start":17,"end":26},"confidence":0.9,"method":"exact-unique","timeRange":null,"page":null}
+    },
+    {
+      "id": "anchor.context",
+      "args": ["In May we voted yes. In June we voted no.",[{"type":"TextQuoteSelector","exact":"we voted","prefix":"In June ","suffix":" no."}]],
+      "expected": {"range":{"start":29,"end":37},"confidence":1,"method":"quote-context","timeRange":null,"page":null}
+    },
+    {
+      "id": "anchor.ambiguous",
+      "args": ["In May we voted yes. In June we voted no.",[{"type":"TextQuoteSelector","exact":"we voted"}]],
+      "expected": {"range":null,"confidence":0,"method":"none","reason":"ambiguous","timeRange":null,"page":null}
+    },
+    {
+      "id": "anchor.partial-context",
+      "args": ["In May we voted yes. In June we voted no.",[{"type":"TextQuoteSelector","exact":"we voted","prefix":"In May ","suffix":" never"}]],
+      "expected": {"range":{"start":7,"end":15},"confidence":0.95,"method":"quote-prefix","timeRange":null,"page":null}
+    },
+    {
+      "id": "anchor.case",
+      "args": ["The BOARD voted.",[{"type":"TextQuoteSelector","exact":"board"}]],
+      "expected": {"range":{"start":4,"end":9},"confidence":0.88,"method":"exact-ci-unique","timeRange":null,"page":null}
+    },
+    {
+      "id": "anchor.typography",
+      "args": ["They said “hello” — and left.",[{"type":"TextQuoteSelector","exact":"\"hello\" - and"}]],
+      "expected": {"range":{"start":10,"end":23},"confidence":0.9,"method":"exact-unique","timeRange":null,"page":null}
+    },
+    {
+      "id": "anchor.markdown",
+      "args": ["See **this [public filing](https://example.org/)** today.",[{"type":"TextQuoteSelector","exact":"this public filing"}]],
+      "expected": {"range":{"start":6,"end":25},"confidence":0.9,"method":"exact-unique","timeRange":null,"page":null}
+    },
+    {
+      "id": "anchor.whitespace",
+      "args": ["  A\t   long\nword   here",[{"type":"TextQuoteSelector","exact":"long word"}]],
+      "expected": {"range":{"start":7,"end":16},"confidence":0.9,"method":"exact-unique","timeRange":null,"page":null}
+    },
+    {
+      "id": "anchor.utf16",
+      "args": ["📍 [A 📍](https://example.org) · end",[{"type":"TextQuoteSelector","exact":"A 📍"}]],
+      "expected": {"range":{"start":4,"end":8},"confidence":0.9,"method":"exact-unique","timeRange":null,"page":null}
+    },
+    {
+      "id": "anchor.nfkc",
+      "args": ["Vote 𝐀",[{"type":"TextQuoteSelector","exact":"Vote A"}]],
+      "expected": {"range":{"start":0,"end":7},"confidence":0.9,"method":"exact-unique","timeRange":null,"page":null}
+    },
+    {
+      "id": "anchor.no-match",
+      "args": ["Example only.",[{"type":"TextQuoteSelector","exact":"Missing text"}]],
+      "expected": {"range":null,"confidence":0,"method":"none","reason":"not-found","timeRange":null,"page":null}
+    },
+    {
+      "id": "anchor.fuzzy-default",
+      "args": ["The board announced a meeting on Thursday before the holiday.",[],{"quote":"The board announcad a meeting on Thursday"}],
+      "expected": {"range":null,"confidence":0,"method":"none","reason":"not-found","timeRange":null,"page":null}
+    },
+    {
+      "id": "anchor.fuzzy-opt-in",
+      "args": ["The board announced a meeting on Thursday before the holiday.",[],{"quote":"The board announcad a meeting on Thursday","allowFuzzy":true}],
+      "expected": {"range":{"start":0,"end":41},"confidence":0.975609756097561,"method":"fuzzy","timeRange":null,"page":null}
+    },
+    {
+      "id": "anchor.time-and-text",
+      "args": ["Recording starts here.",[{"type":"TextQuoteSelector","exact":"starts here"},{"type":"FragmentSelector","value":"t=12.5,20"}]],
+      "expected": {"range":{"start":10,"end":21},"confidence":0.9,"method":"exact-unique","timeRange":{"startSec":12.5,"endSec":20},"page":null}
+    },
+    {
+      "id": "anchor.time-only",
+      "args": ["",[{"type":"FragmentSelector","value":"t=4"}]],
+      "expected": {"range":null,"confidence":0,"method":"none","reason":"empty","timeRange":{"startSec":4,"endSec":null},"page":null}
+    },
+    {
+      "id": "anchor.reversed-time",
+      "args": ["",[{"type":"FragmentSelector","value":"t=12,9"}]],
+      "expected": {"range":null,"confidence":0,"method":"none","reason":"empty","timeRange":{"startSec":12,"endSec":null},"page":null}
+    },
+    {
+      "id": "anchor.page",
+      "args": ["On this page",[{"type":"FragmentSelector","value":"page=7"},{"type":"TextQuoteSelector","exact":"page"}]],
+      "expected": {"range":{"start":8,"end":12},"confidence":0.9,"method":"exact-unique","timeRange":null,"page":7}
+    },
+    {
+      "id": "anchor.fragment-only",
+      "args": ["",[{"type":"FragmentSelector","value":"page=3"}]],
+      "expected": {"range":null,"confidence":0,"method":"none","reason":"empty","timeRange":null,"page":3}
+    },
+    {
+      "id": "anchor.invalid-page",
+      "args": ["",[{"type":"FragmentSelector","value":"page=0"}]],
+      "expected": {"range":null,"confidence":0,"method":"none","reason":"empty","timeRange":null,"page":null}
+    }
+  ]
+}

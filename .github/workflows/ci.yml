@@ -72,6 +72,9 @@ jobs:
         # "No tests yet; skipping." under a green checkmark.
         run: npm test
 
+      - name: Protocol conformance (SDK and independent Python checks)
+        run: npm run test:conformance
+
       - name: Normalizer cross-language parity (reference side)
         # The extension ships a JavaScript twin of the companion's
         # providers/normalize.py (src/shared/provider-normalize.js),

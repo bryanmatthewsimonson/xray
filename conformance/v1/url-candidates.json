@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "operation": "canonicalUrlCandidates",
+  "cases": [
+    {
+      "id": "candidates.ordinary",
+      "args": ["https://example.com/story?utm_source=example"],
+      "expected": ["https://example.com/story"]
+    },
+    {
+      "id": "candidates.wayback",
+      "args": ["https://web.archive.org/web/20240101000000/https://example.com/story?utm_source=email"],
+      "expected": ["https://example.com/story","https://web.archive.org/web/20240101000000/https://example.com/story"]
+    },
+    {
+      "id": "candidates.short-link",
+      "args": ["https://youtu.be/abcdefghijk?t=42"],
+      "expected": ["https://www.youtube.com/watch?v=abcdefghijk","https://youtu.be/abcdefghijk?t=42"]
+    },
+    {
+      "id": "candidates.shorts",
+      "args": ["https://www.youtube.com/shorts/abcdefghijk?feature=share"],
+      "expected": ["https://www.youtube.com/watch?v=abcdefghijk","https://www.youtube.com/shorts/abcdefghijk"]
+    },
+    {
+      "id": "candidates.embed",
+      "args": ["https://www.youtube.com/embed/abcdefghijk"],
+      "expected": ["https://www.youtube.com/watch?v=abcdefghijk","https://www.youtube.com/embed/abcdefghijk"]
+    },
+    {
+      "id": "candidates.watch",
+      "args": ["https://www.youtube.com/watch?v=abcdefghijk"],
+      "expected": ["https://www.youtube.com/watch?v=abcdefghijk"]
+    },
+    {
+      "id": "candidates.paper",
+      "args": ["https://arxiv.org/pdf/2301.12345v2.pdf"],
+      "expected": ["https://arxiv.org/abs/2301.12345v2","https://arxiv.org/pdf/2301.12345v2.pdf"]
+    },
+    {
+      "id": "candidates.empty",
+      "args": [""],
+      "expected": []
+    }
+  ]
+}

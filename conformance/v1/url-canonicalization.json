@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "operation": "canonicalizeUrl",
+  "cases": [
+    {
+      "id": "url.host-and-path",
+      "args": ["HTTPS://EXAMPLE.COM:443/News/Story/"],
+      "expected": "https://example.com/News/Story"
+    },
+    {
+      "id": "url.root",
+      "args": ["http://Example.COM:80/"],
+      "expected": "http://example.com/"
+    },
+    {
+      "id": "url.non-default-port",
+      "args": ["https://example.com:8443/a/../b/"],
+      "expected": "https://example.com:8443/b"
+    },
+    {
+      "id": "url.trackers",
+      "args": ["https://example.org/story/?utm_source=wire&FBCLID=abc&b=3&a=Two#summary"],
+      "expected": "https://example.org/story?a=Two&b=3"
+    },
+    {
+      "id": "url.repeated-keys",
+      "args": ["https://example.com/?b=last&a=3&a=1&flag=&empty"],
+      "expected": "https://example.com/?a=3&a=1&b=last&empty&flag"
+    },
+    {
+      "id": "url.plus-and-space",
+      "args": ["https://example.com/search?q=A+B%2BC&next=%2Fa%3Fb%3Dc"],
+      "expected": "https://example.com/search?next=%2Fa%3Fb%3Dc&q=A%20B%2BC"
+    },
+    {
+      "id": "url.unicode",
+      "args": ["https://bücher.example/café?tag=東京"],
+      "expected": "https://xn--bcher-kva.example/caf%C3%A9?tag=%E6%9D%B1%E4%BA%AC"
+    },
+    {
+      "id": "url.ordinary-fragment",
+      "args": ["https://example.com/story#paragraph-3"],
+      "expected": "https://example.com/story"
+    },
+    {
+      "id": "url.text-fragment",
+      "args": ["https://example.com/story#:~:text=board%20meeting"],
+      "expected": "https://example.com/story#:~:text=board%20meeting"
+    },
+    {
+      "id": "url.mixed-fragment",
+      "args": ["https://example.com/story#paragraph-3:~:text=excerpt"],
+      "expected": "https://example.com/story#paragraph-3:~:text=excerpt"
+    },
+    {
+      "id": "url.social-trackers",
+      "args": ["https://x.com/user/status/123?t=abc&s=20&lang=en"],
+      "expected": "https://x.com/user/status/123?lang=en"
+    },
+    {
+      "id": "url.content-params",
+      "args": ["https://example.com/story?t=42&s=1&feature=share"],
+      "expected": "https://example.com/story?s=1&t=42"
+    },
+    {
+      "id": "url.invalid",
+      "args": ["not an absolute URL"],
+      "expected": "not an absolute URL"
+    },
+    {
+      "id": "url.empty",
+      "args": [""],
+      "expected": ""
+    }
+  ]
+}

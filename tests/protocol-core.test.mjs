@@ -2,10 +2,11 @@ import { Linter } from 'eslint';
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { wireVectors } from '../tools/gen-conformance-wire.mjs';
 
 // Consume exactly what an independent client would receive. Packing
 // exercises prepack, and the temporary project has no repo dependencies.
@@ -59,6 +60,34 @@ test('core tarball is standalone, with a typed public API usable without DOM or 
         compilerOptions: { strict: true, noEmit: true, module: 'NodeNext', target: 'ES2022', lib: ['es2022'], types: [] }
     }));
     execFileSync(process.execPath, ['node_modules/typescript/bin/tsc', '-p', client], { stdio: 'inherit' });
+});
+
+test('the standalone v1 wire vectors match every signed repository fixture', () => {
+    assert.deepEqual(json('../conformance/v1/wire-fixtures.json'), wireVectors(),
+        'Review changes to the golden events before running node tools/gen-conformance-wire.mjs');
+});
+
+test('the packed SDK passes each v1 operation using the checked-in expectations', async () => {
+    const dir = new URL('../conformance/v1/', import.meta.url);
+    const operations = new Set([
+        'canonicalizeUrl', 'canonicalUrlCandidates', 'recoverOriginalUrl', 'canonicalArticleHash',
+        'stripMetadataHeader', 'articleDTag', 'resolveAnchor', 'verifyEvent'
+    ]);
+    const ids = new Set();
+    for (const name of readdirSync(dir).filter(n => n.endsWith('.json'))) {
+        const { version, operation, cases } = json(new URL(name, dir));
+        assert.equal(version, 1, name);
+        assert.ok(operations.delete(operation), 'Unexpected or duplicate operation in ' + name);
+        assert.ok(Array.isArray(cases) && cases.length, name);
+        for (const { id, args, expected } of cases) {
+            assert.match(id, /^[a-z]+\.[a-z0-9-]+$/);
+            assert.ok(!ids.has(id), 'Duplicate case ' + id);
+            ids.add(id);
+            assert.ok(Array.isArray(args) && expected !== undefined, id);
+            assert.deepEqual(await core[operation](...args), expected, id);
+        }
+    }
+    assert.deepEqual([...operations], [], 'Missing v1 operation');
 });
 
 test('URL identity, mirror recovery, body hashes and raw URL d tags match the wire', async () => {

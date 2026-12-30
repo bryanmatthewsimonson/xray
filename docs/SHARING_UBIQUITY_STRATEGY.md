@@ -397,8 +397,13 @@ index):
 Run `npm run build:core` or `npm pack ./packages/core`. The package tests
 consume the tarball, type-check an independent client, and exercise the
 signed research fixtures. Transports are caller-supplied. Reserved kinds
-30060 and 30061 remain read-only. The cross-language conformance suite
-(#11b), MCP and CLI (#11c), and registry publication remain separate.
+30060 and 30061 remain read-only.
+
+**PR #11b** adds the [cross-language kit](../conformance/README.md).
+Its versioned JSON vectors run offline against the packaged SDK. A Python
+example independently checks both hash operations. CI also reconstructs
+the signed event IDs from their exact UTF-8 bytes. MCP and CLI (#11c)
+and registry publication remain separate.
 
 The fastest way to make other clients interoperate is to make doing it right
 **easier than rolling their own**. X-Ray's pure-module architecture
@@ -426,8 +431,8 @@ straightforward to extract:
   - Checked-in JSON test vectors for URL normalization, mirror recovery, article
     hashing, `d`-tag derivation, anchor resolution, and signed golden wire
     events (`tests/fixtures/wire/*.json`).
-  - Any Rust, Go, Python, or Swift client passes the exact same test
-    suite—guaranteeing byte-for-byte convergence across languages from day one.
+  - Rust, Go, Python and Swift clients can consume the same vectors directly
+    or send JSON results to the supplied test runner.
 
 #### 4B. Solve the Day-1 Cold-Start Problem with Attributed Open Bridges
 Even with great UX, a reader who browses 30 articles and sees **zero**
@@ -517,6 +522,7 @@ close the core wire convergence gaps.*
   - Add opt-in `kind 1985` (`L: xray/same-as`) attributed entity equivalence
     claims resolved strictly inside the reader's trust rings.
 - [x] **Extract `@xray-protocol/core` for local use (#11a).**
+- [x] **Check in the portable conformance kit and run it in CI (#11b).**
 - [ ] **Release the SDK, conformance suite and `@xray-protocol/mcp`.**
   - Publish zero-dependency npm package + JSON conformance test vectors
     (`url-canonicalization`, `article-hash`, `anchor-resolve`, `wire-fixtures`).

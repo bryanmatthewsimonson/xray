@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "operation": "recoverOriginalUrl",
+  "cases": [
+    {
+      "id": "mirror.wayback",
+      "args": ["https://web.archive.org/web/20240101000000/https://example.com/story?utm_source=email"],
+      "expected": "https://example.com/story"
+    },
+    {
+      "id": "mirror.render-mode",
+      "args": ["https://web.archive.org/web/20200301000000id_/https://EXAMPLE.com/story?b=2&a=1"],
+      "expected": "https://example.com/story?a=1&b=2"
+    },
+    {
+      "id": "mirror.collapsed-scheme",
+      "args": ["https://web.archive.org/web/20200301000000/https:/example.com/story"],
+      "expected": "https://example.com/story"
+    },
+    {
+      "id": "mirror.archive-today",
+      "args": ["https://archive.ph/newest/https://example.com/story"],
+      "expected": "https://example.com/story"
+    },
+    {
+      "id": "mirror.short-code",
+      "args": ["https://archive.is/AbCdE"],
+      "expected": null
+    },
+    {
+      "id": "mirror.nested",
+      "args": ["https://web.archive.org/web/20240101000000/https://archive.is/AbCdE"],
+      "expected": null
+    },
+    {
+      "id": "mirror.malformed",
+      "args": ["https://web.archive.org/web/20240101000000/unresolved"],
+      "expected": null
+    },
+    {
+      "id": "mirror.ordinary",
+      "args": ["https://example.com/story"],
+      "expected": null
+    },
+    {
+      "id": "mirror.arxiv-pdf",
+      "args": ["https://arxiv.org/pdf/2301.12345v2.pdf"],
+      "expected": "https://arxiv.org/abs/2301.12345v2"
+    },
+    {
+      "id": "mirror.arxiv-html",
+      "args": ["https://ar5iv.labs.arxiv.org/html/2301.12345"],
+      "expected": "https://arxiv.org/abs/2301.12345"
+    },
+    {
+      "id": "mirror.arxiv-abs",
+      "args": ["https://arxiv.org/abs/2301.12345"],
+      "expected": null
+    },
+    {
+      "id": "mirror.archived-paper",
+      "args": ["https://web.archive.org/web/20240101000000/https://arxiv.org/pdf/2301.12345v2.pdf"],
+      "expected": "https://arxiv.org/abs/2301.12345v2"
+    }
+  ]
+}
