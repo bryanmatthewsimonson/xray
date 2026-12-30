@@ -49,6 +49,7 @@ export function normalizeExternalId(value) {
     if (arxiv) return arxiv.key;
     const qid = raw.replace(/^(?:wikidata:|https?:\/\/(?:www\.)?wikidata\.org\/(?:entity|wiki)\/)/i, '').toUpperCase();
     if (isQid(qid)) return 'wikidata:' + qid;
+    if (/^lei:[a-z0-9]{18}\d{2}$/i.test(raw)) return 'lei:' + raw.slice(4).toUpperCase();
     if (/^isbn:/i.test(raw)) {
         const isbn = raw.slice(5).replace(/[- ]/g, '').toUpperCase();
         if (/^(?:\d{9}[\dX]|97[89]\d{10})$/.test(isbn)) return 'isbn:' + isbn;

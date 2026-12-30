@@ -1,0 +1,58 @@
+{
+  "family": "primary-source",
+  "records": [
+    {
+      "commentaryUrl": "https://example.com/commentary",
+      "entity": {
+        "id": "lei:00000000000000000000",
+        "name": "Fictional Company"
+      },
+      "source": "sec",
+      "data": {
+        "cik": "0000123456",
+        "accessionNumber": "0000123456-26-000123",
+        "filingDate": "2026-10-11",
+        "form": "10-Q",
+        "primaryDocument": "example.htm"
+      }
+    },
+    {
+      "commentaryUrl": "https://example.com/commentary",
+      "entity": {
+        "id": "wikidata:Q999999999",
+        "name": "Fictional Office"
+      },
+      "source": "courtlistener",
+      "data": {
+        "case_name": "Example v. Sample",
+        "absolute_url": "/opinion/999000111/example-v-sample/"
+      }
+    },
+    {
+      "commentaryUrl": "https://example.com/commentary",
+      "entity": {
+        "id": "wikidata:Q999999999",
+        "name": "Fictional Office"
+      },
+      "source": "congress",
+      "data": {
+        "congress": 119,
+        "type": "HR",
+        "number": "999999",
+        "title": "Fictional Example Act"
+      }
+    },
+    {
+      "commentaryUrl": "https://example.com/commentary",
+      "entity": {
+        "id": "wikidata:Q999999999",
+        "name": "Fictional Office"
+      },
+      "source": "federal-register",
+      "data": {
+        "title": "Fictional rule",
+        "html_url": "https://www.federalregister.gov/documents/2026/10/11/2026-99999/example"
+      }
+    }
+  ]
+}

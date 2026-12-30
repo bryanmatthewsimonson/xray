@@ -14,6 +14,7 @@ import { loadFlags, isEnabled, setOverride } from '../shared/metadata/feature-fl
 import { Utils } from '../shared/utils.js';
 import { coverageSettings, COVERAGE_CONFIG, COVERAGE_STATUS } from '../shared/context/coverage-settings.js';
 import { SNAPSHOT_AGE } from '../shared/context/coverage-filter.js';
+import { bindBridgeDirectory } from './bridge-directory.js';
 
 const SITE_OFF_KEY = 'overlay_site_off';
 const OVERLAY_PREFS_KEY = 'overlay_prefs';
@@ -86,7 +87,7 @@ async function refreshCircleStatus() {
         if (!resp || !resp.ok) { el.textContent = 'Circle index status unavailable.'; return; }
         const m = resp.meta || {};
         const last = m.lastSyncedAt ? new Date(m.lastSyncedAt * 1000).toLocaleString() : 'never';
-        el.textContent = `Following ${resp.followCount || 0} researcher(s) · ${m.eventCount || 0} indexed NOSTR events · last synced: ${last}`;
+        el.textContent = `Following ${resp.followCount || 0} source(s) · ${m.eventCount || 0} indexed NOSTR events · last synced: ${last}`;
     } catch (_) {
         el.textContent = 'Circle index status unavailable.';
     }
@@ -162,6 +163,7 @@ export async function saveOverlayOptions() {
 }
 
 export function bindOverlayOptions({ flash } = {}) {
+    if ($('bridge-directory')) bindBridgeDirectory(refreshCircleStatus);
     if ($('coverage-mode')) {
         for (const id of ['coverage-mode', 'coverage-origin', 'coverage-pin']) {
             $(id).addEventListener('input', showCoverage);

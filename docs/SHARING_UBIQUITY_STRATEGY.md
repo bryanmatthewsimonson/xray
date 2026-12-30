@@ -556,12 +556,16 @@ browsing-history surveillance.*
   - Download a signed Golomb-Coded Set (`/v1/filter.gcs`) to check pages
     offline, or opt into four-hex SHA-256 bucket lookups (`/v1/prefix/<4hex>`).
     Both modes cover the reader's chosen mirror. Coverage can be incomplete.
-- [ ] **Launch 2–3 Attributed Cold-Start Bridges + Community Follow Pack
-  Directory:**
-  - Start with the **Science Integrity Pack** (Retraction Watch / Crossref /
-    PubPeer on `doi:...`) and **Primary-Source Filing Pack** (CourtListener /
-    SEC / Congress) — highest signal-to-noise ratio, zero political-bias capture
-    risk (`CONSTITUTION` Art. 4.3).
+- [x] **Attributed bridge publishers and Community Follow Pack directory (#14).**
+  - [Build and test both packs](../packages/bridges/README.md) using local
+    snapshots. Science Integrity connects Crossref, Retraction Watch and
+    PubPeer notices to papers. Primary-Source Filing links commentary to
+    SEC, CourtListener, Congress.gov and Federal Register records.
+  - Readers verify a signed directory entry and opt into each bot separately.
+    Selection and attribution remain the operator's responsibility.
+- [ ] **Public launch.** Choose operators, check source reuse and update
+  practices, publish reviewed batches, and share the directory and operator
+  keys through independent channels. No identity ships as a default.
 
 ### Horizon 4 — Ecosystem Ubiquity & Multi-Client Standard (Months 7–12+)
 *Goal: X-Ray becomes the open protocol layer any tool can read and write,

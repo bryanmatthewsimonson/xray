@@ -1,0 +1,38 @@
+{
+  "family": "science-integrity",
+  "records": [
+    {
+      "source": "crossref",
+      "paperUrl": "https://example.com/paper",
+      "data": {
+        "DOI": "10.1234/update",
+        "title": [
+          "Correction to a fictional paper"
+        ],
+        "update-to": [
+          {
+            "type": "correction",
+            "DOI": "10.1234/Paper"
+          }
+        ]
+      }
+    },
+    {
+      "source": "retraction-watch",
+      "data": {
+        "OriginalPaperDOI": "10.1234/Other",
+        "Title": "Fictional withdrawn paper",
+        "RetractionDOI": "10.1234/withdrawn",
+        "RetractionNature": "Retraction"
+      }
+    },
+    {
+      "source": "pubpeer",
+      "data": {
+        "doi": "10.1234/Paper",
+        "title": "Fictional paper",
+        "url": "https://pubpeer.com/publications/DEMO000"
+      }
+    }
+  ]
+}

@@ -17,7 +17,8 @@ import { Utils } from '../utils.js';
 import { dedupeReplaceable } from '../nostr-events.js';
 import { widenRelays } from '../network-feed.js';
 import { exactWebDiscoveryKey, discoveryUrlKey, discoveryUrlCandidates, resolveEventWebIdentity, eventMatchesPageUrls } from './anchor-resolve.js';
-import { linkedRefs, isArticleSnapshotOfUrls, isSyntheticArticleEvent } from './relay-pull.js';
+import { linkedRefs, isArticleSnapshotOfUrls, isSyntheticArticleEvent, isBriefOrEntityPage } from './relay-pull.js';
+import { bridgeNotice } from './bridges.js';
 import { articleIdentifiers } from './doi.js';
 import { parseSameAsLabelEvent } from '../identity-builders.js';
 
@@ -182,7 +183,7 @@ export function indexRowForEvent(ev) {
         if (!Array.isArray(t) || !t[0] || !t[1]) continue;
         const name = t[0];
         const val = String(t[1]);
-        if (name === 'responds-to' && ev.kind === 30023 && !isSynthetic) {
+        if (name === 'responds-to' && ev.kind === 30023 && !isBriefOrEntityPage(ev)) {
             addUrl(val);
         } else if (name === 'x' && HEX64_RE.test(val)) {
             hashSet.add(val.toLowerCase());
@@ -496,6 +497,7 @@ export async function syncCircleIndex({
         return { ok: true, authors: 0, stored: 0, profiles: 0, relaysAnswered: 0, relaysFailed: 0 };
     }
 
+    const bots = new Map((followEntries || []).filter(f => f?.bridge).map(f => [f.pubkey, f.bridge]));
     const hintLists = (followEntries || []).map((f) => (f && Array.isArray(f.relayHints) ? f.relayHints : []));
     const relays = widenRelays(configuredRelays, hintLists);
     if (!relays.length) {
@@ -524,7 +526,8 @@ export async function syncCircleIndex({
             // does not put an unsolicited author in the reader's Circle.
             if (Array.isArray(res?.events)) {
                 for (const event of res.events) {
-                    if (authors.includes(event?.pubkey) && filters[idx].kinds.includes(event.kind)) allEvents.push(event);
+                    if (authors.includes(event?.pubkey) && filters[idx].kinds.includes(event.kind)
+                        && !bridgeNotice(event, bots.get(event.pubkey))?.hidden) allEvents.push(event);
                 }
             }
             const ans = (res && typeof res.relaysAnswered === 'number') ? res.relaysAnswered : 0;

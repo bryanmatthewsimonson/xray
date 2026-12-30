@@ -558,6 +558,18 @@ export function renderCorpusSection(pageContext, sharing = false) {
             + '</article>');
     }
 
+    if (list(pc.bridgeNotices).length) {
+        parts.push('<div class="xr-ov-subhead"><span>Automated notices</span></div>');
+        for (const notice of pc.bridgeNotices) {
+            const href = safeHref(notice.url);
+            if (!href) continue;
+            parts.push('<div class="xr-ov-card"><div class="xr-ov-card-meta"><span class="xr-ov-badge">'
+                + esc(notice.label) + '</span>' + authorTag(notice.author, notice.ring) + '</div>'
+                + '<a class="xr-ov-link" target="_blank" rel="noopener noreferrer" href="' + esc(href) + '">'
+                + esc(notice.title || href) + ' ↗</a></div>');
+        }
+    }
+
     // 3. Rebuttals & Responses (30023 responds-to)
     if (list(pc.responses).length) {
         parts.push('<div class="xr-ov-subhead"><span>Responses &amp; Rebuttals to This Page</span></div>');
@@ -640,7 +652,8 @@ function renderEditionGroup(opts, group, index) {
     const rows = (entries, scope) => list(entries).map(e => {
         const href = safeHref(e.url);
         if (!href) return '';
-        return '<li><a class="xr-ov-link" target="_blank" rel="noopener noreferrer" href="' + esc(href) + '">'
+        return '<li>' + (e.bridge ? '<span class="xr-ov-badge">' + esc(e.bridge) + '</span> ' : '')
+            + '<a class="xr-ov-link" target="_blank" rel="noopener noreferrer" href="' + esc(href) + '">'
             + esc(e.title || href) + ' ↗</a><br><span class="xr-ov-muted">' + esc(new URL(href).host)
             + ' · ' + scope + ' · ' + authorChip(researcher(e.pubkey))
             + (e.version ? ' · arXiv v' + esc(e.version) : '')

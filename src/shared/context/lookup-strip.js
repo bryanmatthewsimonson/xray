@@ -150,6 +150,7 @@ export function toLookupSummary(projection) {
         audits: Number(c.audits) || 0,
         briefs: Number(c.briefs) || 0,
         responses: Number(c.responses) || 0,
+        ...(c.bridgeNotices && { bridgeNotices: Number(c.bridgeNotices) || 0 }),
         extractions: Number(c.extractions) || 0,
         notes: Number(c.notes) || 0,
         pageContextCount: Number(c.pageContextCount) || 0,

@@ -45,3 +45,4 @@ relay-probe-state.json
 companion/transcriber/.venv/
 __pycache__/
 *.pyc
+*.bridge-keys

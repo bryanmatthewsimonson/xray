@@ -2,7 +2,8 @@
 // episode GUID never participates in URL, hash or coordinate joins.
 import { discoveryDoi, arxivIdentity, arxivUrlId } from '../platforms/scholar-meta.js';
 import { resolveEventWebIdentity, eventMatchesPageUrls } from './anchor-resolve.js';
-import { isSyntheticArticleEvent, dedupeReplaceableDeterministic } from './relay-pull.js';
+import { isBriefOrEntityPage, dedupeReplaceableDeterministic } from './relay-pull.js';
+import { bridgeNotice } from './bridges.js';
 
 const HEX = /^[0-9a-f]{64}$/i;
 const tag = (ev, name) => ev.tags.find(t => t[0] === name)?.[1];
@@ -23,7 +24,7 @@ function consistent(values) {
 
 export function articleIdentifiers(ev) {
     if (ev?.kind !== 30023 || !Array.isArray(ev.tags) || !ev.tags.every(Array.isArray)
-        || isSyntheticArticleEvent(ev)) return [];
+        || isBriefOrEntityPage(ev)) return [];
     const { primaryUrl } = resolveEventWebIdentity(ev);
     if (!primaryUrl) return [];
     const dois = [], papers = [], episodes = [], feeds = [];
@@ -55,7 +56,8 @@ export function articleIdentifiers(ev) {
 
 // The relay adapter verifies signatures. Recheck the requested filter as
 // well, including author scope, after choosing the latest addressable event.
-export function relatedEditions(events, identity, pageUrls, authors, requireIndex = false) {
+export function relatedEditions(events, identity, pageUrls, authors, requireIndex = false, follows = []) {
+    const bots = new Map(follows.filter(f => f?.bridge).map(f => [f.pubkey, f.bridge]));
     const urls = new Set(pageUrls);
     const articles = events.filter(ev => ev?.kind === 30023 && typeof ev.pubkey === 'string' && HEX.test(ev.pubkey)
         && Array.isArray(ev.tags) && ev.tags.every(Array.isArray));
@@ -63,6 +65,8 @@ export function relatedEditions(events, identity, pageUrls, authors, requireInde
     for (const ev of dedupeReplaceableDeterministic(articles)) {
         const pubkey = ev.pubkey.toLowerCase();
         if (authors && !authors.has(pubkey)) continue;
+        const notice = bridgeNotice(ev, bots.get(pubkey));
+        if (notice?.hidden || (notice && (bots.get(pubkey) !== 'science-integrity' || !identity.key.startsWith('doi:')))) continue;
         if (requireIndex && !ev.tags.some(t => t[0] === 'i' && t[1] === identity.key)) continue;
         const match = articleIdentifiers(ev).find(id => id.key === identity.key);
         if (!match || (identity.feed && match.feed && identity.feed !== match.feed)
@@ -71,6 +75,7 @@ export function relatedEditions(events, identity, pageUrls, authors, requireInde
         const title = tag(ev, 'title'), hash = tag(ev, 'x');
         results.push({
             url: primaryUrl, pubkey, id: ev.id, version: match.version,
+            ...(notice && { bridge: notice.label }),
             title: typeof title === 'string' ? title.slice(0, 200) : '',
             hash: HEX.test(hash) ? hash : null
         });

@@ -22,6 +22,7 @@ import { widenRelays } from '../network-feed.js';
 import { extractRawMirrorTarget, decodeEmbeddedMirrorTarget, stripMirrorDirective, mirrorDiscoverySource, matchesDiscoverySource, articleAnswersTo } from '../url-identity.js';
 import { CASE_BRIEF_MARKER } from '../corpus-publish.js';
 import { ENTITY_PAGE_MARKER } from '../entity-page-publish.js';
+import { bridgeMarker } from './bridges.js';
 import { exactWebDiscoveryKey, discoveryUrlKey, discoveryUrlCandidates, eventMatchesPageUrls } from './anchor-resolve.js';
 
 export const HOP1_URL_KINDS = Object.freeze([
@@ -211,7 +212,8 @@ export function buildUrlLookupFilters(urlCandidates, { authors = null, limit = 1
     return filters;
 }
 
-export const isSyntheticArticleEvent = (ev) => Array.isArray(ev?.tags) && ev.tags.some((t) => Array.isArray(t) && t[0] === 't' && (t[1] === CASE_BRIEF_MARKER || t[1] === ENTITY_PAGE_MARKER));
+export const isBriefOrEntityPage = (ev) => Array.isArray(ev?.tags) && ev.tags.some((t) => Array.isArray(t) && t[0] === 't' && (t[1] === CASE_BRIEF_MARKER || t[1] === ENTITY_PAGE_MARKER));
+export const isSyntheticArticleEvent = ev => isBriefOrEntityPage(ev) || !!bridgeMarker(ev);
 export const isArticleSnapshotOfUrls = (ev, urlSet) => !!(ev?.kind === 30023 && !isSyntheticArticleEvent(ev) && urlSet?.size && eventMatchesPageUrls(ev, urlSet));
 
 /**
@@ -557,6 +559,7 @@ export function pickReconstructedArticle(events, url, reconstructFn) {
 /** Deduplicate `kind 30040` claims and keep only those whose own identity matches `url`. */
 export function filterClaimsForPage(events, url) {
     if (!Array.isArray(events) || !events.length || typeof url !== 'string' || !url) return [];
+    events = events.filter(ev => !bridgeMarker(ev));
     if (isImportedDocumentUrl(url)) {
         return dedupeReplaceableDeterministic(events.filter((ev) => ev && ev.kind === 30040 && firstRTag(ev)?.[1] === url));
     }

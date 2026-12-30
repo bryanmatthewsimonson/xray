@@ -167,6 +167,7 @@ function groupResolved(entries) {
 export function buildChipLabel(summary, unlocatedCount = 0) {
     const s = summary || {};
     const parts = [];
+    if (s.bridgeNotices > 0) parts.push(s.bridgeNotices + (s.bridgeNotices === 1 ? ' automated notice' : ' automated notices'));
     if (s.claims > 0) parts.push(`${s.claims} ${s.claims === 1 ? 'claim' : 'claims'}`);
     if (s.contradictions > 0) parts.push(`${s.contradictions} ${s.contradictions === 1 ? 'contradiction' : 'contradictions'}`);
     if (s.findings > 0) parts.push(`${s.findings} ${s.findings === 1 ? 'forensic' : 'forensic'}`);

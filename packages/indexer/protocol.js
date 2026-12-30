@@ -1,4 +1,5 @@
 export { verifyBundle, normalizeExternalId } from '../core/index.js';
+export { bridgeMarker } from '../../src/shared/context/bridges.js';
 export { replaceableKey, isSignedEventShape } from '../../src/shared/nostr-events.js';
 export { HOP1_URL_KINDS, HOP2_HASH_KINDS, HOP2_CLAIM_KINDS, isSyntheticArticleEvent,
     safeLiveDiscoveryCandidates } from '../../src/shared/context/relay-pull.js';

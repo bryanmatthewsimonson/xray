@@ -1,6 +1,6 @@
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto';
 import { encodeCoverage, MAX_URLS } from '../../src/shared/context/coverage-filter.js';
-import { coverageUrl, isSyntheticArticleEvent, resolveEventWebIdentity } from './dist/protocol.js';
+import { bridgeMarker, coverageUrl, isSyntheticArticleEvent, resolveEventWebIdentity } from './dist/protocol.js';
 
 // Only URL-anchored research from the first hop. Profiles, entities and
 // synthetic pages do not indicate an annotation on the visited article.
@@ -57,7 +57,7 @@ export class Coverage {
 
     index(event) {
         const family = families[event.kind];
-        if (!family || (event.kind === 30023 && isSyntheticArticleEvent(event))) return;
+        if (!family || bridgeMarker(event) || (event.kind === 30023 && isSyntheticArticleEvent(event))) return;
         for (const url of resolveEventWebIdentity(event).ownUrls) {
             const canonical = coverageUrl(url, []);
             if (!canonical) continue;

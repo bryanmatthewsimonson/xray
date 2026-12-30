@@ -61,6 +61,8 @@ import {
 } from '../shared/context/circle-index.js';
 import { pullPageFromRelays, safeLiveDiscoveryCandidates } from '../shared/context/relay-pull.js';
 import { parseFollowPackInput } from '../shared/context/follow-packs.js';
+import { readDirectory } from '../shared/context/bridge-directory.js';
+import { bridgeMarker } from '../shared/context/bridges.js';
 import { fromExtensionPage } from './llm-jobs.js';
 
 const CARD_PATHNAME = '/src/overlay/overlay-card.html';
@@ -312,6 +314,7 @@ function updateToolbarBadge(tabId, summary, hint = null) {
     if (typeof chrome === 'undefined' || !chrome.action || typeof chrome.action.setBadgeText !== 'function') return;
     try {
         const total = (summary.claims || 0)
+            + (summary.bridgeNotices || 0)
             + (summary.findings || 0)
             + (summary.questions || 0)
             + (summary.quotes || 0)
@@ -378,8 +381,9 @@ const defaultIo = {
     entities: { getAll: () => Storage.get('entities', {}) },
     notes: PageNotes,
     follows: {
-        getGlobal: () => FollowModel.getSet({ scope: 'global' }),
-        addGlobal: (entry) => FollowModel.addFollow({ scope: 'global' }, entry)
+        getGlobal: () => FollowModel.getSet({ scope: 'global' }, { includeBridges: true }),
+        addGlobal: (entry) => FollowModel.addFollow({ scope: 'global' }, entry),
+        removeGlobal: (pubkey) => FollowModel.removeFollow({ scope: 'global' }, pubkey)
     },
     incorporation: {
         loadIncorporated,
@@ -739,8 +743,11 @@ async function assemble(url, io, { allowTier2AutoPull = false, transientOutage =
 
     if (editionGroups.length) {
         // A publication can match both the DOI and the arXiv ID.
+        const displayed = new Set(projection.pageContext.bridgeNotices.map(n => n.eventId));
+        for (const group of editionGroups) group.editions = group.editions.filter(e => !displayed.has(e.id));
         const count = new Set(editionGroups.flatMap(g => g.editions.map(e => e.id))).size;
         projection.pageContext.editionGroups = editionGroups;
+        projection.counts.bridgeNotices += new Set(editionGroups.flatMap(g => g.editions.filter(e => e.bridge).map(e => e.id))).size;
         projection.counts.pageContextCount += count;
         projection.absence.circleCount += count;
     }
@@ -1084,7 +1091,32 @@ async function handleSyncCircle(message, io) {
         const follows = await io.follows.getGlobal().catch(() => []);
         return { ok: true, meta, followCount: follows.length };
     }
+    if (message.action === 'bridge-list') {
+        const follows = await io.follows.getGlobal();
+        return { ok: true, entries: follows.filter(f => f.bridge).map(({ pubkey, bridge }) => ({ pubkey, family: bridge })) };
+    }
+    if (message.action === 'unfollow-bridge') {
+        const follows = await io.follows.getGlobal();
+        if (!follows.some(f => f.bridge && f.pubkey === message.pubkey)) return BAD;
+        await io.follows.removeGlobal(message.pubkey);
+        return { ok: true };
+    }
+    if (message.action === 'follow-bridge') {
+        let pack;
+        try { [pack] = await readDirectory({ version: 1, packs: [message.pack] }); }
+        catch { return { ok: false, error: 'Invalid signed bridge pack.' }; }
+        const existing = (await io.follows.getGlobal()).find(f => f.pubkey === pack.pubkey);
+        if (existing && existing.bridge !== pack.family) return { ok: false, error: 'This key is already followed in another role.' };
+        await io.follows.addGlobal({ pubkey: pack.pubkey, label: pack.label, bridge: pack.family, relayHints: [] });
+    }
     if (message.action === 'import-pack') {
+        if (message.raw?.trim().startsWith('{')) {
+            let input;
+            try { input = JSON.parse(message.raw); } catch { return BAD; }
+            if (input?.packs || (input?.kind === 30000 && bridgeMarker(input))) {
+                return { ok: false, error: 'Review automated packs in the Community Follow Pack directory.' };
+            }
+        }
         const parsed = parseFollowPackInput(message.raw || '');
         if (!parsed.entries.length) {
             return { ok: false, error: 'No valid npub or hex pubkeys found', invalid: parsed.invalid };
@@ -1109,7 +1141,7 @@ async function handleSyncCircle(message, io) {
         followEntries,
         configuredRelays,
         queryRelays: io.relays.query,
-        since: message.full ? 0 : ((await io.circle.meta()).lastSyncedAt || 0)
+        since: message.full || message.action === 'follow-bridge' ? 0 : ((await io.circle.meta()).lastSyncedAt || 0)
     });
     return { ok: !!res.ok, ...res };
 }

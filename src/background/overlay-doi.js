@@ -60,7 +60,7 @@ function followKeys(entries) {
 export async function circleEdition(io, identity, urls, follows) {
     const authors = followKeys(follows);
     const events = authors.size ? await io.circle.queryForEdition(identity.key) : [];
-    return relatedEditions(events, identity, urls, authors);
+    return relatedEditions(events, identity, urls, authors, false, follows);
 }
 
 // One bounded kind-30023 request. No page URL, citations, graph expansion,
@@ -84,7 +84,7 @@ export async function pullEdition(message, sender, io, archived, urls, hints) {
     const result = await io.relays.query(filter, relays, 8000);
     if (!result?.relaysAnswered) return { ok: false, error: 'No relays answered the edition lookup.' };
     return {
-        ok: true, editions: relatedEditions(result.events || [], identity, urls, authors, true),
+        ok: true, editions: relatedEditions(result.events || [], identity, urls, authors, true, follows),
         relaysFailed: result.relaysFailed || 0
     };
 }

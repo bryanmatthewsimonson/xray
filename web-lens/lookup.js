@@ -2,6 +2,8 @@ import { coordinate, eventCoord, readAddress } from '../src/shared/context/lens-
 import { publicSource } from '../src/shared/context/lens-source.js';
 import { pullPageFromRelays, safeLiveDiscoveryCandidates } from '../src/shared/context/relay-pull.js';
 import { buildPageContext } from '../src/shared/context/projection.js';
+import { bridgeMarker, bridgeNotice } from '../src/shared/context/bridges.js';
+import { readDirectory } from '../src/shared/context/bridge-directory.js';
 import { parseNip51FollowSetEvent } from '../src/shared/context/follow-packs.js';
 import { wikidataMatches } from '../src/shared/entity-equivalence.js';
 import { parseEntityRecordEvent } from '../src/shared/identity-builders.js';
@@ -69,8 +71,13 @@ export async function lookup(target, query, relays) {
     if (target.type === 'source') {
         const { url, author, pack } = target;
         let authors = author ? [author] : null;
+        const followSet = [];
         if (pack) {
             const event = await exact(query, pack);
+            if (bridgeMarker(event)) {
+                const [selected] = await readDirectory({ version: 1, packs: [event] });
+                followSet.push({ pubkey: selected.pubkey, bridge: selected.family });
+            }
             const entries = parseNip51FollowSetEvent(event)?.entries;
             if (!entries?.length) return { events: [], missingPack: true };
             authors = entries.map(p => p.pubkey);
@@ -85,16 +92,19 @@ export async function lookup(target, query, relays) {
                 return allowed.length ? query({ ...filter, authors: allowed }) : { events: [] };
             }
         });
-        const scoped = authors ? events.filter(e => authors.includes(e.pubkey)) : events;
+        const scoped = events.filter(e => (!authors || authors.includes(e.pubkey)) && !bridgeNotice(e, followSet[0]?.bridge)?.hidden);
         const projection = buildPageContext(url, { foreign: {
-            everyoneEvents: scoped, expandedUnfollowed: scoped.map(e => e.pubkey), profiles
+            everyoneEvents: scoped, expandedUnfollowed: scoped.map(e => e.pubkey), profiles, followSet
         } });
         return { events: scoped, projection, authors, profiles };
     }
     if (target.type === 'entity') return dossier(query, target.value);
     const event = await exact(query, target);
     if (!event) return { events: [] };
-    if (target.type === 'pack') return { events: [event], pack: parseNip51FollowSetEvent(event) };
+    if (target.type === 'pack') {
+        if (bridgeMarker(event)) await readDirectory({ version: 1, packs: [event] });
+        return { events: [event], pack: parseNip51FollowSetEvent(event) };
+    }
     const relation = parseRelationshipEvent(event);
     const refs = relation ? [relation.source.coord, relation.target.coord]
         : event.kind === 30063 ? [parseAdjudicatedVerdictEvent(event)?.claimCoord] : [];

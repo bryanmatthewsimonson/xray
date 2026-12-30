@@ -7,6 +7,7 @@ import { parseAdjudicatedVerdictEvent } from '../src/shared/truth-builders.js';
 import { parseEntityRecordEvent } from '../src/shared/identity-builders.js';
 import { parseImetaTags } from '../src/shared/blossom.js';
 import { eventCoord } from '../src/shared/context/lens-links.js';
+import { bridgeMarker } from '../src/shared/context/bridges.js';
 import { lensPath, publicSource } from '../src/shared/context/lens-source.js';
 import { renderCard, renderAuditFence, renderCorpusSection } from '../src/overlay/render.js';
 import { lookup, route } from './lookup.js';
@@ -101,7 +102,7 @@ function record(parent, ev) {
     const tag = k => ev.tags.find(t => t[0] === k)?.[1];
     const label = { 30023: 'Article snapshot', 30040: 'Claim', 30055: 'Claim relationship',
         30063: 'Verdict', 30068: 'Case brief', 30071: 'Entity record', 30072: 'Question', 30073: 'Quote' };
-    el(card, 'div', label[ev.kind], 'label');
+    el(card, 'div', bridgeMarker(ev) ? 'Automated bridge · ' + bridgeMarker(ev) : label[ev.kind], 'label');
     try {
         switch (ev.kind) {
             case 30023:
@@ -161,6 +162,14 @@ function packView(event, pack) {
     const card = el(results, 'section', null, 'packet');
     el(card, 'div', 'Follow pack', 'label');
     el(card, 'h2', pack.title);
+    if (bridgeMarker(event)) {
+        el(card, 'p', 'Check the operator key, then open this file in Advanced → Community Follow Pack directory.');
+        el(card, 'p', researcher(event.pubkey).npub);
+        const download = el(card, 'a', 'Download signed pack');
+        download.href = URL.createObjectURL(new Blob([JSON.stringify(event)], { type: 'application/json' }));
+        download.download = 'bridge-pack.json';
+        return provenance(card, event);
+    }
     el(card, 'p', 'Review these keys, then paste the list into X-Ray’s Follow Pack importer.');
     const list = el(card, 'ol');
     for (const p of pack.entries) el(list, 'li', [p.label, researcher(p.pubkey).npub].filter(Boolean).join(' · '));
@@ -182,7 +191,7 @@ function pageView({ projection, events }) {
         if (next?.classList.contains('xr-ov-text') && quote.textContent === '“' + next.textContent + '”') next.remove();
     }
     for (const a of section.querySelectorAll('a')) if (!publicSource(a.href)) a.removeAttribute('href');
-    for (const ev of events.filter(e => e.kind === 30023)) record(details(results, 'Article · ' +
+    for (const ev of events.filter(e => e.kind === 30023 && !bridgeMarker(e))) record(details(results, 'Article · ' +
         (ev.tags.find(t => t[0] === 'title')?.[1] || shortNpub(ev.pubkey))), ev);
     const all = details(results, 'Signed records and individual links');
     for (const ev of events) provenance(all, ev);
