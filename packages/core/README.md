@@ -87,3 +87,34 @@ public discovery use `ring: 'everyone'`. Discovery verifies responses before
 following graph references. Check `filterFailures` for partial results.
 Projection re-verifies its inputs and collapses unknown authors until their
 keys are listed in `expandedUnfollowed`.
+
+## Optional one-request URL lookup
+
+Supply `queryBundle` alongside `queryRelays` to try a
+[self-hosted indexer](../indexer/README.md) first. This example assumes
+the reader chose both the local service and the fallback relays. The host
+application supplies `queryRelays` and enforces transport limits.
+
+```js
+const graph = await pullUrlGraph({
+  url, authors, relays, queryRelays,
+  async queryBundle({ url, authors }, timeoutMs) {
+    const endpoint = new URL('http://127.0.0.1:7447/v1/url-bundle');
+    endpoint.searchParams.set('url', url);
+    if (authors) endpoint.searchParams.set('authors', authors.join(','));
+    const response = await fetch(endpoint, {
+      signal: AbortSignal.timeout(timeoutMs), credentials: 'omit',
+      redirect: 'error', referrerPolicy: 'no-referrer'
+    });
+    if (!response.ok) throw new Error('Indexer unavailable');
+    return response.json();
+  }
+});
+```
+
+For remote services, use HTTPS and enforce an 8 MiB response limit before
+parsing JSON. The adapter sees the source URL and requested authors.
+Core verifies every event, checks author scope and repeats the URL joins
+locally. It uses the configured relays if the adapter throws or the reply
+is invalid, outside scope or has no matching graph. A valid partial reply
+can still omit evidence. Query independent relays to compare coverage.

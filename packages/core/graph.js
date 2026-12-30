@@ -1,6 +1,8 @@
+/* global TextEncoder */
 import { Crypto } from '../../src/shared/crypto.js';
 import { isSignedEventShape, matches } from '../../src/shared/nostr-events.js';
 import { pullPageFromRelays, safeLiveDiscoveryCandidates } from '../../src/shared/context/relay-pull.js';
+import { publicSource } from '../../src/shared/context/lens-source.js';
 import { buildPageContext } from '../../src/shared/context/projection.js';
 import { resolveItemMediaTime } from '../../src/shared/context/media-time.js';
 
@@ -36,14 +38,39 @@ function authorKeys(authors) {
         .map(pk => pk.toLowerCase()))];
 }
 
+// An indexer's reply is an untrusted candidate pool. Verify the entire batch
+// and repeat the scoped graph joins locally before accepting a hit.
+async function indexedGraph(queryBundle, { url, urlCandidates, ring, followEntries, timeoutMs }) {
+    const request = { url, ...(ring === 'network' && { authors: [...followEntries] }) };
+    const batch = await queryBundle(request, timeoutMs ?? 8000);
+    if (!Array.isArray(batch?.events) || batch.events.length > 256 ||
+        new TextEncoder().encode(JSON.stringify(batch.events)).length > 8 * 1024 * 1024) return null;
+    const { events, rejected } = await verifyBundle(batch.events);
+    if (rejected || !events.length || (ring === 'network' && events.some(e => !followEntries.includes(e.pubkey)))) return null;
+    const graph = await pullPageFromRelays({
+        url, urlCandidates, ring, followEntries,
+        queryIndex: f => ({ events: events.filter(e => matches(e, f)).slice(0, f.limit) })
+    });
+    return graph.events.length && !graph.filterFailures ? graph : null;
+}
+
 export async function pullUrlGraph({
-    url, authors = [], ring = 'network', relays = [], queryRelays, queryIndex, timeoutMs
+    url, authors = [], ring = 'network', relays = [], queryRelays, queryIndex, queryBundle, timeoutMs
 }) {
     if (ring !== 'network' && ring !== 'everyone') throw new TypeError('Invalid discovery ring');
     if (typeof queryIndex !== 'function' && typeof queryRelays !== 'function') {
         throw new TypeError('Supply queryRelays or queryIndex');
     }
     const keys = authorKeys(authors);
+    const useBundle = typeof queryBundle === 'function' && !queryIndex;
+    const source = useBundle ? publicSource(url) : url;
+    const urlCandidates = source ? safeLiveDiscoveryCandidates(source) : [];
+    if (useBundle && urlCandidates.length && (ring === 'everyone' || keys.length)) {
+        try {
+            const graph = await indexedGraph(queryBundle, { url: source, urlCandidates, ring, followEntries: keys, timeoutMs });
+            if (graph) return graph;
+        } catch { /* Continue with the caller's configured relays. */ }
+    }
     async function query(filter, destinations, timeout) {
         // Graph joins can request individual counterpart authors. Intersect
         // every request with the original scope before disclosing the filter.
@@ -65,7 +92,7 @@ export async function pullUrlGraph({
         return { events, relaysAnswered: batch.relaysAnswered, relaysFailed: batch.relaysFailed };
     }
     return pullPageFromRelays({
-        url, urlCandidates: safeLiveDiscoveryCandidates(url), ring, followEntries: keys,
+        url, urlCandidates, ring, followEntries: keys,
         configuredRelays: relays, timeoutMs,
         queryRelays: query,
         queryIndex: typeof queryIndex === 'function' ? (filter, ms) => query(filter, [], ms) : undefined

@@ -24,6 +24,10 @@ For local research assistants and terminal use, the [MCP server and CLI](package
 read signed bundles or selected relays. The offline example includes a
 source snapshot, a contradiction and competing verdicts.
 
+Run the [self-hosted graph indexer](packages/indexer/README.md) to serve
+signed research over Nostr and HTTP. Try the same example on loopback, or
+build a standalone executable or Docker image for a mirror you control.
+
 ## Status
 
 **v0.8.0** (tagged 2026-07-20): every phase through 28, plus a post-28

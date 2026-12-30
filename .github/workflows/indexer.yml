@@ -1,0 +1,39 @@
+name: Indexer image
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/indexer.yml'
+      - 'packages/indexer/**'
+      - 'packages/build-shared.mjs'
+      - 'packages/core/**'
+      - 'package-lock.json'
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: Build and query the standalone Linux indexer
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build without publishing
+        run: docker build -f packages/indexer/Dockerfile -t xray-indexer:test .
+      - name: Read a signed claim back from SQLite
+        run: |
+          set -euo pipefail
+          fixture="$RUNNER_TEMP/claim.json"
+          jq '{events: [.event]}' tests/fixtures/wire/30040-claim.json > "$fixture"
+          chmod 644 "$fixture"
+          id=$(docker run -d --rm -p 127.0.0.1::7447 -v "$fixture:/claim.json:ro" \
+            xray-indexer:test --import /claim.json)
+          trap 'docker logs "$id"; docker stop "$id"' EXIT
+          address=$(docker port "$id" 7447/tcp)
+          curl --retry 5 --retry-connrefused --max-time 10 -fsS \
+            "http://$address/v1/url-bundle?url=https%3A%2F%2Fexample.com%2Fstory" \
+            | jq -e --slurpfile original "$fixture" '. == $original[0]'

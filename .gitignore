@@ -17,6 +17,9 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 
+# Local graph indexer and SQLite sidecars
+/xray-indexer.sqlite*
+
 # Web-ext build artefacts
 web-ext-artifacts/
 *.xpi
