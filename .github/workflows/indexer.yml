@@ -34,6 +34,9 @@ jobs:
             xray-indexer:test --import /claim.json)
           trap 'docker logs "$id"; docker stop "$id"' EXIT
           address=$(docker port "$id" 7447/tcp)
-          curl --retry 5 --retry-connrefused --max-time 10 -fsS \
-            "http://$address/v1/url-bundle?url=https%3A%2F%2Fexample.com%2Fstory" \
-            | jq -e --slurpfile original "$fixture" '. == $original[0]'
+          # Docker can reset an accepted connection before the listener is
+          # ready. Retry transport failures, then verify the response once.
+          reply="$RUNNER_TEMP/response.json"
+          curl --retry 8 --retry-all-errors --retry-delay 1 --max-time 5 -fsS -o "$reply" \
+            "http://$address/v1/url-bundle?url=https%3A%2F%2Fexample.com%2Fstory"
+          jq -e --slurpfile original "$fixture" '. == $original[0]' "$reply"
