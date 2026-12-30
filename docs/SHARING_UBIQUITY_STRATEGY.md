@@ -465,9 +465,9 @@ attributed pubkey, explicit automated-bridge badge, never mixed silently into
 human verdicts, and 100% opt-in via Follow Packs.
 
 #### 4C. Publish Modular, Composable NIPs (Not One 1,400-Line Monolith)
-Currently [NIP_DRAFT.md](NIP_DRAFT.md) packs 18+ kinds into one ~118 KB
-document. Other Nostr client authors bounce off monolithic specs. Split the
-public protocol into **3 crisp, independently adoptable specs**:
+[NIP_DRAFT.md](NIP_DRAFT.md) remains the complete wire reference.
+The [three modular drafts](nips/README.md) let a client start with one
+of the following subsets and check it against signed examples.
 
 1. **Core Web Evidence & Claims Protocol (Minimal Adoption Tier):** URL
    canonicalization + NIP-73 `i`/`k` + `x` content hash + `30023`
@@ -571,9 +571,13 @@ browsing-history surveillance.*
 *Goal: X-Ray becomes the open protocol layer any tool can read and write,
 outliving any single app.*
 
-- [ ] **Submit Modular Composable NIPs** (Tier 1 Core Web Evidence/Claims, Tier
-  2 Adjudication, Tier 3 Epistemic Audits) backed by 2+ independent reference
-  implementations (X-Ray Extension + Web Lens + MCP/CLI + Rust/Go indexer).
+- [x] **Draft and test three modular NIPs (#15).** [Web evidence and claims](nips/web-evidence.md),
+  [judgments](nips/judgments.md) and [audits](nips/audits.md) each have
+  signed examples. The [Core reader and independent Go indexer](../conformance/README.md#read-one-draft)
+  check the read subset through the local NIP-01 relay.
+- [ ] **Submit proposals upstream.** Resolve the [kind conflicts](nips/README.md#before-sending-any-draft-upstream)
+  for `30040` and `30063`, verify full client coverage for the chosen scope,
+  and submit the proposals separately.
 - [ ] **Third-Party Client & Workflow Integrations:**
   - Obsidian / Logseq / Zotero sync plugin (researchers publish verified
     `30040`/`30073`/`30023` claims straight to Nostr via `@xray-protocol/core`).

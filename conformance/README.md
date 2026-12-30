@@ -84,6 +84,55 @@ establishes authorship only. Check every copy independently, including
 records with a familiar ID. The suite covers event verification. The SDK's
 builder and parser tests run separately.
 
+## Read one draft
+
+The [three draft profiles](../docs/nips/README.md) describe independently
+adoptable subsets. Try the [Core reader](sdk-index.mjs) and the independent
+[Go indexer](go-index/) from the repository root. The Go program uses
+[btcec](https://pkg.go.dev/github.com/btcsuite/btcd/btcec/v2/schnorr)
+for BIP-340 verification. Install Node 22.13+ and Go 1.26.10+.
+
+```sh
+npm ci
+go -C conformance/go-index mod download
+npm run test:nips
+```
+
+The test runs the Go vectors, compares the readers on 47 signed-event
+cases, checks the draft links and exercises the local NIP-01 relay in
+memory. No public relay or signing account is required. The Go module
+uses a separate dependency lock. Browser builds do not require Go.
+
+To inspect a single tier, extract only public events from the vectors.
+
+```sh
+work=$(mktemp -d)
+node -e 'const {cases}=require("./conformance/v1/wire-fixtures.json"); console.log(JSON.stringify({events:cases.filter(c=>c.expected).map(c=>c.args[0])}))' > "$work/public.json"
+node conformance/sdk-index.mjs --tier 1 < "$work/public.json"
+go -C conformance/go-index run . --tier 1 < "$work/public.json"
+go -C conformance/go-index run . --tag 'i=https://example.com/story' < "$work/public.json"
+```
+
+Both commands read a UTF-8 `{"events":[…]}` bundle on stdin. Use
+`--tier 1`, `--tier 2` or `--tier 3` to select one draft. Omitting the
+option returns all supported shapes. `--tag name=value` matches one
+single-letter tag exactly, preserving case and any further equals signs.
+Input limits are 256 events and 8 MiB. A malformed bundle fails the command.
+
+The JSON result has a `rejected` count for invalid signed-event envelopes
+and `records` sorted by event ID. Each record contains `tier`, `shape`,
+`address` and the original signed `event` fields. The address is a full
+coordinate for addressable records or the event ID for a mirror. Each
+reader verifies before choosing replacements and filtering. Both omit
+unsupported shapes, ambiguous addresses, bridge notices, briefs and entity
+pages. Expect 6, 9 and 4 results for the three respective tiers above.
+
+Treat this as an index of candidate records. The readers demonstrate the
+linked subset and may differ on malformed or historical payloads. They
+do not establish quote location, identity ownership, evidence quality or
+model calibration. Keep unsupported records opaque. Test those decisions
+separately in the consuming application.
+
 ## Maintaining v1
 
 The expected results are checked in. Running the suite never updates them.

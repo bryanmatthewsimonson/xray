@@ -75,6 +75,15 @@ jobs:
       - name: Protocol conformance (SDK and independent Python checks)
         run: npm run test:conformance
 
+      - name: Set up Go for independent NIP reader
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: conformance/go-index/go.mod
+          cache-dependency-path: conformance/go-index/go.sum
+
+      - name: Cross-check modular drafts against the Core reader and local relay
+        run: npm run test:nips
+
       - name: Normalizer cross-language parity (reference side)
         # The extension ships a JavaScript twin of the companion's
         # providers/normalize.py (src/shared/provider-normalize.js),
