@@ -14,6 +14,7 @@
     "build:workflows": "node packages/workflows/build.mjs",
     "workflows": "npm run build:workflows && node packages/workflows/serve.mjs",
     "smoke:workflows": "npm run build:workflows && node tools/smoke/workflows-walk.mjs",
+    "smoke:replies": "npm run build && npm run build:workflows && node tools/smoke/replies-walk.mjs",
     "bridge": "node packages/bridges/cli.mjs",
     "build:indexer": "node packages/indexer/build.mjs",
     "build:indexer:binary": "node packages/indexer/build.mjs --binary",

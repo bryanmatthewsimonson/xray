@@ -116,6 +116,54 @@ func (e event) linkShape() string {
 	return "relationship"
 }
 
+var disputeAddress = regexp.MustCompile(`^\d{5}:[0-9a-f]{64}:.+$`)
+
+// Recognize the filing without claiming we have seen its target or
+// independently confirmed the evidence.
+func (e event) dispute() bool {
+	target := e.role("a", "target")
+	if !disputeAddress.MatchString(target) || e.first("d") != "dispute:"+sha(target)[:16] {
+		return false
+	}
+	kind := map[string]string{"30040": "claim", "30056": "module_result", "30057": "aggregate_audit",
+		"30059": "prediction_resolution", "30063": "verdict", "30064": "integrity_finding"}[target[:5]]
+	count := map[string]int{}
+	for _, t := range e.Tags {
+		key := t[0]
+		if key == "a" || key == "e" || key == "p" {
+			if len(t) < 4 || (key == "p" && t[3] != "auditor") || (key != "p" && t[3] != "target") {
+				continue
+			}
+		}
+		count[key]++
+		switch key {
+		case "auditor":
+			if len(t) < 3 || t[1] != "human" || t[2] != e.Pubkey {
+				return false
+			}
+		case "e", "x":
+			if len(t) < 2 || !digest.MatchString(t[1]) {
+				return false
+			}
+		case "evidence":
+			if len(t) < 3 || strings.TrimSpace(t[2]) == "" {
+				return false
+			}
+			switch t[1] {
+			case "quote", "url", "document_hash", "nostr_event":
+			default:
+				return false
+			}
+		}
+	}
+	status := e.first("status")
+	return kind != "" && kind == e.first("target-kind") && count["target-kind"] == 1 &&
+		count["a"] == 1 && count["e"] <= 1 && count["x"] <= 1 && count["auditor"] == 1 &&
+		count["p"] == 1 && e.role("p", "auditor") == e.Pubkey && count["evidence"] > 0 &&
+		count["status"] == 1 && (status == "open" || status == "withdrawn") &&
+		strings.TrimSpace(e.Content) != "" && strings.TrimSpace(e.first("contested")) != ""
+}
+
 // Conservative recognition for the three drafts, not a general kind filter.
 // Return only the signed original. A parsed address is never an endorsement.
 func (e event) classify() (int, string) {
@@ -214,6 +262,10 @@ func (e event) classify() (int, string) {
 		if strings.HasPrefix(d, "pred:") && digest.MatchString(x) && e.has("prediction-type", "auditor") &&
 			strings.TrimSpace(e.Content) != "" {
 			return 3, "prediction-entry"
+		}
+	case 30061:
+		if e.dispute() {
+			return 3, "audit-dispute"
 		}
 	case 30059:
 		ref := e.role("a", "prediction")

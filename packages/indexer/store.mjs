@@ -3,10 +3,10 @@ import { Coverage } from './coverage.mjs';
 import { bridgeMarker, discoveryUrlKey, isSignedEventShape, replaceableKey, resolveEventWebIdentity, verifyBundle,
     HOP1_URL_KINDS, HOP2_CLAIM_KINDS, HOP2_HASH_KINDS } from './dist/protocol.js';
 
-// Public research, follow sets and attribution. Audit disputes (30061)
-// appear in legacy read filters but remain reserved in the Constitution.
-export const KINDS = [...new Set([0, 1, 30000, 30041, 30059, 30071, 32125, 32126,
-    ...HOP1_URL_KINDS, ...HOP2_CLAIM_KINDS, ...HOP2_HASH_KINDS])].filter(k => k !== 30061);
+// Public research, follow sets and attribution. Disputes are addressable
+// by filer and target, so withdrawals use the same replacement rules.
+export const KINDS = [...new Set([0, 1, 30000, 30041, 30071, 32125, 32126,
+    ...HOP1_URL_KINDS, ...HOP2_CLAIM_KINDS, ...HOP2_HASH_KINDS])];
 export const HEX = /^[0-9a-f]{64}$/;
 export const MAX_EVENTS = 256;
 export const MAX_BYTES = 8 * 1024 * 1024;

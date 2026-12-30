@@ -33,6 +33,24 @@ This uses public test vectors, a temporary browser profile and a local
 in-memory relay. `node --test tests/protocol-workflows.test.mjs` exercises
 host commands with test doubles, invalid receipts and relay errors.
 
+## Right of reply
+
+Choose **Open right of reply**, or **Right of reply** on a verified claim
+receipt. Paste a signed record to verify it locally or supply a public
+Nostr address and a read relay. Use **Check replies** to retrieve public
+challenges. Each lookup discloses the address to the chosen relay.
+No signer is required for reading.
+
+For a [challenge or correction](../../docs/USER_GUIDE.md#right-of-reply),
+identify a signed field or exact quotation, explain the issue and include
+evidence. Choose a write relay and review the event before signing with
+NIP-07. Workflows has its own explicit confirmation. It does not inherit
+your extension's settings. Never paste a private key. Only the filer can
+amend or withdraw the reply. Neither action erases public copies.
+
+Run `npm run smoke:replies` to exercise both the Library and Workflows
+with a temporary browser, fixture keys and a loopback relay.
+
 ## Desktop plugins
 
 `npm run build:workflows` builds all three under `packages/workflows/dist/`.

@@ -552,9 +552,7 @@ export function parseAggregateAuditEvent(event) {
 // =============================================================================
 // Ledger + governance kinds: 30058 PredictionEntry, 30059
 // PredictionResolution, 30060 DossierSnapshot, 30061 AuditDispute
-// (Phase 13, slice 13.3). 30061 is WIRE-FORMAT-ONLY in v1 — the kind
-// is defined and buildable, no filing UI or adjudication runtime
-// exists (explicit non-goal).
+// (Phase 13, slice 13.3). Right of reply adds reviewed filing. No adjudication.
 // =============================================================================
 
 const KIND_PREDICTION_ENTRY = 30058;
@@ -1057,8 +1055,7 @@ export function parseDossierSnapshotEvent(event) {
 }
 
 /**
- * Build a kind-30061 AuditDispute — WIRE-FORMAT-ONLY in v1 (no filing
- * UI, no adjudication runtime). One dispute per (filer, target); the
+ * Build a kind-30061 AuditDispute. One dispute per (filer, target); the
  * filer may amend pre-adjudication or withdraw (`status`). Status on
  * the wire is FILER-ASSERTED only (open|withdrawn) — upheld/rejected
  * derive from future adjudication events and superseding audits,
@@ -1070,6 +1067,7 @@ export function parseDossierSnapshotEvent(event) {
 export async function buildAuditDisputeEvent({
     targetCoord,
     targetEventId = null,
+    supersedesEventId = null,
     targetKind,
     articleHash = null,
     status = 'open',
@@ -1105,10 +1103,14 @@ export async function buildAuditDisputeEvent({
 
     const coord = targetCoord.trim();
     const dTag = await deriveAuditDisputeDTag(coord);
+    if (supersedesEventId !== null && !HASH64_RE.test(supersedesEventId)) {
+        throw new Error('Invalid previous dispute event ID');
+    }
 
     const tags = [tag('d', dTag)];
     tags.push(tag('a', coord, relayHint, 'target'));
     if (targetEventId) tags.push(tag('e', targetEventId, relayHint, 'target'));
+    if (supersedesEventId) tags.push(tag('e', supersedesEventId, '', 'supersedes'));
     tags.push(tag('target-kind', targetKind));
     if (articleHash) tags.push(tag('x', articleHash));
     tags.push(tag('status', status));
@@ -1132,7 +1134,7 @@ export function parseAuditDisputeEvent(event) {
     const id = firstTag(tags, 'd');
     const evValues = evidenceValues(tags);
     // Role-marked target first. The fallback for foreign events
-    // cannot prefix-filter (disputes target four kinds), so it
+    // cannot prefix-filter (disputes target six kinds), so it
     // excludes evidence-derived a tags instead.
     const targetA = tags.find((x) => x[0] === 'a' && x[3] === 'target' && COORD_RE.test(x[1]))
         || tags.find((x) => x[0] === 'a' && COORD_RE.test(x[1]) && !evValues.has(x[1]));
@@ -1142,11 +1144,12 @@ export function parseAuditDisputeEvent(event) {
     if (!id || !targetA || !targetA[1] || !DISPUTE_TARGET_KINDS.includes(targetKind) || !auditorBlock) return null;
 
     const targetE = tags.find((x) => x[0] === 'e' && x[3] === 'target' && HASH64_RE.test(x[1]))
-        || tags.find((x) => x[0] === 'e' && HASH64_RE.test(x[1]) && !evValues.has(x[1]));
+        || tags.find((x) => x[0] === 'e' && x[3] !== 'supersedes' && HASH64_RE.test(x[1]) && !evValues.has(x[1]));
     return {
         id,
         targetCoord: targetA[1],
         targetEventId: (targetE && targetE[1]) || null,
+        supersedesEventId: tags.find(t => t[0] === 'e' && t[3] === 'supersedes' && HASH64_RE.test(t[1]))?.[1] || null,
         targetKind,
         articleHash: firstTag(tags, 'x') || null,
         status: DISPUTE_STATUSES.includes(status) ? status : 'open',

@@ -27,7 +27,7 @@
 
 import { researcher } from '../researcher.js';
 import { normalize as normalizeUrl } from '../metadata/url-normalizer.js';
-import { dedupeReplaceable } from '../nostr-events.js';
+import { replyFor, targetInfo } from '../audit/disputes.js';
 import { parseClaimEvent } from '../claim-model.js';
 import { parseAssessmentEvent } from '../assessment-model.js';
 import { parseRelationshipEvent } from '../evidence-linker.js';
@@ -51,7 +51,7 @@ import {
     inconsistencyLabel
 } from '../case-dependencies.js';
 import { canonicalUrlCandidates, canonicalYouTubeUrl, exactWebDiscoveryKey, discoveryUrlKey, discoveryUrlCandidates, resolveEventWebIdentity, eventMatchesPageUrls, normalizeForMatch } from './anchor-resolve.js';
-import { isArticleSnapshotOfUrls } from './relay-pull.js';
+import { isArticleSnapshotOfUrls, dedupeReplaceableDeterministic } from './relay-pull.js';
 import { bridgeNotice } from './bridges.js';
 
 const CONTRADICTION_RELS = new Set([
@@ -297,7 +297,7 @@ export function buildPageContext(url, {
         ringByEventId.set(id, entry.ring);
         uniqueRaw.push(entry.ev);
     }
-    const dedupedForeign = dedupeReplaceable(uniqueRaw);
+    const dedupedForeign = dedupeReplaceableDeterministic(uniqueRaw);
 
     // Separate collapsed unfollowed authors (`everyone` ring) — evil-relay defense.
     const unfollowedMap = new Map();
@@ -520,7 +520,7 @@ export function buildPageContext(url, {
             }
             case 30061: {
                 const parsed = parseAuditDisputeEvent(ev);
-                if (parsed) foreignDisputes.push({ parsed, coord, eventId: ev.id, author: auth, ring });
+                if (parsed) foreignDisputes.push({ parsed, coord, ev, author: auth, ring });
                 break;
             }
             case 30068: {
@@ -1414,7 +1414,26 @@ export function buildPageContext(url, {
     const predictions = foreignPredictions
         .filter((p) => p.parsed && (!p.parsed.articleHash || pageHashes.has(p.parsed.articleHash)))
         .map((p) => ({ ...p.parsed, author: p.author, ring: p.ring, coord: p.coord }));
-    const disputes = foreignDisputes.map((d) => ({ ...d.parsed, author: d.author, ring: d.ring, coord: d.coord }));
+    // An evidence reference can also match #a. Only show replies when the
+    // actual target is visible here and the signed version still matches.
+    const disputes = [];
+    if (foreignDisputes.length) {
+        const claims = new Set(foreignClaimsOnPage.map(c => c.coord));
+        const audits = new Set(auditsPageList.map(a => a.id));
+        const targets = new Map();
+        for (const { ev, coord } of activeForeign) {
+            if (!coord || !(claims.has(coord) || audits.has(coord) ||
+                (ev.kind === 30059 && pageHashes.has(firstTag(ev, 'x'))) ||
+                ([30063, 30064].includes(ev.kind) && ev.tags.some(t => t[0] === 'a' && claims.has(t[1]))))) continue;
+            const target = targetInfo(ev);
+            if (target) targets.set(coord, target);
+        }
+        for (const d of foreignDisputes) {
+            const target = targets.get(d.parsed.targetCoord);
+            const parsed = target && replyFor(d.ev, target);
+            if (parsed) disputes.push({ ...parsed, author: d.author, ring: d.ring, coord: d.coord });
+        }
+    }
 
     // ------------------------------------------------------------------
     // 6. Per-family counts (NEVER a fused cross-family score — Art. 5/6)
@@ -1431,7 +1450,7 @@ export function buildPageContext(url, {
         bridgeNotices: bridgeNotices.length,
         extractions: items.filter((i) => i.kind === 'extraction').length,
         notes: items.filter((i) => i.kind === 'note').length,
-        pageContextCount: spotlightContradictions.length + caseBriefsList.length + auditsPageList.length + responses.length + openQuestions.length + entityContext.length + bridgeNotices.length
+        pageContextCount: spotlightContradictions.length + caseBriefsList.length + auditsPageList.length + responses.length + openQuestions.length + entityContext.length + bridgeNotices.length + disputes.length
     };
 
     const relayStats = (foreign && foreign.relayStats) || {};

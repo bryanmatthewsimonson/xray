@@ -246,6 +246,12 @@ the operational meaning of "rigorous and descriptive."
 proposition resting on unverifiable sources resolves `insufficient-evidence`
 or `unresolved` and says why — it is not assigned an approximate maximum.
 
+**Amended 2026-12-30 — the amendment governs.** The [30061 filing
+path](NIP_DRAFT.md#kind-30061) accepts replies to signed verdicts and
+integrity findings. The earlier deferral still applies to adjudication.
+A reply may contest the reasoning or evidence. It cannot itself change
+a verdict or assert an adjudicated outcome.
+
 **Disputes (v1 posture).** A verdict reuses the **dispute wire format**
 (`30061` `AuditDispute`) and the **append-only supersession idiom** (§3.6,
 P9) — *not* an adjudication runtime. Phase 13 shipped `30061` wire-only and

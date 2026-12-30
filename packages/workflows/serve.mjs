@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 
 export function listen(port = 4786) {
     const types = { 'index.html': 'text/html', 'embed.html': 'text/html', 'publisher.js': 'text/javascript',
-        'embed.js': 'text/javascript', 'style.css': 'text/css' };
+        'embed.js': 'text/javascript', 'style.css': 'text/css', 'reply.css': 'text/css' };
     const server = createServer(async (req, res) => {
         const file = req.url === '/' ? 'index.html' : req.url.slice(1);
         if (req.method !== 'GET' || req.headers.host !== '127.0.0.1:' + server.address().port ||

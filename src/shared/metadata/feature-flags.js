@@ -38,7 +38,7 @@ export const FLAGS_DEFAULTS = Object.freeze({
 
   // Phase 13 (docs/EPISTEMIC_AUDIT_DESIGN.md): gates the PUBLISH paths
   // for the audit kinds (30056 module results, 30057 aggregate audits,
-  // and the 30058–30061 family as their slices land). Local
+  // predictions, resolutions and reviewed 30061 replies). Local
   // import/render/ledger is never gated — the Phase 11 split. Audit
   // EXECUTION additionally requires a user-supplied API key, which is
   // its own consent gate on top of this flag.

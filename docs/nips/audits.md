@@ -102,9 +102,26 @@ show the reference without assigning a result to another forecast.
 
 [Signed resolution](../../tests/fixtures/wire/30059-prediction-resolution.json)
 
+## 30061 · Right of reply
+
+Query `{"kinds":[30061],"#a":["<target address>"]}`. Inspect the `target`
+role on `a` since evidence may reference other addresses. Check
+`d=dispute:H(target address)`, the human auditor and auditor `p` against
+the signer, the contested passage or field, a nonempty summary and typed
+evidence. When present, the `target` role on `e` pins the exact event and
+`x` binds the article. An older filing without an event ID identifies
+only an address. Check the [target type and signed record](../NIP_DRAFT.md#kind-30061)
+before attaching the reply. An index entry alone cannot establish a match.
+
+The newest valid replacement per signer and address can amend the filing or
+mark it `withdrawn`. Otherwise the only permitted status is `open`.
+Keep withdrawn records visible and never treat a filing as adjudication.
+
+[Signed challenge](../../tests/fixtures/wire/30061-audit-dispute.json)
+
 ## Privacy and compatibility
 
 Queries by hash can identify a known article. Check local data before asking
 a relay. Never automatically fetch evidence URLs or execute embedded content.
 Keep prediction outcomes distinct from proposition verdicts and assessments.
-No reserved dossier, dispute or precedent kind is activated by this proposal.
+Dossier snapshots and precedent citations remain reserved.

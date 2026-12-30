@@ -38,8 +38,8 @@ import { isSymmetricRelationship } from '../shared/assessment-taxonomy.js';
 import { replaceableKey } from '../shared/nostr-events.js';
 import { Utils } from '../shared/utils.js';
 
-// 30060 (snapshots) and 30061 (disputes) have no publish path in 13.8
-// — they stay 'no-ledger' below, never an anomaly.
+// Snapshots remain reserved. Disputes use the signed event journal
+// rather than a model ledger. Neither is a missing-ledger anomaly.
 const LEDGERED_KINDS = new Set([30023, 30040, 30054, 30055, 0, 30056, 30057, 30058, 30059, 30062, 30063, 30064, 30071]);
 
 async function sha16(s) {

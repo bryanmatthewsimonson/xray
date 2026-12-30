@@ -802,6 +802,40 @@ pulls falsifiable predictions out of the article into a ledger (text,
 hedge level, resolution horizon, criteria). You can **atomize** any of
 them into a claim — an offered action, never automatic.
 
+#### Right of reply
+
+Anyone can contest a claim, module result, aggregate audit, prediction
+resolution, verdict or integrity finding. The reply attaches to the
+signed record. It cannot change that record or its score.
+
+1. In **Research Library**, choose **Right of reply** on a publication
+   or in the navigation. Paste the target's `nostr:naddr…`, its
+   `kind:pubkey:identifier` coordinate, or the signed event JSON.
+   **Verify target** checks JSON locally. Looking up an address sends
+   the author, kind and identifier to the listed read relays.
+2. Inspect the signer and event ID. **Check replies** asks those relays
+   for public challenges to that address. Each reply shows its filer,
+   status and evidence. Read the original evidence independently.
+   An empty or partial result says nothing about other relays.
+3. To file, enable public sharing and **Publish audit events to relays**
+   in Settings. Choose **Write a reply**. Select a signed field or quote
+   the exact passage. Explain the correction and supply at least one
+   public HTTPS URL, quote, document SHA-256 or Nostr reference.
+4. **Review reply** shows the signer, destination and exact public event.
+   Check the evidence for sensitive material. Confirm and choose
+   **Sign and publish**. Check for relay confirmation. The Library
+   publishes this reply separately from article publication.
+5. Use **Check replies** with the same target to amend or withdraw your
+   own reply. Reuse the signing identity that filed it. The new event
+   references the previous ID. Withdrawal keeps the explanation and
+   evidence visible with a withdrawn status. Others can retain copies.
+
+One address is shared by all of your filings about the same target.
+Even a new reply can replace your previous one. Save signed JSON if you
+need the history. A target that has since changed will have a different
+event ID. Use its original signed JSON to inspect the earlier version.
+Readers without the extension can use [Workflows](../packages/workflows/README.md#right-of-reply).
+
 ### 5.7 Forensic findings (behavioral maneuvers)
 
 A **forensic finding** names a rhetorical/behavioral **maneuver** a
