@@ -61,6 +61,15 @@ async function approve({ box, click }, withdraw = false) {
 
 try {
     const [worker] = ctx.serviceWorkers();
+    // A new worker can appear before onInstalled finishes seeding a null
+    // identity. Wait for the final preferences migration before setting ours.
+    const setupUrl = extension + '/src/options/options.html#setup';
+    const setup = ctx.pages().find(p => p.url() === setupUrl)
+        || await ctx.waitForEvent('page', { predicate: p => p.url() === setupUrl, timeout: 10000 });
+    await setup.waitForFunction(async () => {
+        const { preferences } = await chrome.storage.local.get('preferences');
+        return JSON.parse(preferences || '{}')._migrations?.signing_method_default;
+    }, null, { timeout: 10000 });
     await worker.evaluate(async ({ identity, address }) => {
         const prefs = JSON.parse((await chrome.storage.local.get('preferences')).preferences || '{}');
         await chrome.storage.local.set({

@@ -44,6 +44,8 @@ Use [X-Ray Workflows](packages/workflows/README.md) to publish selected
 passages from Obsidian, Logseq or Zotero, import signed citations and embed
 timestamped source cards. Run `npm run workflows` for the local review page
 or `npm run smoke:workflows` for a demo with fixture keys and a local relay.
+Run `npm run field:workflows` for the [client compatibility checks](tools/field/README.md)
+and a local report of observations in installed apps.
 
 Use [Right of reply](docs/USER_GUIDE.md#right-of-reply) in the Library
 or Workflows to check a signed finding, publish an evidence-bound

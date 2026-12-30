@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Workflow field tests · X-Ray</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/field.css">
+  <script type="module" src="/client.mjs"></script>
+</head>
+<body>
+<header><strong>X-Ray</strong> Workflows <span>Local test kit</span></header>
+<main>
+  <div class="eyebrow" id="revision">Preparing fixtures</div>
+  <h1>Workflow field tests</h1>
+  <p>Use a disposable profile with sync and external relays disabled. Only use the supplied test data.
+    Copying replaces your clipboard. This page never opens another app or publishes a record.</p>
+  <div class="panel relay">
+    <div><strong id="probe" role="status">Checking the local relay…</strong>
+      <small id="address"></small></div>
+    <div><button id="copy" class="secondary">Copy relay</button><button id="retry" class="secondary">Check again</button></div>
+  </div>
+  <div class="layout" id="walk" hidden>
+    <section class="panel">
+      <div class="eyebrow">01 &nbsp; Run a check</div>
+      <div class="pair">
+        <label>Application<select id="app"></select></label>
+        <label>Check<select id="task"></select></label>
+      </div>
+      <div id="instructions"></div>
+    </section>
+    <section class="panel">
+      <div class="eyebrow">02 &nbsp; Record what happened</div>
+      <form id="observation" autocomplete="off">
+        <div class="pair">
+          <label>App version<input id="version" required maxlength="64" placeholder="Version or build"></label>
+          <label>Platform<input id="platform" required maxlength="64" placeholder="OS and version"></label>
+        </div>
+        <div class="pair">
+          <label>Test date<input id="date" type="date" required></label>
+          <label>Result<select id="outcome" required><option value="">Choose a result</option></select></label>
+        </div>
+        <label>Observation<textarea id="evidence" required rows="3" maxlength="360" placeholder="What did this build show? Omit names, keys and private data."></textarea></label>
+        <small>Blocked means a prerequisite was missing. Use unsupported only after confirming the app lacks this capability.</small>
+        <button type="submit">Record result</button>
+      </form>
+    </section>
+  </div>
+  <section class="panel">
+    <div class="eyebrow">03 &nbsp; Review coverage</div>
+    <h2 id="total">No observations yet</h2>
+    <p>Only observations in installed clients count here. Click a result to inspect or edit it. A dash means untested.</p>
+    <div id="matrix"></div>
+    <p id="detail" aria-live="polite"></p>
+    <small>Results stay in this tab. Download a JSON report before leaving. Load it again on the same revision to continue.</small>
+    <button id="download" disabled>Download report</button>
+    <button id="load" class="secondary">Load report</button>
+    <input id="file" type="file" accept=".json,application/json" hidden>
+  </section>
+  <details class="panel"><summary>Inspect the six signed records and lookup filters</summary><pre id="details"></pre></details>
+</main>
+<div id="status" role="status" hidden></div>
+</body>
+</html>

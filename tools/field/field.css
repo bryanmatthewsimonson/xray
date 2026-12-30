@@ -1,0 +1,23 @@
+[hidden] {display:none !important}
+.relay {display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; margin-top:1.4rem}
+.relay small {font: .9rem ui-monospace, monospace; margin:.3rem 0 0}
+.layout {margin-top:0; gap:1rem}
+.pair label {flex:1; min-width:0}
+input, select {min-width:0; max-width:100%}
+.eyebrow {margin-bottom:.6rem}
+pre {background:#f3f5ef; padding:.8rem; border-radius:6px; max-height:12rem; overflow:auto}
+.scroll {overflow:auto; margin:1rem 0}
+table {width:100%; border-collapse:collapse; text-align:center; font-variant-numeric:tabular-nums}
+th, td {padding:.55rem .48rem; border-bottom:1px solid var(--rule); font-size:.9rem}
+th:first-child {text-align:left; min-width:8rem; max-width:18rem}
+thead {background:#f3f5ef}
+th small {font-weight:400; margin:0}
+td {color:#718380}
+td button {font-size:.84rem; margin:0; padding:.35rem .5rem}
+.pass {background:#d9f2e6; color:#005a43}
+.fail {background:#fee6de; color:#872816}
+.blocked {background:#ffefc9; color:#694816}
+.unsupported {background:#e4eafa; color:#304577}
+#detail:not(:empty) {padding:1rem; background:#f3f5ef}
+#status {pointer-events:none; z-index:2}
+@media (max-width:480px) {.pair {display:block} header span {font-size:.76rem} .relay {gap:.8rem}}
