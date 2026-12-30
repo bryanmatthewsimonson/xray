@@ -78,7 +78,7 @@ const WORKSPACE_CONTENT = new Set(WORKSPACE_CONTENT_KEYS);
 // The Options dialog has always told users "settings/identities in the
 // file are ignored"; this is what makes that true. Their entity RECORDS
 // still merge — you just cannot sign as them, which is the point.
-const MERGE_EXCLUDED_KEYS = new Set(['local_keys']);
+const MERGE_EXCLUDED_KEYS = new Set(['local_keys', 'claim_corrections']);
 import { openArchiveDb } from './archive-cache.js';
 import { openAuditDb } from './audit/audit-cache.js';
 import { openEventJournalDb, normalizeImportedRow } from './event-journal.js';
@@ -164,7 +164,7 @@ export const IDENTITY_STORAGE_KEYS = Object.freeze([
 
 // Private comparisons, project membership and retained data from retired
 // Library features follow the owner during recovery only.
-const PERSONAL_STORAGE_KEYS = new Set([...IDENTITY_STORAGE_KEYS, 'library_entries', 'archive_bookmarks', 'library_comparisons']);
+const PERSONAL_STORAGE_KEYS = new Set([...IDENTITY_STORAGE_KEYS, 'claim_corrections', 'library_entries', 'archive_bookmarks', 'library_comparisons']);
 
 // Stores whose rows carry raw bytes; skipped when includeSourceBytes=false.
 const BYTE_STORES = { 'xray-archive': ['source_documents'] };
@@ -448,6 +448,26 @@ async function applyStorage(entries, warn = () => {}) {
 // The extension version writing this file — informational (the
 // refusal gate below keys on database versions, which are mechanical).
 // Null outside an extension context (Node tests).
+// Share the same public subject references as the registry export. A
+// recipient has no access to local_keys. Never resolve a missing slot
+// from the display name or copy a different slot's public key.
+function shareableStorage(storage) {
+    const out = Object.fromEntries(Object.entries(storage).filter(([k]) => !PERSONAL_STORAGE_KEYS.has(k)));
+    const registry = decodeStorageValue(storage.entities);
+    if (!registry) return out;
+    const keys = decodeStorageValue(storage.local_keys)?.obj;
+    const entities = { ...registry.obj };
+    for (const [id, row] of Object.entries(entities)) {
+        if (!row?.keyName) continue;
+        const pubkey = row.keyName === 'entity:' + id && row.id === id && keys?.[row.keyName]?.pubkey;
+        if (!row.foreign_pubkey && !row.subject_pubkey && /^[a-f0-9]{64}$/.test(pubkey)) {
+            entities[id] = { ...row, keyName: null, subject_pubkey: pubkey, origin: 'local' };
+        }
+    }
+    out.entities = registry.wasString ? JSON.stringify(entities) : entities;
+    return out;
+}
+
 function extensionVersion() {
     try {
         const api = (typeof browser !== 'undefined' && browser.runtime) ? browser
@@ -487,10 +507,7 @@ export async function collectBackup({ includeSourceBytes = true, shareable = fal
         databases[name] = await dumpDatabase(name, { skipStores });
     }
     let storage = await collectStorage();
-    if (shareable) {
-        storage = Object.fromEntries(Object.entries(storage)
-            .filter(([k]) => !PERSONAL_STORAGE_KEYS.has(k)));
-    }
+    if (shareable) storage = shareableStorage(storage);
     return {
         format: BACKUP_FORMAT,
         exportedAt: new Date().toISOString(),
@@ -511,10 +528,7 @@ export async function collectBackup({ includeSourceBytes = true, shareable = fal
  */
 export async function collectBackupBlob({ includeSourceBytes = true, shareable = false } = {}) {
     let storage = await collectStorage();
-    if (shareable) {
-        storage = Object.fromEntries(Object.entries(storage)
-            .filter(([k]) => !PERSONAL_STORAGE_KEYS.has(k)));
-    }
+    if (shareable) storage = shareableStorage(storage);
     const header = {
         format: BACKUP_FORMAT,
         exportedAt: new Date().toISOString(),

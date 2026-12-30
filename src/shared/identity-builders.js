@@ -1,20 +1,5 @@
-// Creator-binding wire — Phase 24.2 (docs/ENTITY_IDENTITY_DESIGN.md §4).
-//
-// Historically, two artifacts bound entity keys to their creator's primary identity:
-//
-//   1. the kind-30069 OwnedKeys MANIFEST — a replaceable event signed
-//      by the primary listing every owned entity pubkey. Revocation is
-//      republish-without-the-key; rotation is republish-under-the-new-
-//      primary. Works with ordinary author filters.
-//   2. a NIP-26-format `delegation` tag on entity-signed events — the
-//      strongest SELF-CONTAINED proof the primary authorized this key.
-//      X-Ray mints and verifies these itself; no relay support is
-//      assumed (the ecosystem objections to NIP-26 are about others
-//      having to implement it — X-Ray is its own primary consumer).
-//
-// Verification rule: creator-bound = manifest-listed AND token-valid;
-// either alone is "partial"; neither is unbound. Pure module — no
-// chrome, no DOM; signing stays with the callers.
+// Current descriptions use kind 30071. The historical manifest and
+// delegation readers below verify existing creator bindings only.
 
 import { Crypto } from './crypto.js';
 import { wikidataId } from './identity/wikidata.js';
@@ -52,27 +37,6 @@ export function parseSameAsLabelEvent(event) {
 // The OwnedKeys manifest (kind 30069)
 // ------------------------------------------------------------------
 
-/**
- * Build the unsigned manifest. `entities` = [{pubkey, id, name}] for
- * every OWNED entity (foreign/reference entities have no key of ours
- * and never appear). Deterministic order (by pubkey) so republish
- * comparisons are stable.
- */
-export function buildOwnedKeysManifest({ entities = [], createdAt = nowSeconds() } = {}) {
-    const rows = [...entities]
-        .filter((e) => e && e.pubkey)
-        .sort((a, b) => (a.pubkey < b.pubkey ? -1 : a.pubkey > b.pubkey ? 1 : 0));
-    const tags = [
-        ['d', OWNED_KEYS_D],
-        ['client', 'xray']
-    ];
-    for (const e of rows) {
-        tags.push(['p', e.pubkey, '', 'owned']);
-        tags.push(['owned', e.pubkey, String(e.id || ''), String(e.name || '')]);
-    }
-    return { kind: OWNED_KEYS_KIND, created_at: createdAt, tags, content: '' };
-}
-
 /** Parse a (signature-verified) 30069 back to its owned-key rows. */
 export function parseOwnedKeysManifest(event) {
     if (!event || event.kind !== OWNED_KEYS_KIND) return null;
@@ -94,12 +58,8 @@ export function parseOwnedKeysManifest(event) {
 /**
  * Build an unsigned researcher-signed addressable EntityRecord (kind 30071).
  *
- * Addressable by `d = entity.id` and authored by the user's primary/active
- * pubkey so 100% of an operator's entity registry syncs under ONE pubkey
- * on strict single-pubkey private relays. When the entity holds a derived
- * or legacy reference pubkey, it is carried via `['p', pubkey, '', 'entity']`
- * and `content.entity_pubkey` so claim/article/finding p-tag joins continue
- * to resolve without needing per-entity `kind 0` events.
+ * The selected researcher signs at d = entity.id. The public subject
+ * reference is carried in the entity p tag and content.entity_pubkey.
  */
 export function buildEntityRecordEvent({
     entity,
@@ -211,33 +171,9 @@ export function recordForSubject(event, pubkey) {
 // NIP-26 delegation tokens
 // ------------------------------------------------------------------
 
-/**
- * The NIP-26 conditions string for X-Ray entity keys: the kinds
- * entities actually sign, plus a bounded created_at window.
- * Deterministic field order (kinds sorted, then window).
- */
-export function entityDelegationConditions({ kinds = [0], from, until } = {}) {
-    const parts = [...kinds].sort((a, b) => a - b).map((k) => `kind=${k}`);
-    if (from != null) parts.push(`created_at>${from}`);
-    if (until != null) parts.push(`created_at<${until}`);
-    return parts.join('&');
-}
-
 /** The exact NIP-26 string the token signs. */
 export function delegationString(delegateePubkey, conditions) {
     return `nostr:delegation:${delegateePubkey}:${conditions}`;
-}
-
-/**
- * Mint a NIP-26 delegation tag: the primary signs
- * sha256("nostr:delegation:<delegatee>:<conditions>").
- * Returns ['delegation', <delegator pubkey>, <conditions>, <token>].
- */
-export async function mintDelegationTag(primaryPrivHex, delegateePubkey, conditions) {
-    const delegatorPubkey = Crypto.getPublicKey(primaryPrivHex);
-    const hash = await Crypto.sha256(delegationString(delegateePubkey, conditions));
-    const token = await Crypto.schnorrSignHash(hash, primaryPrivHex);
-    return ['delegation', delegatorPubkey, conditions, token];
 }
 
 /**

@@ -53,9 +53,9 @@ challenge or withdraw your own filing. Try `npm run smoke:replies` locally.
 
 ## Status
 
-**v0.8.0** (tagged 2026-07-20): every phase through 28, plus a post-28
-workflow wave (corpus-level audits, Entity Pages). Work merged since
-the tag is listed under `[Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md).
+**v0.9.0** uses the identity selected in Signing for new publications.
+Existing signed events and subject references stay intact. See the
+[release notes](CHANGELOG.md) for archive recovery and compatibility.
 Parity with the v4.2 userscript is long past; the project now spans the
 full **capture → structure → judge → publish** arc, plus a case
 workspace, a follow-based network layer, and corpus-intake automation.
@@ -349,7 +349,8 @@ Settings has four tabs.
   `preferences.relays`; `preferences.default_relays` (URL list) is
   auto-synced for back-compat.
 - **Signing** — choose Local / NIP-07 / NSecBunker. Local panel:
-  New identity… / Import nsec… / Show nsec… / Restore entity keys. NIP-07 panel: detection
+  New identity… / Import nsec… / Show nsec… / Review public references… / Review saved matches… / Reprocess archive…
+  NIP-07 panel: detection
   status. NSecBunker panel: URL + Test connection. An always-visible
   *Active method* line shows the chosen method and current npub.
 - **Advanced** — a **Reader** group (archive banner sensitivity) and a
@@ -408,7 +409,7 @@ runtime assets (cmaps / standard fonts / wasm) into `dist/`.
 │       │                          (+ metadata/, audit/, truth-builders.js,
 │       │                          forensic-*, entity-*, corpus-publish.js,
 │       │                          follow-publish.js for the other kinds)
-│       ├── local-key-manager.js   derived per-entity keypair registry
+│       ├── local-key-manager.js   archived subject references and storage locks
 │       ├── entity-{model,sync,dossier,page}.js   entities, NIP-78 sync,
 │       │                          dossiers + grounded entity pages
 │       ├── case-{dossier,graph,membership,synthesis,export}.js  cases

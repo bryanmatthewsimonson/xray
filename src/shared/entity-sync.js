@@ -1,40 +1,6 @@
-// Entity sync — Phase 6 of the v4.2 parity push (issue #17).
-//
-// Cross-device sync of the entity registry via encrypted
-// kind-30078 (NIP-78 app-specific data) events. Each entity ships
-// as its own event, addressable by `d: <entity_id>`, with content =
-// NIP-44 v2 encrypt-to-self payload of the full entity record
-// (including the entity's private key).
-//
-// Why encrypt-to-self: the user is both writer AND reader. They sign
-// with their primary identity; they decrypt with it too. NIP-44 v2
-// with ECDH(userPrivkey, userPubkey) produces a stable conversation
-// key derived only from the user's keypair — no relay or third party
-// ever sees the plaintext.
-//
-// Flow:
-//
-//   Device A (Push):
-//     for entity in Storage.entities:
-//       payload = JSON.stringify({ ...entity, keypair: {...}, schemaVersion: 1 })
-//       ct      = nip44Encrypt(payload, conversationKey)
-//       event   = buildEntitySyncEvent(entity.id, ct, entity.type, userPubkey)
-//       sign(event, userPrivkey)
-//       publish(relays, event)
-//
-//   Device B (Pull):
-//     events = queryRelays({ kinds:[30078], authors:[userPubkey], '#L':['xray/entity-sync'] })
-//     for event in events:
-//       payload = nip44Decrypt(event.content, conversationKey)
-//       record  = JSON.parse(payload)
-//       if record.updated > localRecord.updated:  // last-write-wins
-//         upsert entity row + LocalKeyManager keypair
-//
-// NIP-04 read fallback: the userscript (v4.x) pushes entity-sync
-// events with NIP-04 (AES-CBC + `?iv=` suffix) ciphertext. New X-Ray
-// pushes use NIP-44 v2. The pull path detects the `?iv=` suffix and
-// routes legacy events to nip04Decrypt with the raw ECDH shared
-// secret. Push remains NIP-44 only — userscript v4.x can read NIP-44.
+// Cross-device subject sync. New NIP-44 records contain public
+// references at versioned addresses. Historical NIP-04 and NIP-44
+// records remain readable. Only the selected Local identity signs.
 
 import { Crypto } from './crypto.js';
 import { Utils } from './utils.js';
@@ -110,7 +76,7 @@ export async function pushEntities({ userPrivkey, relays }) {
         try {
             if (EntityModel.isForeign(entity) || !entity.keypair?.pubkey) {
                 out.skipped++;
-                out.perEntity.push({ id: entity.id, ok: false, reason: 'no local keypair' });
+                out.perEntity.push({ id: entity.id, ok: false, reason: 'no local subject reference' });
                 continue;
             }
             const payload = serializeEntityForSync(entity);

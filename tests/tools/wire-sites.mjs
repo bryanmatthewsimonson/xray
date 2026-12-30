@@ -104,10 +104,12 @@ export function checkSites(rows, { sites, calls, references }, local = localObje
         // Multiple fixture shapes can use the same builder (30055).
         for (const site of new Set(Object.values(row.emitters || row.drafts || row.historical || {}))) {
             const symbol = site.split('#')[1];
-            expected.push([row.kind, site]);
             if (row.historical) {
-                assert.ok(!calls.has(site), 'retired builder used in src/ — ' + site);
-            } else if (row.drafts) {
+                assert.ok(!references.has(symbol) && !calls.has(site), 'retired builder used in src/ — ' + site);
+                continue; // Any production construction of these kinds must fail the exact inventory below.
+            }
+            expected.push([row.kind, site]);
+            if (row.drafts) {
                 assert.ok(!references.has(symbol) && !calls.has(site), 'reserved builder used in src/ — ' + site);
             } else {
                 assert.ok(calls.has(site), 'missing production call for ' + site);

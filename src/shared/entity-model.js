@@ -6,18 +6,20 @@ import { setWikidata, wikidataId } from './identity/wikidata.js';
 import { Storage } from './storage.js';
 import { Crypto } from './crypto.js';
 import { Utils } from './utils.js';
-import { LocalKeyManager, withStoreLock, lockedReadModifyWrite, storeRefusal, STORE_LOCKS } from './local-key-manager.js';
+import { LocalKeyManager, withKeyStoreLock, withStoreLock, lockedReadModifyWrite, storeRefusal, STORE_LOCKS } from './local-key-manager.js';
+import { matchSavedReferences, reconcileEntityReferences, repairFingerprint } from './entity-reconciliation.js';
+import { canonicalIdOf, generateEntityId, normalizeName } from './entity-id.js';
+import { archiveEvidence, reprocessArchive } from './archive-reprocess.js';
+import { matchClaimReview } from './claim-reference-review.js';
+import { DECISIONS_FORMAT, reviewDecisions } from './entity-decisions.js';
+import { HISTORY_FORMAT, matchHistoryReview } from './history-review.js';
+import { ALIAS_FORMAT, matchAliasReview } from './alias-review.js';
 import { isValidSuggestedBy } from './assessment-taxonomy.js';
 // Authored-field validation (Phase 19 §4) reads the field registry;
 // entity-field-schemas.js is dependency-free, so no cycle.
 import { getFieldDef } from './entity-field-schemas.js';
 import { inactive, readCaseStates } from './case-status.js';
-
-// Phase 24.1 — the domain-separation label for entity child-key
-// derivation (docs/ENTITY_IDENTITY_DESIGN.md). Versioned: changing the
-// derivation recipe means a NEW domain, never a silent change to this
-// one — every previously-derived pubkey depends on it.
-export const ENTITY_KEY_DOMAIN = 'xray-entity-v1';
+export { canonicalIdOf, ENTITY_KEY_DOMAIN, generateEntityId, normalizeName, entityTypeToTag } from './entity-id.js';
 
 // `case` (Phase 11.1; redefined by Phase 19's field schema and all of
 // Phase 20) is the RESEARCHER's investigation workspace — the project
@@ -35,21 +37,6 @@ export const ENTITY_KEY_DOMAIN = 'xray-entity-v1';
 export const ENTITY_TYPES = ['person', 'organization', 'place', 'thing', 'case'];
 
 /**
- * Map entity type → tag name used in kind-30023 article events.
- * Matches the shape event-builder.js:121 already produces.
- */
-export function entityTypeToTag(type) {
-    switch (type) {
-        case 'person':       return 'person';
-        case 'organization': return 'org';
-        case 'place':        return 'place';
-        case 'thing':        return 'thing';
-        case 'case':         return 'case';
-        default:             return 'thing';
-    }
-}
-
-/**
  * Emoji icon for each entity type. Used by the tagger popover and the
  * side-panel browser. Kept as a single source of truth so adding a new
  * type later (unlikely) touches one map.
@@ -61,49 +48,6 @@ export const ENTITY_ICONS = {
     thing:        '🔷',
     case:         '🗂️'
 };
-
-/**
- * Normalize a display name for ID derivation. Aggressive trim +
- * casefold + whitespace collapse so "Donald J. Trump  " and
- * "donald j. trump" hash to the same id — the alias mechanism handles
- * the *intentional* disambiguation cases.
- */
-export function normalizeName(name) {
-    return String(name || '').trim().replace(/\s+/g, ' ').toLowerCase();
-}
-
-/**
- * The canonical (root) entity id for `entityId` under a registry
- * SNAPSHOT — pure, no storage reads (E3/Phase 17A). Follows the
- * canonical_id chain depth-capped at 8 with a cycle guard; a dangling
- * chain stops at the last resolvable record; an unknown id returns
- * itself (callers holding ids the snapshot doesn't cover — e.g. a
- * just-deleted entity — must not explode).
- */
-export function canonicalIdOf(entityId, records) {
-    const all = records || {};
-    let cur = all[entityId];
-    if (!cur) return entityId;
-    const seen = new Set([cur.id]);
-    for (let i = 0; i < 8 && cur.canonical_id; i++) {
-        const next = all[cur.canonical_id];
-        if (!next || seen.has(next.id)) break;
-        seen.add(next.id);
-        cur = next;
-    }
-    return cur.id;
-}
-
-/**
- * Derive a deterministic id from {type, name}. Async because Crypto.sha256
- * uses crypto.subtle. 16-hex-char truncation gives a 64-bit space, way
- * more than enough for entity collisions under a single user's registry.
- */
-export async function generateEntityId(type, name) {
-    const key = `${type}:${normalizeName(name)}`;
-    const hash = await Crypto.sha256(key);
-    return `entity_${hash.slice(0, 16)}`;
-}
 
 /**
  * Exact-name lookup across every entity type — the deterministic id
@@ -169,19 +113,42 @@ function assertValidName(name) {
 
 // Provenance seam ('user' | 'llm:<model>'). Phase 14.5 LLM-assist stamps
 // 'llm:<model>' on suggested entities; this is a LOCAL record field only
-// — the kind-0 profile wire format is unchanged.
+// — only public fields enter descriptions.
 function cleanSuggestedBy(value) {
     const v = value === undefined || value === null ? 'user' : value;
     return isValidSuggestedBy(v) ? v : 'user';
 }
 
-// Compatibility for tag builders and graph readers. No secret is
-// recoverable from a reference-only row. Never mask a missing legacy key
-// with a newly minted reference.
+// Both generations expose only the public subject. A missing legacy slot
+// must never fall through to a different reference or a primary identity.
 function publicReference(record) {
-    const pubkey = record.foreign_pubkey || record.subject_pubkey;
-    if (record.keyName || !/^[0-9a-f]{64}$/.test(pubkey)) return null;
+    const pubkey = record.keyName
+        ? (record.keyName === 'entity:' + record.id && LocalKeyManager.getKey(record.keyName)?.pubkey)
+        : record.foreign_pubkey || record.subject_pubkey;
+    if (!/^[0-9a-f]{64}$/.test(pubkey)) return null;
     return { pubkey, privateKey: null, npub: Crypto.hexToNpub(pubkey), nsec: null };
+}
+
+function subjectView(record, sources) {
+    return { ...record, ...(sources && { historicalSources: sources }), keypair: publicReference(record) };
+}
+
+// Join legacy relationship addresses at read time, without writing into
+// any keyed row. Never deserialize routing instructions from a sync blob.
+function historicalSources(all) {
+    const byId = new Map();
+    for (const row of Object.values(all)) {
+        const proof = row.referenceRecovery;
+        if (proof?.method !== 'history-review' || !row.foreign_pubkey || row.keyName) continue;
+        for (const { id, address, url } of proof.bindings || []) {
+            for (const target of [id, address]) {
+                if (target === row.id || all[target]?.name !== row.name || all[target].type !== row.type) continue;
+                if (!byId.has(target)) byId.set(target, []);
+                byId.get(target).push({ url, reference: row.foreign_pubkey });
+            }
+        }
+    }
+    return byId;
 }
 
 // ONE REGISTRY, MANY PAGES (JOURNAL 2026-09-25): every write a locked read-modify-write of a FRESH strict
@@ -203,49 +170,87 @@ export function isForeignEntity(record) {
 }
 
 export const EntityModel = {
-    /**
-     * Return the merged entity record for `id`, or null if not found.
-     * Merges the persisted entity row with its LocalKeyManager keypair
-     * so callers see:
-     *   { id, name, type, canonical_id, keypair: { pubkey, privkey,
-     *     npub, nsec }, nip05, description, created, updated, keyName }
-     */
     get: async (id) => {
         if (!id) return null;
         const all = await Storage.get('entities', {});
-        const record = all[id];
-        if (!record) return null;
-        const key = record.keyName ? LocalKeyManager.getKey(record.keyName) : null;
-        return {
-            ...record,
-            keypair: key ? {
-                pubkey:     key.pubkey,
-                privateKey: key.privateKey,
-                npub:       key.npub,
-                nsec:       key.nsec
-            } : publicReference(record)
-        };
+        return all[id] ? subjectView(all[id], historicalSources(all).get(id)) : null;
     },
 
     getAll: async () => {
         const all = await Storage.get('entities', {});
-        const out = {};
-        for (const [id, record] of Object.entries(all)) {
-            const key = record.keyName ? LocalKeyManager.getKey(record.keyName) : null;
-            out[id] = {
-                ...record,
-                keypair: key ? {
-                    pubkey:     key.pubkey,
-                    privateKey: key.privateKey,
-                    npub:       key.npub,
-                    nsec:       key.nsec
-                } : publicReference(record)
-            };
-        }
-        return out;
+        const sources = historicalSources(all);
+        return Object.fromEntries(Object.entries(all).map(([id, record]) =>
+            [id, subjectView(record, sources.get(id))]));
     },
 
     readRecordsStrict: () => readRegistryStrict(),   // the stored records, read STRICTLY — to plan a write
+
+    // The preview has no write side effects. After review, take the locks
+    // in restore order and refuse if any binding or the signer changed.
+    reviewReferences: async ({ history, articles, active, review, savedPlan = null, archive = null }) => {
+        const claimReview = savedPlan?.format === 'xray-claim-review/1';
+        const decisionReview = savedPlan?.format === DECISIONS_FORMAT;
+        const historyReview = savedPlan?.format === HISTORY_FORMAT;
+        if (archive && savedPlan && !claimReview && !decisionReview && !historyReview) throw new Error('Review saved matches separately from archive reprocessing.');
+        if ((claimReview || decisionReview || historyReview) && !archive?.signedClaims) throw new Error('Signed claim review needs local claim history.');
+        const snapshot = async () => {
+            const [entities, keys, prefs, primary] = await Promise.all([
+                readRegistryStrict(), readRegistryStrict('local_keys'),
+                Storage.getStrict('preferences'), Storage.getStrict('local_primary_identity')
+            ]);
+            if (prefs?.signing_method !== 'local' || !active || primary?.pubkey !== active) {
+                throw new Error('Local signing identity changed. Review Signing and try again.');
+            }
+            return { entities, keys: Object.entries(keys).map(([name, key]) => [name, key.pubkey]),
+                ...(decisionReview && { corrections: await readRegistryStrict('claim_corrections') }) };
+        };
+        const before = await snapshot();
+        const localPlan = reconcileEntityReferences({ entities: before.entities, publicKeys: new Map(before.keys),
+            active, history, articles });
+        let plan = localPlan;
+        if (savedPlan?.format === ALIAS_FORMAT) {
+            const aliases = await matchAliasReview(savedPlan, active, before.entities, new Map(before.keys));
+            plan = { ...aliases, held: localPlan.held, skipped: localPlan.changes.length };
+        } else if (savedPlan && !archive) {
+            plan = await matchSavedReferences(savedPlan, active, before.entities, localPlan);
+        }
+        if (archive) {
+            const inputs = { ...archive, active, articles, plan, history, publicKeys: new Map(before.keys),
+                primary: await Storage.getStrict('local_primary_identity') };
+            plan = await reprocessArchive(inputs);
+            if (claimReview) plan = await matchClaimReview(savedPlan, active, before.entities, plan);
+            if (decisionReview) plan = await reviewDecisions({ ...inputs, current: before.entities, plan,
+                saved: savedPlan, corrections: before.corrections, includePrevious: false });
+            if (historyReview) plan = await matchHistoryReview({ ...inputs, current: before.entities, plan, saved: savedPlan,
+                readProfile: async pk => Object.values(await Storage.getStrict('identity_profiles', {})).find(p => p.pubkey === pk) });
+        }
+        const { changes, held } = plan;
+        const fingerprint = plan.aliases ? plan.fingerprint : await repairFingerprint(active, plan);
+        const evidence = archive ? archiveEvidence(plan.scan) : null;
+        const claimMatches = changes.filter(c => c.kind === 'claimLocal' || c.kind === 'claimForeign')
+            .map(c => plan.entities[c.id].name.replace(/\s+/g, ' ').slice(0, 80)).sort();
+        const skipped = plan.skipped || 0;
+        if (!changes.length || !await review({ changes, held, active, fingerprint, evidence, claimMatches, skipped,
+            decisions: plan.decisions, historical: plan.historical, aliases: plan.aliases })) {
+            return { applied: 0, changes, held, evidence, skipped };
+        }
+        await withKeyStoreLock(() => withEntityStoreLock(async () => {
+            if (JSON.stringify(await snapshot()) !== JSON.stringify(before)) {
+                throw new Error('The registry or keys changed. Review the references again.');
+            }
+            const written = plan.decisions?.correction
+                ? await Storage.setMany({ entities: plan.entities, claim_corrections: plan.corrections })
+                : await Storage.set('entities', plan.entities);
+            if (!written) throw new Error('Could not save the registry.');
+            const saved = await snapshot();
+            if (JSON.stringify(saved.entities) !== JSON.stringify(plan.entities) ||
+                JSON.stringify(saved.corrections) !== JSON.stringify(plan.corrections) ||
+                JSON.stringify(saved.keys) !== JSON.stringify(before.keys)) {
+                throw new Error('Registry saved but verification failed. Check the local archive before retrying.');
+            }
+        }));
+        return { applied: changes.length, changes, held, fingerprint, evidence, skipped };
+    },
 
     /**
      * Create a new entity. Allocate a public subject reference and a hash-based
@@ -330,74 +335,22 @@ export const EntityModel = {
         return await EntityModel.get(id);
     },
 
-    /**
-     * Recover only keys whose recorded derivation root matches. An
-     * unstamped legacy key may have been random or from a different
-     * profile. Rebuilding it blindly would silently change every join.
-     */
-    restoreDerivedKeys: async () => {
-        const primary = await Storage.primaryIdentity.get();
-        if (!primary || !primary.privateKey) {
-            throw new Error('restoreDerivedKeys: no primary identity to derive from');
-        }
-        const primaryPubkey = primary.pubkey || Crypto.getPublicKey(primary.privateKey);
-        // "Present" is judged against STORAGE, not this page's Map: an
-        // empty or stale Map made this re-derive keys that existed —
-        // re-keying legacy random-keyed entities (JOURNAL 2026-09-24).
-        await LocalKeyManager.refresh();
-        const all = await readRegistryStrict();   // unreadable is an error, never "nothing to restore"
-        const restored = [];
-        const skipped = [];
-        for (const record of Object.values(all)) {
-            // Foreign/reference entities carry no key of ours.
-            if (!record || !record.keyName) continue;
-            if (LocalKeyManager.getKey(record.keyName)) continue;   // present — leave it
-            if (record.derived_from !== primaryPubkey || record.keyName !== 'entity:' + record.id) {
-                skipped.push({ id: record.id, name: record.name, derived_from: record.derived_from });
-                continue;
-            }
-            const child = await Crypto.deriveChildKey(primary.privateKey, ENTITY_KEY_DOMAIN, record.id);
-            // One locked write per key — never hold the (non-reentrant)
-            // keystore lock across this loop. A key another page
-            // installed since the refresh is present: leave it.
-            let installed;
-            try {
-                installed = await LocalKeyManager.installDerivedKey(record.keyName, child, {
-                    entityId: record.id, entityName: record.name, entityType: record.type, restored: true
-                });
-            } catch (err) {
-                if (/Key conflict/.test(String(err && err.message))) continue;
-                throw err;
-            }
-            restored.push({ id: record.id, name: record.name, keyName: record.keyName, pubkey: installed.pubkey, verified: true });
-        }
-        return { restored, skipped };
-    },
-
-    /**
-     * Upsert an entity record AS GIVEN — id included (Phase 11.8).
-     * Unlike `create`, the id is NOT re-derived from (type, name):
-     * collaboration bundles must preserve the exporter's id, which can
-     * diverge from sha(type:name) after renames, and the id is what
-     * `keyName` and claim `about` refs point at. Existing records are
-     * patched (name/description/nip05/canonical_id/keyName); missing
-     * ones are written whole. Keypair installation is the caller's job
-     * (LocalKeyManager.importKey) — this only writes the record.
-     */
+    // Preserve the original id across renames and refuse rebinding. An
+    // imported record can supply public references, never a key slot.
     importRecord: async (row) => {
         if (!row || typeof row.id !== 'string' || !/^entity_[0-9a-f]{16}$/.test(row.id)) {
             throw new Error('importRecord: row.id must be an entity id');
         }
         const name = assertValidName(row.name);
         assertValidType(row.type);
-        // SECURITY: keyName is ALWAYS derived from the id — never taken
-        // from the row. A caller-supplied keyName could bind the record
-        // to the reserved `xray:user` primary-identity slot.
+        // Only consult the entity's own historical slot. Disregard
+        // any key name supplied by an importing file.
         const derivedKeyName = `entity:${row.id}`;
         const keys = await readRegistryStrict('local_keys');
 
         await mutateRegistry((all) => {
         const existing = all[row.id];
+        if (existing?.keyName && existing.keyName !== derivedKeyName) throw new Error('Subject reference conflict.');
         // Foreign keyless rows (KS.3): a row carrying a foreign_pubkey
         // imports keyless — unless a local key is already installed
         // under this id (never downgrade a keyed entity to foreign).
@@ -420,7 +373,8 @@ export const EntityModel = {
         if (Array.isArray(row.external_ids)) reference.external_ids = row.external_ids.filter(v => typeof v === 'string');
         const foreignPubkey = !localSubject && !keys[derivedKeyName]
             ? (rowForeign || existingForeign) : null;
-        const keyName = foreignPubkey || localSubject ? null : derivedKeyName;
+        const keyName = foreignPubkey || localSubject ? null
+            : existing?.keyName || (keys[derivedKeyName] ? derivedKeyName : null);
         const now = Math.floor(Date.now() / 1000);
         if (existing) {
             all[row.id] = {
@@ -575,7 +529,7 @@ export const EntityModel = {
         if (updates.nip05 != null)       patched.nip05 = updates.nip05;
         if ('canonical_id' in updates)   patched.canonical_id = updates.canonical_id || null;
         // E2 external identifiers ('wikidata:Q42', 'url:https://…') —
-        // published as NIP-39 `i` tags on the entity's kind-0.
+        // published as NIP-39 `i` tags on the author's kind 30071.
         // Whole-array replace, deduped; empty clears.
         if ('external_ids' in updates) {
             const list = Array.isArray(updates.external_ids)
@@ -603,7 +557,7 @@ export const EntityModel = {
     },
 
     // The side panel rechecks references while holding the Library
-    // lock. A retired case never takes its signing key or aliases with it.
+    // lock. A retired case never takes its archived key or aliases with it.
     retireEmptyCase: (id, checkReferences) => withEntityStoreLock(async () => {
         const records = await readRegistryStrict();
         const root = records[id];
@@ -617,7 +571,7 @@ export const EntityModel = {
     }),
 
     /**
-     * Delete an entity and its keypair. Any other entity aliased to this
+     * Delete only the registry row. Preserve its archived key. Any other entity aliased to this
      * one loses its canonical link (set to null) rather than being
      * orphan-deleted — cascading deletes on a knowledge graph are rude.
      */
@@ -643,12 +597,6 @@ export const EntityModel = {
         return { write: true, result: record };
         });
         if (!record) return false;
-
-        // Delete the keypair too — the entity no longer signs for
-        // anything. The relay-published kind-0 stays, of course.
-        if (record.keyName) {
-            try { await LocalKeyManager.deleteKey(record.keyName); } catch (_) { /* best-effort */ }
-        }
 
         if (unlinkedAliases > 0) {
             Utils.log('Deleted entity', id, '— unlinked', unlinkedAliases, 'alias(es)');
@@ -759,7 +707,7 @@ export const EntityModel = {
         return await EntityModel.update(id, { canonical_id: null });
     },
 
-    // Preserve legacy stamps. Only a matching 30071 revision confirmed by
+    // Legacy profile stamps are read-only. Only a matching 30071 revision confirmed by
     // a specific relay under the same author can suppress a new write.
     markPublished: async (id, eventId, confirmation = null) => {
         const found = await mutateRegistry((all) => {
@@ -779,28 +727,6 @@ export const EntityModel = {
         }
         record.publishedAt = Math.floor(Date.now() / 1000);
         if (eventId) record.publishedEventId = eventId;
-        all[id] = record;
-        return { write: true, result: true };
-        });
-        return found ? await EntityModel.get(id) : null;
-    },
-
-    /**
-     * Stamp the 19.7 corpus-publishing state — the profile content hash
-     * (computed by entity-profile.js) plus event id. Bypasses update()
-     * for the same reason markPublished does: stamping a publish must
-     * not bump `updated`, or every publish would look like a local
-     * edit and re-trigger itself forever. (The fact-sheet stamps
-     * retired 2026-07-20 with kind 30067; legacy
-     * publishedFactSheet* fields on stored records are inert.)
-     */
-    markProfilePublished: async (id, { profileEventId = null, profileHash = null } = {}) => {
-        const found = await mutateRegistry((all) => {
-        const record = all[id];
-        if (!record) return { write: false, result: false };
-        record.profilePublishedAt = Math.floor(Date.now() / 1000);
-        if (profileEventId)   record.publishedProfileEventId = profileEventId;
-        if (profileHash)      record.publishedProfileHash = profileHash;
         all[id] = record;
         return { write: true, result: true };
         });

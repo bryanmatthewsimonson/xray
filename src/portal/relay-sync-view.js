@@ -446,7 +446,7 @@ export async function renderRelaySyncView(host, {
 
     function updateEntityKeysNote(count) {
         if (count > 0) {
-            entityKeysNote.textContent = `+ ${count.toLocaleString()} local entity key(s) — kind-0 profiles are fetched automatically when the entity option below is checked.`;
+            entityKeysNote.textContent = `+ ${count.toLocaleString()} local subject reference(s) — historical kind-0 profiles are fetched automatically when the entity option below is checked.`;
             entityKeysNote.hidden = false;
         } else {
             entityKeysNote.hidden = true;
@@ -546,7 +546,7 @@ export async function renderRelaySyncView(host, {
     const optEntities = makeCheckboxRow(
         'Fetch referenced entity profiles (kind 0) & decrypt entity backups (kind 30078)',
         true,
-        'Recovers entity names/types and restores entity private keys whenever a matching decrypt key is present.'
+        'Recover names, types and public references, including those in older encrypted records.'
     );
     const optLegacyNac = makeCheckboxRow(
         'Include nostr-article-capture legacy captures & links',
@@ -818,7 +818,7 @@ export async function renderRelaySyncView(host, {
     const bEntitySync = makeCheckboxRow(
         'Push encrypted entity sync (kind 30078) + NIP-65 relay list (kind 10002)',
         false,
-        'Uses Local signing to encrypt subject references and legacy entity keys for recovery.'
+        'Use the selected Local identity to encrypt subject references. Legacy entity keys stay in the archive.'
     );
     bucketWrap.appendChild(bVerbatim.label);
     bucketWrap.appendChild(bPreJournal.label);
@@ -1045,9 +1045,10 @@ export async function renderRelaySyncView(host, {
                 { label: 'Entity sync + NIP-65', value: c.entitySync, detail: 'primary-signed 30078 + 10002' },
                 {
                     label: 'Skipped',
-                    value: currentPushPlan.skippedConfirmed + currentPushPlan.skippedOtherAuthors + currentPushPlan.skippedEntityKind0,
+                    value: currentPushPlan.skippedConfirmed + currentPushPlan.skippedOtherAuthors + currentPushPlan.skippedEntityKind0 + currentPushPlan.skippedKeyBackups,
                     detail: `${currentPushPlan.skippedConfirmed} already on target`
                         + (currentPushPlan.skippedOtherAuthors ? ' · ' + currentPushPlan.skippedOtherAuthors + ' other authors or historical manifests' : '')
+                        + (currentPushPlan.skippedKeyBackups ? ' · ' + currentPushPlan.skippedKeyBackups + ' legacy key backups' : '')
                         + (currentPushPlan.skippedEntityKind0 ? ` · ${currentPushPlan.skippedEntityKind0} legacy kind-0` : '')
                 }
             ]);

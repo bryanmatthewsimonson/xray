@@ -24,7 +24,7 @@
 // workspace it was loaded under, so a Map kept across a switch (a failed
 // or unfinished refresh) serves no key. A step of an operation planned in
 // one workspace (create, delete, importRecord / importForeign, the
-// case-bundle import, the pull, restoreDerivedKeys) is refused rather than
+// case-bundle import, the pull) is refused rather than
 // redone in another. What a page holds across a switch is refused, not
 // re-paired: signEvent refuses a key that does not hold the event's
 // pubkey, and the case bundle produces no file if the pointer moved. The
@@ -190,7 +190,7 @@ const { Utils } = await import('../src/shared/utils.js');
 const { LocalKeyManager, lockedReadModifyWrite, withStoreLock } = await import('../src/shared/local-key-manager.js');
 const { EntityModel: A } = await import('../src/shared/entity-model.js');
 const { EntityModel: B } = await import('../src/shared/entity-model.js?page=B');
-const { pullEntities, serializeEntityForSync } = await import('../src/shared/entity-sync.js');
+const { pullEntities } = await import('../src/shared/entity-sync.js');
 const { NostrClient } = await import('../src/shared/nostr-client.js');
 const { applyBackup, mergeBackup, BACKUP_FORMAT } = await import('../src/shared/backup.js');
 const { resetWorkspace, workspaceBackup } = await import('../src/shared/identity-profiles.js');
@@ -269,7 +269,7 @@ async function reset() {
 
 async function syncEvent(record, eventId) {
     const convKey = await Crypto.nip44GetConversationKey(TV1.privateKey, TV1.pubkey);
-    const content = await Crypto.nip44Encrypt(serializeEntityForSync(record), convKey);
+    const content = await Crypto.nip44Encrypt(JSON.stringify({ ...record, schemaVersion: 1 }), convKey);
     return { id: eventId, kind: 30078, pubkey: TV1.pubkey, created_at: FIXED_TIME_S, tags: [], content };
 }
 function pulledRecord(tv, updated) {
@@ -323,7 +323,7 @@ for (const mode of ['lastError', 'throw']) {
         assertRefused(e2, 'importForeign');
     });
 
-    test(`update / linkAlias / delete / markPublished / markProfilePublished: a failed read is an error, not "not found" (${mode})`, async () => {
+    test(`update / linkAlias / delete / markPublished: a failed read is an error, not "not found" (${mode})`, async () => {
         await reset();
         seed('entities', { [E1]: row(E1, 'One'), [E2]: row(E2, 'Two') });
         const before = _store.get('entities');
@@ -335,25 +335,12 @@ for (const mode of ['lastError', 'throw']) {
             got.linkAlias = await attempt(() => A.linkAlias(E2, E1));
             got.delete = await attempt(() => A.delete(E1));
             got.markPublished = await attempt(() => A.markPublished(E1, 'ev'));
-            got.markProfilePublished = await attempt(() => A.markProfilePublished(E1, { profileEventId: 'ev' }));
         } finally { fail.registry = null; errs.restore(); }
         assert.ok(_store.get('entities') === before, 'the registry is byte-for-byte unchanged');
         for (const [label, err] of Object.entries(got)) assertRefused(err, label);
     });
 
-    test(`restoreDerivedKeys: a failed registry read is an error, never "nothing to restore" (${mode})`, async () => {
-        await reset();
-        await Storage.primaryIdentity.set(TV1.privateKey);
-        seed('entities', { [E1]: { ...row(E1, 'Lost Key'), derived_from: TV1.pubkey } });   // its key is missing
-        failReads('registry', mode);
-        const errs = captureErrors();
-        let err;
-        try { err = await attempt(() => A.restoreDerivedKeys()); } finally { fail.registry = null; errs.restore(); }
-        assert.deepEqual(Object.keys(readJson('local_keys')), [], 'nothing was derived from an unread registry');
-        assertRefused(err, 'restoreDerivedKeys');
-        const { restored } = await A.restoreDerivedKeys();
-        assert.deepEqual(restored.map((r) => r.id), [E1], 'with the read back, the restore finds the missing key');
-    });
+
 }
 
 test('entity-sync pull: every registry read failing — the pull refuses, no record erased, no key replaced', async () => {
@@ -461,17 +448,6 @@ test('a case-bundle import over an unreadable registry refuses before installing
     assertRefused(err, 'importCaseBundle (mid-loop)');
 });
 
-test('restoreDerivedKeys leaves unstamped rows and the keystore untouched', async () => {
-    await reset();
-    await Storage.primaryIdentity.set(TV1.privateKey);
-    seed('entities', { [E1]: row(E1, 'Lost Key') });
-    const before = _store.get('entities');
-    const out = await A.restoreDerivedKeys();
-    assert.deepEqual(out.skipped.map(r => r.id), [E1]);
-    assert.deepEqual(Object.keys(readJson('local_keys')), []);
-    assert.equal(_store.get('entities'), before);
-});
-
 test('a registry that is not an object stops create, the pull and a bundle import before any key is written', async () => {
     await reset();
     await Storage.primaryIdentity.set(TV1.privateKey);
@@ -494,7 +470,7 @@ test('a registry that is not an object stops create, the pull and a bundle impor
     }
 });
 
-test('a case-bundle import whose key install the keystore refuses stops there — never filed as a conflict or a malformed row', async () => {
+test('a case-bundle import with an unreadable archived key stops there — never filed as a conflict or a malformed row', async () => {
     await reset();
     seed('entities', { [E1]: row(E1, 'One') });
     const bundle = { format: CASE_BUNDLE_FORMAT, version: 1, case_id: EX, entities: [{ ...row(EX, 'Bundled'), privkey: TV2.privateKey }] };
@@ -508,17 +484,14 @@ test('a case-bundle import whose key install the keystore refuses stops there �
 
 // ---- 2. signing pubkey guard & wholesale safety ------------------------------
 
-test('signEvent refuses a key that does not hold the event\'s pubkey', async () => {
+test('a legacy slot cannot sign even when the public key matches', async () => {
     await reset();
-    const kn = `entity:${E1}`;
+    const kn = 'entity:' + E1;
     seed('local_keys', { [kn]: keyRecord(kn, TV2) });
     await LocalKeyManager.refresh();
-    const unsigned = { kind: 0, content: '{}', tags: [], created_at: FIXED_TIME_S, pubkey: TV3.pubkey };
-    const err = await attempt(() => LocalKeyManager.signEvent(unsigned, kn));
-    assert.equal(unsigned.sig, undefined, 'nothing was signed');
-    assert.match(String(err && err.message), /Key mismatch: entity:\S+ does not hold the event's pubkey/);
-    const ok = await LocalKeyManager.signEvent({ kind: 0, content: '{}', tags: [], created_at: FIXED_TIME_S, pubkey: TV2.pubkey }, kn);
-    assert.ok(ok.pubkey === TV2.pubkey && await Crypto.verifySignature(ok), 'an event whose pubkey the key holds still signs');
+    assert.equal(LocalKeyManager.getKey(kn).pubkey, TV2.pubkey);
+    assert.equal(LocalKeyManager.getKey(kn).privateKey, undefined);
+    assert.equal(LocalKeyManager.signEvent, undefined);
 });
 
 const fromFile = () => backupWith({ entities: JSON.stringify({ [E3]: row(E3, 'From File') }) });
@@ -671,7 +644,7 @@ test('import, adopt, alias, delete and publish-stamps from two pages at once: no
         A.linkAlias(E2, E1),
         B.delete(E3),
         A.markPublished(E1, 'ev-1'),
-        B.markProfilePublished(E2, { profileEventId: 'ev-2' })
+        B.markPublished(E2, 'ev-2')
     ]);
     const ents = readJson('entities');
     const lost = [];
@@ -680,7 +653,7 @@ test('import, adopt, alias, delete and publish-stamps from two pages at once: no
     if (!ents[E2] || ents[E2].canonical_id !== E1) lost.push('the alias link');
     if (ents[E3]) lost.push('the delete');
     if (!ents[E1] || ents[E1].publishedEventId !== 'ev-1') lost.push('the publish stamp');
-    if (!ents[E2] || ents[E2].publishedProfileEventId !== 'ev-2') lost.push('the profile stamp');
+    if (!ents[E2] || ents[E2].publishedEventId !== 'ev-2') lost.push('the second stamp');
     assert.deepEqual(lost, [], 'every page\'s write is in the registry');
 });
 
@@ -762,9 +735,9 @@ test('entity writers serialize on the Web Lock "xray.entities" and never nest an
             B.importForeign({ name: 'Foreign', type: 'person', pubkey: TV2.pubkey }),
             A.linkAlias(E2, E1),
             B.markPublished(E1, 'ev'),
-            A.markProfilePublished(E2, { profileEventId: 'ev' })
+            A.markPublished(E2, 'ev')
         ]), 3000, 'parallel entity writers');
-        await withTimeout(A.restoreDerivedKeys(), 3000, 'restoreDerivedKeys');
+        await withTimeout(A.readRecordsStrict(), 3000, 'readRecordsStrict');
         await withTimeout(pullWith([ev]), 3000, 'pull');
         await withTimeout(B.delete(EX), 3000, 'delete');
     } finally {
@@ -773,7 +746,7 @@ test('entity writers serialize on the Web Lock "xray.entities" and never nest an
     }
     const entityLocks = requested.filter((n) => n === 'xray.entities').length;
     assert.ok(entityLocks >= 9, `every registry write took the lock (saw ${entityLocks})`);
-    assert.deepEqual([...new Set(requested)].sort(), ['xray.entities', 'xray.local_keys'], 'the registry lock and the keystore lock, nothing else');
+    assert.deepEqual([...new Set(requested)].sort(), ['xray.entities'], 'registry operations no longer mutate the keystore');
     const ents = readJson('entities');
     for (const id of [E1, E2, E3, PULL_ID]) assert.ok(ents[id], `${id} survived`);
     assert.equal(ents[EX], undefined, 'the delete held');

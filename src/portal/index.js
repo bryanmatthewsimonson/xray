@@ -155,7 +155,7 @@ function renderIdentityChips() {
     }
     if (state.entities.length > 0) {
         const chip = el('span', 'xr-chip xr-chip--entity');
-        chip.appendChild(el('span', 'xr-chip__key', `${state.entities.length} entity key(s)`));
+        chip.appendChild(el('span', 'xr-chip__key', `${state.entities.length} subject reference(s)`));
         chip.title = state.entities.map((e) => `${e.name} (${e.type})`).join('\n');
         host.appendChild(chip);
     }

@@ -37,7 +37,7 @@ const { EntityModel } = await import('../src/shared/entity-model.js');
 const { ClaimModel } = await import('../src/shared/claim-model.js');
 const { LocalKeyManager } = await import('../src/shared/local-key-manager.js');
 const { Storage } = await import('../src/shared/storage.js');
-const { seedPrimary, createLegacyEntity } = await import('./seed-primary.mjs');
+const { seedPrimary, createLegacyEntity, seedSyncKey } = await import('./seed-primary.mjs');
 
 // Legacy fixtures require a primary for child derivation.
 function resetState() {
@@ -65,7 +65,7 @@ async function seedCase() {
 
 // ---------------------------------------------------------------------
 
-test('bundle: collect gathers the case orbit with keys', async () => {
+test('bundle: collect gathers the case orbit with public references only', async () => {
     resetState();
     const { kase, person, org } = await seedCase();
     // An unrelated entity must NOT ride along.
@@ -77,8 +77,9 @@ test('bundle: collect gathers the case orbit with keys', async () => {
     assert.deepEqual(bundle.entities.map((e) => e.id).sort(),
         [kase.id, person.id, org.id].sort(), 'case + about + entity source, nothing else');
     for (const e of bundle.entities) {
-        assert.match(e.privkey, /^[0-9a-f]{64}$/, `${e.name} carries its key`);
-        assert.equal(e.keyName, `entity:${e.id}`);
+        assert.match(e.subject_pubkey, /^[0-9a-f]{64}$/);
+        assert.equal(e.privkey, undefined);
+        assert.equal(e.keyName, undefined);
     }
     const ben = bundle.entities.find((e) => e.id === person.id);
     assert.equal(ben.name, 'Reckless Ben', 'post-rename name with the ORIGINAL id');
@@ -108,7 +109,7 @@ test('bundle: import on a fresh install — same ids, same pubkeys', async () =>
     const r = await importCaseBundle(parsed);
     assert.equal(r.added, 3);
     assert.equal(r.updated, 0);
-    assert.equal(r.keysInstalled, 3);
+    assert.equal(r.keysInstalled, 0);
     assert.deepEqual(r.conflicts, []);
     assert.equal(r.caseId, kase.id);
 
@@ -118,7 +119,7 @@ test('bundle: import on a fresh install — same ids, same pubkeys', async () =>
         const imported = await EntityModel.get(id);
         assert.ok(imported, `${id} exists under its original id`);
         assert.equal(imported.keypair.pubkey, pubkey, 'same pubkey as the exporter');
-        assert.ok(imported.keypair.privateKey, 'can sign (kind-0 publish works)');
+        assert.equal(imported.keypair.privateKey, null);
     }
     const ben = await EntityModel.get(person.id);
     assert.equal(ben.name, 'Reckless Ben');
@@ -183,7 +184,7 @@ test('bundle: malformed input is rejected or skipped', async () => {
 test('bundle: SECURITY — a crafted keyName cannot bind/plant the primary identity', async () => {
     resetState();
     // The victim has a primary identity key.
-    await LocalKeyManager.importKey('xray:user', '7'.repeat(64), {});
+    await seedSyncKey('7'.repeat(64));
     const victimPrimary = LocalKeyManager.getKey('xray:user').pubkey;
 
     // Exfiltration attempt: a reference-only row (no privkey) whose
@@ -194,16 +195,11 @@ test('bundle: SECURITY — a crafted keyName cannot bind/plant the primary ident
         entities: [{ id, name: 'Trojan', type: 'person', keyName: 'xray:user', privkey: null }]
     });
     const ent = await EntityModel.get(id);
-    assert.equal(ent.keyName, `entity:${id}`, 'keyName is derived from the id, never the bundle');
-    // The entity does NOT merge the primary keypair, so a re-share can't leak it.
+    assert.equal(ent.keyName, null);
+    // The entity cannot access a different slot's public or private key.
     const reexport = await collectCaseBundle(id).catch(() => null);
-    // (collectCaseBundle of a non-case still returns a bundle; the point
-    // is the entity carries its OWN key, not xray:user's.)
-    if (reexport) {
-        const row = reexport.entities.find((e) => e.id === id);
-        assert.notEqual(row && row.privkey, LocalKeyManager.getKey('xray:user').privateKey,
-            'entity never exports the primary private key');
-    }
+    assert.equal(reexport.entities[0].privkey, undefined);
+    assert.equal(reexport.entities[0].subject_pubkey, undefined);
 
     // Planting attempt: an attacker key aimed at xray:user must not
     // overwrite the victim's primary.
@@ -212,6 +208,10 @@ test('bundle: SECURITY — a crafted keyName cannot bind/plant the primary ident
         format: CASE_BUNDLE_FORMAT, version: 1,
         entities: [{ id: id2, name: 'Planter', type: 'person', keyName: 'xray:user', privkey: '9'.repeat(64) }]
     });
+    const { Crypto } = await import('../src/shared/crypto.js');
+    assert.equal((await EntityModel.get(id2)).subject_pubkey, Crypto.getPublicKey('9'.repeat(64)));
+    assert.equal(LocalKeyManager.getKey('entity:' + id2), null);
+    assert.ok(!_stateStore.get('local_keys').includes('9'.repeat(64)));
     assert.equal(LocalKeyManager.getKey('xray:user').pubkey, victimPrimary,
         'primary identity is untouched');
 });
@@ -231,7 +231,7 @@ test('bundle round-trips a foreign keyless entity', async () => {
     const bundle = await collectCaseBundle(kase.id);
     const row = bundle.entities.find((r) => r.id === foreign.id);
     assert.ok(row, 'foreign entity exports');
-    assert.equal(row.privkey, null);
+    assert.equal(row.privkey, undefined);
     assert.equal(row.foreign_pubkey, 'a'.repeat(64));
 
     resetState();   // the collaborator's fresh install
@@ -255,7 +255,8 @@ test('bundle keyed rows are unchanged by the foreign field', async () => {
     const bundle = await collectCaseBundle(kase.id);
     const row = bundle.entities.find((r) => r.id === person.id);
     assert.equal(row.foreign_pubkey, null);
-    assert.ok(row.privkey);
+    assert.equal(row.subject_pubkey, person.keypair.pubkey);
+    assert.equal(row.privkey, undefined);
 });
 
 // ---------------------------------------------------------------------

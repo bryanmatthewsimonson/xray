@@ -12,17 +12,42 @@ them), **Security**, and **Docs & process**.
 
 ## [Unreleased]
 
-Everything merged to `main` since v0.8.0, reconstructed on 2026-09-25
-from the merged pull requests (`git log --first-parent v0.8.0..main`,
-through #394, merged 2026-09-26) and the engineering journal (`docs/journal/`). Features
-marked default-off stay inert until their flag is turned on.
+## [0.9.0] — 2026-12-30
+
+### Signing and archive recovery
+
+- New publications use the author selected in **Settings → Signing**.
+  Entity descriptions use kind 30071 and retain the subject's public
+  reference. Installing this release does not republish older work.
+- Existing entity keys remain in full backups. Keep these backups private.
+  New case bundles and encrypted subject sync records carry public
+  references. Older bundles may contain signing keys. Update receiving
+  clients before exchanging version 2 bundles.
+- New encrypted subject records use separate `xray-subject-v2:` addresses.
+  Existing encrypted copies, signatures and relationship coordinates
+  remain available. Historical profiles and key manifests stay readable.
+- Review public references and alias decisions locally before saving.
+  Keep source-specific links and corrections without editing signed events.
+  Relay Sync can include unpublished work. Review its groups before sending.
+
+### Research and interoperability
+
+- Find related material across sources, follow researchers, inspect
+  attributed links and review signed findings and replies.
+- Share reviewed links through the Web Lens, check coverage and discover
+  related editions, podcast episodes and arXiv revisions.
+- The repository also includes the Core SDK, protocol conformance vectors,
+  a self-hosted indexer, read-only research tools and workflow integrations.
+  These tools are distributed separately from the extension ZIP.
+
+The following sections cover earlier changes since v0.8.0. See the
+[engineering journal](docs/JOURNAL.md) for the complete history.
 
 ### Wire format
 
-No event X-Ray published before changes meaning. Everything below is
-additive except two entries: the Instagram capture fix, which changes
-tag values on new captures, and the reservation of kinds 30050–30053
-and 9803, a retirement of kinds that were never emitted.
+Earlier signed events retain their meaning. The Instagram capture fix
+changes tag values on new captures. Kinds 30050–30053 and 9803 are
+reserved and were never emitted.
 
 - **Kind 30055 `relationship` gains `depends-on`** — the claim
   dependency edge (source depends on target: the source claim cannot

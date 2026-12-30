@@ -75,9 +75,9 @@ const TB = await import('../../src/shared/truth-builders.js');
 const CP = await import('../../src/shared/corpus-publish.js');
 const EPP = await import('../../src/shared/entity-page-publish.js');
 const XP = await import('../../src/shared/extraction-publish.js');
+const legacyIdentity = await import('./legacy-identity.mjs');
 const IB = await import('../../src/shared/identity-builders.js');
 const MN = await import('../../src/shared/mention-notes.js');
-const ES = await import('../../src/shared/entity-sync.js');
 const PA = await import('../../src/shared/identity/platform-account.js');
 const BL = await import('../../src/shared/blossom.js');
 const AT = await import('../../src/shared/atom-builders.js');
@@ -263,12 +263,12 @@ export const SPECS = [
             entity: { id: ENTITY_ID, name: 'W.H.O.', type: 'organization', nip05: '', keypair: { pubkey: TV3.pubkey } },
             canonicalNpub: null, about: null, externalIds: ['wikidata:Q7817'],
             creatorPubkey: TV1.pubkey,
-            delegation: { delegator: 'TV1', conditions: IB.entityDelegationConditions({ kinds: [0], from: T - 86400, until: T + 365 * 86400 }) }
+            delegation: { delegator: 'TV1', conditions: legacyIdentity.entityDelegationConditions({ kinds: [0], from: T - 86400, until: T + 365 * 86400 }) }
         },
         async build(i, createdAt) {
-            const ev = setTime(EventBuilder.buildProfileEvent(i.entity, i.canonicalNpub, i.about, i.externalIds), createdAt);
+            const ev = setTime(legacyIdentity.buildProfileEvent(i.entity, i.canonicalNpub, i.about, i.externalIds), createdAt);
             ev.tags.push(['p', i.creatorPubkey, '', 'creator']);
-            ev.tags.push(await IB.mintDelegationTag(KEYS[i.delegation.delegator].privateKey, i.entity.keypair.pubkey, i.delegation.conditions));
+            ev.tags.push(await legacyIdentity.mintDelegationTag(KEYS[i.delegation.delegator].privateKey, i.entity.keypair.pubkey, i.delegation.conditions));
             return ev;
         }
     },
@@ -316,10 +316,13 @@ export const SPECS = [
             + 'the fixture inputs hold the public record and the test re-attaches the keypair from fixture-keys.',
         inputs: { entityId: ENTITY_ID, entityType: 'person', userPubkey: TV1.pubkey, entity: SYNC_ENTITY_PUBLIC },
         async build(i, createdAt, pinned) {
-            const plaintext = ES.serializeEntityForSync(syncEntityWithKey(i.entity));
+            // Reproduce the immutable v1 ciphertext input only in this fixture.
+            const plaintext = JSON.stringify({ schemaVersion: 1, ...syncEntityWithKey(i.entity) });
             const convKey = await syncConversationKey();
             let ct = pinned && pinned.content;
-            if (!ct || (await Crypto.nip44Decrypt(ct, convKey)) !== plaintext) ct = await Crypto.nip44Encrypt(plaintext, convKey);
+            if (!ct || stableStringify(JSON.parse(await Crypto.nip44Decrypt(ct, convKey))) !== stableStringify(JSON.parse(plaintext))) {
+                ct = await Crypto.nip44Encrypt(plaintext, convKey);
+            }
             return setTime(EventBuilder.buildEntitySyncEvent(i.entityId, ct, i.entityType, i.userPubkey), createdAt);
         },
         async stillCurrent(pinnedEvent, fresh) { return pinnedEvent.content === fresh.content && JSON.stringify(pinnedEvent.tags) === JSON.stringify(fresh.tags); }
@@ -617,7 +620,7 @@ export const SPECS = [
         builder: { module: 'src/shared/identity-builders.js', fn: 'buildOwnedKeysManifest' },
         notes: 'Creator-binding manifest: rows sorted by pubkey (TV3 sorts before TV2 by hex); primary-signed, pubkey spread in by the reader.',
         inputs: { entities: [{ pubkey: TV3.pubkey, id: ENTITY_ID, name: 'Jane Roe' }, { pubkey: TV2.pubkey, id: CASE_ID, name: 'COVID origins' }] },
-        build(i, createdAt) { return withPubkey(IB.buildOwnedKeysManifest({ ...i, createdAt }), TV1); }
+        build(i, createdAt) { return withPubkey(legacyIdentity.buildOwnedKeysManifest({ ...i, createdAt }), TV1); }
     },
     {
         kind: 30070, shape: 'extraction-analysis', signer: 'TV1', rebuild: 'exact',

@@ -10,8 +10,7 @@
 //                    with the active signing identity;
 //   3. unpublished — never-published local records, built and signed
 //                    with the active signing identity;
-//   4. entitySync  — encrypted kind-30078 entity backups (carrying
-//                    entity private keys) + kind-10002 NIP-65 relay list.
+//   4. entitySync  — encrypted kind-30078 subject references + kind-10002 NIP-65 relay list.
 //
 // All relay publishing routes through `publish-gate.js` (`rebroadcastEvent`
 // for verbatim signed events, `gatePublish` for newly signed events).
@@ -27,6 +26,7 @@ import { serializeEntityForSync, syncAddress } from './entity-sync-record.js';
 import { loadFlags } from './metadata/feature-flags.js';
 import { dedupeReplaceable, replaceableKey } from './nostr-events.js';
 import { EntityModel } from './entity-model.js';
+import { entityForSource } from './entity-id.js';
 import { ClaimModel } from './claim-model.js';
 import { QuoteModel } from './quote-model.js';
 import { QuestionModel } from './question-model.js';
@@ -51,7 +51,12 @@ import { AuditRunModel, PredictionModel, ResolutionModel } from './audit/audit-m
 import { assembleAuditBatch } from './audit/publish-batch.js';
 import { listAll as journalListAll, recordFlushAttempt, hasConfirmedRelay } from './event-journal.js';
 import { gatePublish, relayPublishTransport, rebroadcastEvent, confirmedCount } from './publish-gate.js';
-import { normalizeSyncRelayUrl, waitIfPaused } from './relay-sync-pull.js';
+import { isEntitySyncEvent, normalizeSyncRelayUrl, waitIfPaused } from './relay-sync-pull.js';
+
+// A legacy sync address may carry a private entity key. Preserve the
+// ciphertext in the journal, including when a user selects old authors.
+const legacyKeyBackup = event => isEntitySyncEvent(event) &&
+    !event.tags.some(t => t[0] === 'd' && t[1]?.startsWith('xray-subject-v2:'));
 
 const RETRY_BACKOFF_MS = [1000, 2500, 5000];
 // Large events (>= 256 KiB) are isolated into a final sequential phase so an
@@ -204,9 +209,10 @@ export async function planRelayPush({
     }
 
     const verbatim = [];
-    let skippedConfirmed = 0, skippedEntityKind0 = 0, skippedOtherAuthors = 0;
+    let skippedConfirmed = 0, skippedEntityKind0 = 0, skippedOtherAuthors = 0, skippedKeyBackups = 0;
     for (const row of verbatimRows) {
         if (row.kind === 0) { skippedEntityKind0++; continue; }
+        if (legacyKeyBackup(row.event)) { skippedKeyBackups++; continue; }
         if (row.kind === 30069 || (row.event.pubkey !== resolvedActivePubkey && !includeHistorical)) {
             skippedOtherAuthors++;
             continue;
@@ -250,11 +256,13 @@ export async function planRelayPush({
     for (const item of entityPlan.records) {
         const ent = item.entity;
         const addr = replaceableKey(item.event);
-        const prev = replayed.get(addr) || journalById.get(ent.publishedEventId)?.event;
+        const priorRow = journalById.get(ent.publishedEventId);
+        const prev = replayed.get(addr) || priorRow?.event;
         // An address alone says nothing about changes to names, aliases or external IDs.
         if (prev && replaceableKey(prev) === addr && prev.content === item.event.content &&
             JSON.stringify(prev.tags) === JSON.stringify(item.event.tags) &&
-            (replayed.has(addr) || (skipConfirmedOnTarget && targetIds.has(prev.id)))) continue;
+            (replayed.has(addr) || (skipConfirmedOnTarget && (targetIds.has(prev.id) ||
+                (trustJournalConfirms && relays.every(url => hasConfirmedRelay(priorRow, url))))))) continue;
         const bucket = ent.publishedAt ? 'preJournal' : 'unpublished';
         (ent.publishedAt ? preJournal : unpublished).push({
             bucket, id: ent.id, model: 'entity', kind: PLAN_MODEL_KIND.entity,
@@ -449,7 +457,7 @@ export async function planRelayPush({
             due: [...preJournal, ...unpublished].filter(item => item.model === 'entity').length
         },
         skippedConfirmed,
-        skippedEntityKind0,
+        skippedEntityKind0, skippedKeyBackups,
         warnings,
         counts: {
             verbatim: verbatim.length,
@@ -493,12 +501,8 @@ async function buildSignedEventForLocalItem(item, ctx) {
         if (await archivedDraftIsCanonical(art)) {
             art = { ...art, content: archivedDraftSource(art), _contentIsMarkdown: true };
         }
-        const taggedEntities = [];
-        for (const ref of (art.entities || [])) {
-            const ent = ref && ref.entity_id && entities[ref.entity_id];
-            if (ent) taggedEntities.push(ent);
-        }
-        const unsigned = await EventBuilder.buildArticleEvent(art, taggedEntities, userPubkey);
+        const refs = (art.entities || []).filter(ref => ref?.entity_id && entities[ref.entity_id]);
+        const unsigned = await EventBuilder.buildArticleEvent(art, refs, userPubkey, [], null, entities);
         const signed = await signUserEvent({ ...unsigned, pubkey: userPubkey });
         return {
             events: [{ signed, articleUrl: rec.url, ledger: { model: 'article', localId: rec.urlHash } }],
@@ -566,7 +570,7 @@ async function buildSignedEventForLocalItem(item, ctx) {
         if (!info) return { skipReason: 'target claim is not published yet' };
         const aboutPubkeys = [...info.aboutPubkeys];
         for (const eid of info.aboutIds || []) {
-            const pk = entities[eid] && entities[eid].keypair && entities[eid].keypair.pubkey;
+            const pk = entityForSource(entities[eid], info.url)?.keypair?.pubkey;
             if (pk && !aboutPubkeys.includes(pk)) aboutPubkeys.push(pk);
         }
         const { event: unsigned } = await buildAssessmentEvent({
@@ -1076,6 +1080,9 @@ export async function executeRelayPush(plan, {
 
         try {
             if (item.bucket === 'verbatim') {
+                if ([0, 30069].includes(item.event.kind) || legacyKeyBackup(item.event)) {
+                    throw new Error('Legacy entity event retained locally. Scan again.');
+                }
                 if (item.migrate || (!plan?.includeHistorical && item.event.pubkey !== userPubkey)) {
                     throw new Error('Cross-author migration disabled. Scan again.');
                 }

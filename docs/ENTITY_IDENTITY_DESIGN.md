@@ -10,7 +10,7 @@ subject in claims, relationships and account links. A description is
 attributable to its author. It cannot prove the subject's endorsement.
 
 - **Existing archives** keep their original entity keys, aliases,
-  relationships, signature bytes, journal and legacy publication stamps.
+  relationships, local corrections, signatures, journal and publication stamps.
   There is no startup migration, bulk publication or deletion.
 - **New local rows** store `origin: local`, a stable `subject_pubkey`
   and no secret. The compatibility view provides `keypair.pubkey`.
@@ -20,11 +20,20 @@ attributable to its author. It cannot prove the subject's endorsement.
   canonical roots. Confirmations track author, subject, complete tags
   and content revision, and relay. An assumed send is insufficient.
   Old kind 0 stamps and other authors' signatures establish no coverage.
-- **Recovery** keeps legacy ciphertext readable. New encrypted subject
-  records use distinct versioned addresses. Restore a child only when
-  its derivation root or its verified original public reference matches.
-  Conflicting keys are preserved locally. Use the original backup for
-  old random keys or unknown origins.
+- **Archived keys** remain in full backups. Registry lookups expose only
+  the public reference. Deleting an entity leaves its historical key in
+  the archive. A missing reference requires evidence from the archive.
+  The reconciliation tool may check an old derivation in memory. It never
+  installs a new signing key.
+- **Sharing** uses public references in case bundles, registry exports
+  and shareable copies. Keep older bundles private. Import checks any
+  supplied legacy key and retains only its public reference.
+- **Encrypted entity sync** writes schema 2 subject records under
+  `xray-subject-v2:<id>`. The new addresses leave older ciphertext intact.
+  Pull can read old key-bearing events and verifies each key pair before
+  recovering its public reference. Relay push skips those historical
+  backups, kind 0 profiles and kind 30069 manifests. Full archive
+  recovery remains separate from entity sync.
 - **Interoperability** retains roles, Wikidata and account links, claim
   coordinates and the 32125 relationship graph. Follow researchers by
   author. Look up subjects by reference or external identifier. Keep

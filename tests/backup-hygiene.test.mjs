@@ -52,7 +52,7 @@ globalThis.chrome = {
 };
 
 const {
-    collectBackup, applyBackup, mergeBackup,
+    collectBackup, collectBackupBlob, applyBackup, mergeBackup,
     CREDENTIAL_STORAGE_KEYS, IDENTITY_STORAGE_KEYS
 } = await import('../src/shared/backup.js');
 const {
@@ -156,6 +156,32 @@ test('shareable copy omits every identity key, keeps content, and is stamped', a
     const json = JSON.stringify(backup);
     assert.ok(!json.includes('nsec1SECRET'), 'an nsec leaked into the shareable JSON');
     assert.ok(!json.includes('a'.repeat(64)), 'a private key hex leaked into the shareable JSON');
+});
+
+test('both shareable exporters retain exact public references without exposing the archived slots', async () => {
+    seedStorage();
+    const id = 'entity_0123456789abcdef', keyName = 'entity:' + id;
+    const pubkey = 'b'.repeat(64);
+    const keys = JSON.stringify({ [keyName]: { pubkey, privateKey: 'a'.repeat(64) } });
+    const rows = JSON.stringify({ [id]: { id, keyName, name: 'Legacy' },
+        other: { id: 'other', keyName, name: 'Another' } });
+    _stateStore.set('local_keys', keys);
+    _stateStore.set('entities', rows);
+    _stateStore.set('claim_corrections', JSON.stringify({ claim: 'local note' }));
+    const opts = { shareable: true };
+    for (const backup of [await collectBackup(opts), JSON.parse(await (await collectBackupBlob(opts)).text())]) {
+        const registry = JSON.parse(backup.storage.entities);
+        assert.equal(registry[id].subject_pubkey, pubkey);
+        assert.equal(registry[id].keyName, null);
+        assert.equal(registry.other.subject_pubkey, undefined);
+        assert.equal(backup.storage.claim_corrections, undefined);
+        assert.equal(backup.storage.local_keys, undefined);
+        assert.ok(!JSON.stringify(backup).includes('a'.repeat(64)));
+    }
+    const full = await collectBackup();
+    assert.equal(full.storage.entities, rows);
+    assert.ok(full.storage.local_keys === keys);
+    assert.equal(full.storage.claim_corrections, _stateStore.get('claim_corrections'));
 });
 
 test('restore REFUSES a shareable copy and touches nothing', async () => {

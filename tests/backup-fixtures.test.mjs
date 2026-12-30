@@ -4,7 +4,7 @@
 // fixturePlan, plus a key-material hygiene sweep over the raw files.
 // I14 (added 2026-09-24) is not from the fixturePlan: it pins that the
 // fixture's legacy random-keyed local entity loads, keeps its key, and
-// signs after a restore.
+// resolves to the original public reference after a restore.
 //
 // Pins (RESET_PLAN §7 R0 "Golden fixtures before any refactor thread
 // starts"; audit finding WIRE-05 in docs/audit-2026-09-05/wire-and-
@@ -216,7 +216,7 @@ test('I4 every fixture covers exactly the live object stores of every covered DB
     }
 });
 
-const personalKeys = [...IDENTITY_STORAGE_KEYS, 'library_entries', 'archive_bookmarks', 'library_comparisons'];
+const personalKeys = [...IDENTITY_STORAGE_KEYS, 'claim_corrections', 'library_entries', 'archive_bookmarks', 'library_comparisons'];
 test('I5 storage key coverage: personal records in full backups, absent in shareable', () => {
     for (const file of STAMPED_FILES) {
         for (const key of WORKSPACE_CONTENT_KEYS) {
@@ -332,9 +332,14 @@ test('I12a applyBackup(shareable-v1) is refused and storage is untouched', async
     assert.equal(JSON.stringify(sortKeysDeep(Object.fromEntries(_stateStore))), before);
 });
 
-test('I12b shareable-v1 omits only identity keys and personal Library records, with identical databases', () => {
+test('I12b shareable-v1 replaces the historical slot with its public reference and leaves the databases identical', () => {
     const expected = Object.fromEntries(Object.entries(FULL.storage).filter(([k]) => !personalKeys.includes(k)));
-    assert.deepEqual(SHAREABLE.storage, expected);
+    const original = JSON.parse(expected.entities);
+    const shared = JSON.parse(SHAREABLE.storage.entities);
+    assert.deepEqual(shared, { ...original, ent_org_fixture: {
+        ...original.ent_org_fixture, keyName: null, subject_pubkey: TV3.pubkey, origin: 'local'
+    } });
+    assert.deepEqual(SHAREABLE.storage, { ...expected, entities: SHAREABLE.storage.entities });
     assert.deepEqual(SHAREABLE.databases, FULL.databases);
     assert.deepEqual(SHAREABLE.dbVersions, FULL.dbVersions);
 });
@@ -414,14 +419,8 @@ test('I13 a live credential survives applyBackup(full-v1) untouched and is absen
 // I14: a legacy (pre-derivation, random-keyed) local entity
 // ------------------------------------------------------------------
 
-// ent_org_fixture is the shape EntityModel.create wrote before a primary
-// identity existed: keyName 'entity:<id>' pointing at a local_keys entry,
-// derived_from null. Every UI signing site reads the key through
-// entity.keyName, so a record without one would load as keyless and
-// could never sign. LocalKeyManager caches keys in a module-level Map:
-// the test re-inits it from the restored storage and clears it on the
-// way out, so no key state leaks into the other tests.
-test('I14 a legacy random-keyed local entity survives restore: loads with its key, is left alone by restoreDerivedKeys, and signs through the UI call shape', async () => {
+// Archived keys remain recoverable through full backup restore.
+test('I14 a legacy random key survives full restore as an archived public reference', async () => {
     const { EntityModel } = await import('../src/shared/entity-model.js');
     const { LocalKeyManager } = await import('../src/shared/local-key-manager.js');
     const { EventBuilder } = await import('../src/shared/event-builder.js');
@@ -433,7 +432,7 @@ test('I14 a legacy random-keyed local entity survives restore: loads with its ke
     try {
         await LocalKeyManager.init();
 
-        // Loads as a LOCAL entity, with its private key.
+        // Loads as a local subject with a public-only view.
         const entity = await EntityModel.get(ORG);
         assert.ok(entity, 'the entity loads');
         assert.equal(entity.keyName, KEY_NAME, 'keyName points at its local_keys entry');
@@ -441,31 +440,14 @@ test('I14 a legacy random-keyed local entity survives restore: loads with its ke
         assert.equal(EntityModel.isForeign(entity), false);
         assert.ok(entity.keypair, 'a keypair is merged in');
         assert.equal(entity.keypair.pubkey, TV3.pubkey);
-        assert.ok(entity.keypair.privateKey === TV3.privateKey, 'the private key is the stored one (value not printed)');
-
-        // restoreDerivedKeys, with the fixture's primary present, never re-keys it.
-        assert.equal(JSON.parse(_stateStore.get('local_primary_identity')).pubkey, TV1.pubkey, 'the fixture primary is present');
-        const entitiesBefore = _stateStore.get('entities');
-        const keysBefore = _stateStore.get('local_keys');
-        const result = await EntityModel.restoreDerivedKeys();
-        assert.ok(!result.restored.some((r) => r.id === ORG), 'not restored');
-        assert.ok(!result.skipped.some((r) => r.id === ORG), 'not skipped either — its key is present');
-        assert.equal(LocalKeyManager.getKey(KEY_NAME).pubkey, TV3.pubkey, 'pubkey unchanged');
-        assert.ok(!(LocalKeyManager.getKey(KEY_NAME).metadata || {}).derived, 'not replaced by a derived key');
-        assert.equal(_stateStore.get('entities'), entitiesBefore, 'entities storage untouched (no derived_from stamp)');
-        assert.ok(_stateStore.get('local_keys') === keysBefore, 'local_keys storage untouched (value not printed)');
-        const after = await EntityModel.get(ORG);
-        assert.equal(after.keypair.pubkey, TV3.pubkey);
-        assert.equal(after.derived_from, null);
-
-        // Signs through the reader/portal call shape: build from the
-        // merged entity, sign with entity.keyName.
-        const unsigned = EventBuilder.buildProfileEvent(after, null, null, []);
-        const signed = await LocalKeyManager.signEvent(unsigned, after.keyName);
-        assert.equal(signed.pubkey, TV3.pubkey);
-        assert.equal(await Crypto.verifySignature(signed), true, 'the signature verifies');
-        const tampered = { ...signed, content: signed.content + ' ' };
-        assert.equal(await Crypto.verifySignature(tampered), false, 'a tampered copy is rejected');
+        assert.equal(entity.keypair.privateKey, null);
+        assert.equal(entity.keypair.nsec, null);
+        const archived = JSON.parse(_stateStore.get('local_keys'))[KEY_NAME];
+        assert.ok(archived.privateKey === TV3.privateKey);
+        assert.equal(LocalKeyManager.getKey(KEY_NAME).pubkey, TV3.pubkey);
+        assert.equal(LocalKeyManager.getKey(KEY_NAME).privateKey, undefined);
+        assert.equal(LocalKeyManager.signEvent, undefined);
+        assert.equal(EventBuilder.buildProfileEvent, undefined);
     } finally {
         LocalKeyManager.keys.clear();
         await restore(FULL);

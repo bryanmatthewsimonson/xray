@@ -18,6 +18,7 @@ import { markReady } from '../shared/smoke-anchors.js';
 import { EventBuilder } from '../shared/event-builder.js';
 import { LocalKeyManager } from '../shared/local-key-manager.js';
 import { EntityModel, installEntityStorageBridge, mergeEntityRefs, findEntityByName, canonicalIdOf } from '../shared/entity-model.js';
+import { claimEntityId, entityForSource } from '../shared/entity-id.js';
 import { planEntityRecords, confirmEntityRecord } from '../shared/entity-publication.js';
 import { recordAccount, extractPostAuthor } from '../shared/identity/account-registry.js';
 import { selectAccountsToPublish } from '../shared/identity/account-publish.js';
@@ -6088,6 +6089,7 @@ async function publish(link) {
         const relays = await Storage.relays.getWriteUrls();
         const reviewed = { pubkey: userPubkey, method: pubResp.method, relays };
         const registry = await EntityModel.getAll();
+        for (const id of Object.keys(registry)) registry[id] = entityForSource(registry[id], state.article.url);
         const plan = await planEntityRecords({
             ids: allEntityIds, entities: registry, pubkey: userPubkey, relays,
             enriched: releaseFlags.entityCorpusPublishing
@@ -6171,7 +6173,7 @@ async function publish(link) {
             }
         } catch (_) { /* identity is enrichment, never a publish gate */ }
 
-        const unsignedArticle = await EventBuilder.buildArticleEvent(article, entityRefs, userPubkey, [], authorAccountPubkey);
+        const unsignedArticle = await EventBuilder.buildArticleEvent(article, entityRefs, userPubkey, [], authorAccountPubkey, registry);
 
         // 13.6: predictions are keyed to the CAPTURE hash — snapshot
         // it before the restamp below, or an edited-body publish would
@@ -6613,8 +6615,8 @@ async function publish(link) {
                     // snapshotted pubkeys.
                     const aboutPubkeys = [...(sel.aboutPubkeys || [])];
                     for (const id of sel.aboutIds || []) {
-                        const rootId = canonicalIdOf(id, entitiesAll);
-                        const ent = entitiesAll[rootId] || entitiesAll[id];
+                        const rootId = claimEntityId(id, entitiesAll, sel.assessment.claim_ref.claim_id, sel.url, 'about');
+                        const ent = entityForSource(entitiesAll[rootId] || entitiesAll[id], sel.url);
                         if (ent && ent.keypair) aboutPubkeys.push(ent.keypair.pubkey);
                     }
                     const { event: unsigned } = await buildAssessmentEvent({
@@ -7404,6 +7406,7 @@ function collectClaimEntityIds(claims) {
 async function resolveRelationshipsToPublish(claims, articleUrl) {
     const seen = new Set();
     const out = [];
+    const entities = claims?.length ? await EntityModel.getAll() : {};
     for (const c of claims || []) {
         const triples = [];
         for (const id of c.about || []) triples.push([id, 'about']);
@@ -7414,7 +7417,7 @@ async function resolveRelationshipsToPublish(claims, articleUrl) {
             // knowledge graph two half-nodes for one person. Dedupe key
             // uses the canonical id so alias+canonical tagged on one
             // article collapse to a single coordinate.
-            const entity = await EntityModel.resolveCanonical(entityId);
+            const entity = entities[claimEntityId(entityId, entities, c.id, articleUrl, relType)];
             if (!entity || !entity.keypair) continue;
             const key = `${entity.id}:${articleUrl}:${relType}`;
             if (seen.has(key)) continue;

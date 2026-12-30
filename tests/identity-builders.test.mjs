@@ -12,11 +12,11 @@ globalThis.chrome = globalThis.chrome || {
 const { Crypto } = await import('../src/shared/crypto.js');
 const {
     OWNED_KEYS_KIND, OWNED_KEYS_D,
-    buildOwnedKeysManifest, parseOwnedKeysManifest,
-    entityDelegationConditions, delegationString, mintDelegationTag, verifyDelegationTag,
+    parseOwnedKeysManifest, delegationString, verifyDelegationTag,
     computeCreatorBinding
 } = await import('../src/shared/identity-builders.js');
 
+const { buildOwnedKeysManifest, entityDelegationConditions, mintDelegationTag } = await import('./tools/legacy-identity.mjs');
 const PRIMARY = '11'.repeat(32);
 const PRIMARY_PUB = Crypto.getPublicKey(PRIMARY);
 const ENTITY_PRIV = '22'.repeat(32);

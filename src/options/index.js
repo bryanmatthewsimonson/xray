@@ -34,8 +34,6 @@ import {
     detectLegacyWorkspaces, collectLegacyWorkspaceSnapshot,
     consolidateAllLegacyWorkspaces, removeAllLegacyWorkspaces
 } from '../shared/workspace-consolidation.js';
-import { EntityModel } from '../shared/entity-model.js';
-import { LocalKeyManager } from '../shared/local-key-manager.js';
 import { loadBlossomOptions, saveBlossomOptions, bindBlossomOptions } from './blossom-section.js';
 import { loadVaultOptions, bindVaultOptions, probeVaultAfterIdentityImport } from './vault-section.js';
 import { loadJevOptions, saveJevOptions, bindJevOptions } from './jev-section.js';
@@ -47,15 +45,16 @@ import { JEV_KEY_STORAGE, JEV_MODEL_STORAGE, JEV_AUTO_TRIAGE_STORAGE } from '../
 // (ENTITY_IDENTITY_DESIGN §6; the underlying facts are documented in
 // identity-profiles.js and entity-sync.js).
 const ROTATION_WARNING =
-    'Switching the primary identity has consequences:\n\n' +
-    '• Entity-sync blobs (kind 30078) encrypted to the OLD primary become unreadable to the new one.\n' +
-    '• Existing records keep their old publish stamps — the portal attributes them per-identity.\n' +
-    '• Entity keys DERIVED from the old primary cannot be re-derived from the new one (stored keys keep working — back them up first).\n' +
-    '• The OwnedKeys manifest and entity profiles should be republished under the new identity.\n\n' +
+    'Switch your signing identity?\n\n' +
+    '• Keep a full backup. Reading earlier encrypted sync records requires the original identity.\n' +
+    '• Existing signatures, publication history and subject references stay unchanged.\n' +
+    '• Publishing the same subjects under a different identity can publicly link the accounts.\n\n' +
     'Continue?';
 import { collectBackupBlob, applyBackup, mergeBackup, validateBackup, estimateBackupSize } from '../shared/backup.js';
+import { readBackupFile } from '../shared/backup-file.js';
 import { describeImportRefusals } from '../shared/extraction-import.js';
 import { exportBundle } from '../shared/event-journal.js';
+import { bindReferenceReview } from './reference-review.js';
 
 const browserApi = (typeof browser !== 'undefined' && browser.runtime) ? browser : chrome;
 
@@ -452,7 +451,7 @@ async function onIdentityAction(btn) {
             const label = prompt('New label for this profile:', p ? p.label : '');
             if (label === null) return;
             const profile = await IdentityProfiles.rename(pubkey, label);
-            flash(status, `Renamed to "${profile.label}". Labels are display-only — workspace bindings and entity keys follow the pubkey, not the name.`);
+            flash(status, `Renamed to "${profile.label}". Renaming leaves your public key and subject references unchanged.`);
         } else if (act === 'copy') {
             const all = await IdentityProfiles.getAll();
             const p = all[pubkey];
@@ -486,23 +485,6 @@ async function identityCreate() {
         await refreshActiveLine();
     } catch (e) {
         flash(status, 'Create failed: ' + (e && e.message), false);
-    }
-}
-
-// Phase 24.3 — the keystore-loss recovery surface for
-// Only legacy child keys with a known matching root can be restored.
-async function restoreEntityKeys() {
-    const status = document.getElementById('local-status');
-    try {
-        await LocalKeyManager.init();
-        const { restored, skipped } = await EntityModel.restoreDerivedKeys();
-        const skippedNote = skipped.length
-            ? ' Left unresolved without a matching derivation root (' + skipped.map(r => r.name).join(', ') +
-              '). Use the original identity or a backup containing the original keys.'
-            : '';
-        flash(status, 'Restored ' + restored.length + ' legacy keys.' + skippedNote, skipped.length === 0);
-    } catch (e) {
-        flash(status, 'Restore failed: ' + (e && e.message), false);
     }
 }
 
@@ -846,7 +828,7 @@ async function backupRestoreFromFile(file) {
     // which at least kept them in DevTools).
     const warns = [];
     try {
-        const parsed = JSON.parse(await file.text());
+        const parsed = await readBackupFile(file);
         const problems = validateBackup(parsed);
         if (problems.length) throw new Error(problems.join('; '));
         const storageKeys = Object.keys(parsed.storage || {}).length;
@@ -919,7 +901,7 @@ async function backupMergeFromFile(file) {
     const status = document.getElementById('backup-status');
     const warns = [];   // hoisted — the catch reports what already landed
     try {
-        const parsed = JSON.parse(await file.text());
+        const parsed = await readBackupFile(file);
         const problems = validateBackup(parsed);
         if (problems.length) throw new Error(problems.join('; '));
         const storageKeys = Object.keys(parsed.storage || {}).length;
@@ -1815,7 +1797,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
     document.getElementById('identity-new-create').addEventListener('click', identityCreate);
     document.getElementById('identity-save-current').addEventListener('click', identitySaveCurrent);
-    document.getElementById('restore-entity-keys').addEventListener('click', restoreEntityKeys);
+    bindReferenceReview();
     document.getElementById('workspace-backup').addEventListener('click', workspaceDownloadBackup);
     document.getElementById('workspace-reset').addEventListener('click', workspaceResetFlow);
     document.getElementById('legacy-ws-consolidate').addEventListener('click', consolidateLegacyWorkspacesFlow);

@@ -1,3 +1,4 @@
+import { seedSyncKey } from './seed-primary.mjs';
 // Relay-to-local pull & hydration tests (`src/shared/relay-sync-pull.js`).
 // Uses fake-indexeddb and an in-memory chrome.storage.local stub to verify:
 //   - multi-relay / multi-key fetching + kind-0 entity discovery
@@ -82,7 +83,7 @@ test('pull + dry-run + hydrate across multiple keys, relays, and entity-sync 300
     const syncedEntPub = Crypto.getPublicKey(syncedEntPriv);
 
     // Install sync key locally so 30078 decryption succeeds.
-    await LocalKeyManager.upsertKeys([{ name: 'xray:user', privateKey: syncPriv, metadata: { role: 'sync' } }]);
+    await seedSyncKey(syncPriv);
 
     // 1. Article signed by keyOld.
     const articleObj = {
@@ -221,7 +222,8 @@ test('pull + dry-run + hydrate across multiple keys, relays, and entity-sync 300
     assert.equal(claims[claimId].publishedPubkey, pubOld);
     assert.equal(claims[claimId].about.length, 1, 'claim about resolved to hydrated entity id');
     const syncedEnt = await EntityModel.get('entity_1122334455667788');
-    assert.ok(syncedEnt && syncedEnt.keypair && syncedEnt.keypair.privateKey === syncedEntPriv);
+    assert.equal(syncedEnt.subject_pubkey, syncedEntPub);
+    assert.equal(syncedEnt.keypair.privateKey, null);
     assert.equal(Object.keys(await AssessmentModel.getAll()).length, 1);
     assert.equal(Object.keys(await EvidenceLinker.getAll()).length, 1);
 
@@ -307,7 +309,7 @@ test('collectKnownPubkeys includes identities, object-map identity_profiles, vie
     assert.equal(byPk[pkViewerStored].mine, false);
 });
 
-test('1C: kind-30071 EntityRecord hydrates full derived custody for own primary and foreign reference for others', async () => {
+test('kind 30071 recovers public references for both the active identity and other authors without installing a child key', async () => {
     await resetAll();
     const { Storage } = await import('../src/shared/storage.js');
     const { buildEntityRecordEvent } = await import('../src/shared/identity-builders.js');
@@ -368,7 +370,9 @@ test('1C: kind-30071 EntityRecord hydrates full derived custody for own primary 
     assert.equal(restoredOwn.name, 'Alan Turing');
     assert.equal(EntityModel.isForeign(restoredOwn), false, 'recovered full owned custody from derived key');
     assert.equal(restoredOwn.keypair.pubkey, derivedPub);
-    assert.equal(restoredOwn.keypair.privateKey, derivedPriv);
+    assert.equal(restoredOwn.keypair.privateKey, null);
+    assert.equal(restoredOwn.subject_pubkey, derivedPub);
+    assert.equal(LocalKeyManager.getKey('entity:' + myEntId), null);
 
     const foreignRec = Object.values(all).find((e) => e.name === 'Bletchley Park');
     assert.ok(foreignRec, 'foreign kind-30071 entity imported as reference');
@@ -412,7 +416,7 @@ test('predecessor nostr-article-capture v1–v4 pull: capturer #p articles, inli
     const syncedEntPub = Crypto.getPublicKey(syncedEntPriv);
     const acctPub = Crypto.getPublicKey(Crypto.generatePrivateKey());
 
-    await LocalKeyManager.upsertKeys([{ name: 'xray:user', privateKey: userPriv, metadata: { role: 'sync' } }]);
+    await seedSyncKey(userPriv);
 
     // 1. NAC v1.x multi-pubkey article signed by a publication keypair,
     //    tagging the user as `capturer` in a `p` tag.
@@ -657,7 +661,8 @@ test('predecessor nostr-article-capture v1–v4 pull: capturer #p articles, inli
     assert.ok(authorEnt, 'NAC author entity imported');
     const syncedEnt = entities[legacyEntId];
     assert.ok(syncedEnt && syncedEnt.created === 1741000000, 'NAC 30078 entity restored with created_at fallback');
-    assert.equal(syncedEnt.keypair.privateKey, syncedEntPriv);
+    assert.equal(syncedEnt.subject_pubkey, syncedEntPub);
+    assert.equal(syncedEnt.keypair.privateKey, null);
 
     // Verify NAC kind-30040 claim resolved legacy `subject` and `claimant` p-tags,
     // and inline `claim` tag from 30023 hydrated as a key claim.

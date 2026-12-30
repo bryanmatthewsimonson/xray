@@ -190,7 +190,7 @@ test('guard: the Art. 10 kind schedule matches the code — retired and reserved
     checkSites(registry, inventory);
     // Independent historical pins. Editing the registry alone must not
     // reassign a number that a deployed client may have seen.
-    for (const kind of [30043, 30067]) {
+    for (const kind of [0, 30043, 30067, 30069]) {
         assert.equal(registry.find(row => row.kind === kind)?.status, 'retired');
     }
     for (const kind of [9803, 30050, 30051, 30052, 30053, 30060, 30065, 30066]) {

@@ -233,7 +233,7 @@ Historical events carrying them remain valid 30040 claims.
 
 The `d` tag is deterministic over the verbatim (trimmed) source URL and the whitespace-collapsed, casefolded claim text, so re-publishing an edited claim's metadata replaces rather than duplicates, and two captures of the same quote from the same page-as-captured by the *same* author coincide. (URL variants — tracking parameters, trailing slashes — derive distinct `d`s; the reference implementation does not normalize the URL input here.) Note that two **different** authors who capture the same quote derive the same `d` under different pubkeys — those are distinct addressable events, and consumers MUST treat the full `30040:<pubkey>:<d>` coordinate as the claim's identity.
 
-The `p` tags carry the queryable signal: `{ "kinds": [30040], "#p": ["<entity-pubkey>"] }` returns everything the network claims about an entity. The 4th-position `about`/`source` markers distinguish the entity's role; `#p` filters match either, so role-sensitive consumers filter client-side. Publishers that maintain local entity aliases SHOULD tag the **canonical** identity's pubkey (the alias's kind-0 `refers_to` tag is the published forwarding pointer), so one real-world entity doesn't fragment across merge history.
+The `p` tags carry the queryable signal: `{ "kinds": [30040], "#p": ["<entity-pubkey>"] }` returns everything the network claims about an entity. The 4th-position `about`/`source` markers distinguish the entity's role; `#p` filters match either, so role-sensitive consumers filter client-side. Publishers that maintain local entity aliases SHOULD tag the **canonical** identity's pubkey (the alias's kind 30071 record carries the `refers_to` pointer, as did historical kind 0 profiles), so one real-world entity doesn't fragment across merge history.
 
 *Caveat for the kind registry:* `30040` has known third-party uses in the wild (NKBIP-01 curated publications). The reference implementation predates this NIP; a kind renumber is a pre-submission question, not a format one.
 
@@ -792,14 +792,14 @@ For Wikidata, query `{"kinds":[30071],"#i":["wikidata:Q42"],"limit":50}`. Match 
 
 The side panel verifies signatures through the relay client, keeps the latest returned record per author and `d`, and requires a matching entity type and a single unambiguous Wikidata ID. It uses the `p` tag marked `entity` for a subsequent `#p` query only when selected. That key must agree with `content.entity_pubkey` when supplied. The signer asserts the link and can be wrong. A relay may return stale records. Consumers should preserve attribution and avoid following additional identifiers transitively. Claim `i` tags continue to describe the source URL.
 
-Legacy subject keys retain their original references. Restore a derived key only with a matching public reference or a known derivation root. New subjects retain a public reference without a signing secret. Readers can still use historical profiles and delegation evidence.
+Legacy subject keys retain their original references. A local review can verify an old derivation in memory to recover its public reference. New subjects retain a public reference without a signing secret. Readers can still use historical profiles and delegation evidence.
 
 <a id="kind-30078"></a>
 ## Kind 30078 — Encrypted application data
 
 Use the author's public key, the NIP-78 `d` identifier and the label namespace to distinguish two encrypted formats. Both include `["client", "xray"]`, `["L", "<namespace>"]` and `["l", "v1", "<namespace>"]`. The ciphertext is NIP-44 encrypted to the owner. Tags are public.
 
-- **Entity sync** uses `xray/entity-sync`, the entity ID as `d` for legacy keyed records or `xray-subject-v2:<entity id>` for public references, and `["entity-type", "<type>"]`. Encrypted schema 2 carries `subject_pubkey` without a keypair. The separate address protects older encrypted key backups. Readers also accept the historical `nac/entity-sync` namespace. See [entity sync](../src/shared/entity-sync.js).
+- **Entity sync** uses `xray/entity-sync`, `xray-subject-v2:<entity id>` as `d` for every new write, and `["entity-type", "<type>"]`. Encrypted schema 2 carries `subject_pubkey` without a keypair. Older encrypted records use the bare entity ID. Readers verify any legacy key pair, retain the public reference and leave the old ciphertext in place. Readers also accept the historical `nac/entity-sync` namespace. See [entity sync](../src/shared/entity-sync.js).
 - **Personal vault** uses `xray/vault` and an opaque `xray-vault:` slot. Part zero keeps the base slot. Further parts append `:p1`, `:p2`, and so on. The encrypted wrapper contains version, encoding, payload hash, zero-based part, total parts and data (`v`, `enc`, `hash`, `p`, `n`, `d`). Reassemble and verify the whole payload before applying it. See the [vault codec](../src/shared/vault-sync.js).
 
 <a id="kind-32125"></a>
