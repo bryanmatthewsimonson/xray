@@ -6,6 +6,12 @@ Web captures, claims and research records
 
 `draft` `optional`
 
+For a narrower implementation, start with [web evidence and claims](nips/web-evidence.md),
+[judgments and attributed speech](nips/judgments.md) or
+[audits and predictions](nips/audits.md). This document remains the complete
+X-Ray wire reference. See [upstream status and kind conflicts](nips/README.md#before-sending-any-draft-upstream)
+before assuming a number identifies an X-Ray record.
+
 Start with [articles](#kind-30023), [claims](#kind-30040), [questions](#kind-30072) and [quotes](#kind-30073).
 Keep each record's author, source and address intact. A shared identifier can lead to related editions whose text and annotations differ.
 
@@ -175,6 +181,9 @@ Consumer notes:
 
 <a id="kind-30040"></a>
 ## Kind 30040 — Claim
+
+Other clients also use this number for publication indexes. Check the
+[claim structure](nips/web-evidence.md#30040--source-grounded-claim) before interpreting it.
 
 Addressable. An atomized assertion extracted from web content: the claim text plus the real-world entities it concerns. This is the unit the assessment (30054) and relationship (30055) kinds target.
 
@@ -523,6 +532,9 @@ Addressable. Names a **maneuver** a subject performs around the truth — an eva
 
 <a id="kind-30063"></a>
 ## Kind 30063 — AdjudicatedVerdict
+
+Software releases also use this number. Require the [proposition reference,
+namespace and evidence](nips/judgments.md#30063--proposition-verdict) before displaying a verdict.
 
 Addressable. **One author's** ruling on one **adjudicable proposition** — an atomized claim (kind 30040) typed by a `proposition-class` — as a **descriptive state** on a **declared standard of proof**, with verbatim two-sided evidence and **required caveats**. There is no consensus event, no authoritative-adjudicator role, and **no numeric truth anywhere on this kind**: when several authors rule on one proposition, agreement and variance are computed at read time over their separate 30063 events and never collapsed into a number.
 
@@ -1168,7 +1180,9 @@ This NIP does not specify a ranking algorithm. Recommended approaches:
 ## Reference implementations
 
 - [X-Ray browser extension](https://github.com/bryanmatthewsimonson/xray). The [signed fixtures](../tests/fixtures/wire) and [read-back tests](../tests/wire-fixtures.test.mjs) cover the shapes in the registry. Local dossiers and search indexes have no separate publication kind.
-- *(a second interoperating client is the natural next reference implementation.)*
+- [Core and independent Go readers](../conformance/README.md#read-one-draft)
+  compare the same signed records through a [local relay](../packages/indexer/README.md).
+  See the [implementation matrix](nips/README.md#read-a-bundle) for coverage.
 
 ## Appendix
 

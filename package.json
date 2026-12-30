@@ -27,6 +27,7 @@
     "check:budget": "node scripts/check-bundle-budget.mjs",
     "test": "node --test tests/*.test.mjs",
     "test:conformance": "npm run build:core && python3 -B conformance/test_kit.py",
+    "test:nips": "npm run build:core && go -C conformance/go-index test -mod=readonly ./... && node --test conformance/profiles.test.mjs",
     "smoke:setup": "npm run build && node tools/smoke/setup-walk.mjs",
     "smoke:coverage": "npm run build && node tools/smoke/coverage-walk.mjs",
     "smoke:bridges": "npm run build && node tools/smoke/bridges-walk.mjs",
