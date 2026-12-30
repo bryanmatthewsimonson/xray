@@ -52,6 +52,7 @@ import {
 } from '../case-dependencies.js';
 import { canonicalUrlCandidates, canonicalYouTubeUrl, exactWebDiscoveryKey, discoveryUrlKey, discoveryUrlCandidates, resolveEventWebIdentity, eventMatchesPageUrls, normalizeForMatch } from './anchor-resolve.js';
 import { isArticleSnapshotOfUrls } from './relay-pull.js';
+import { bridgeNotice } from './bridges.js';
 
 const CONTRADICTION_RELS = new Set([
     'contradicts', 'walks-back', 'narrative-patch', 'recharacterizes'
@@ -234,10 +235,12 @@ export function buildPageContext(url, {
     const followEntries = Array.isArray(foreign.followSet) ? foreign.followSet : [];
     const followSet = new Set();
     const followLabels = {};
+    const bots = new Map();
     for (const f of followEntries) {
         const pk = typeof f === 'string' ? f.toLowerCase() : String((f && f.pubkey) || '').toLowerCase();
         if (!pk) continue;
         followSet.add(pk);
+        if (f.bridge) bots.set(pk, f.bridge);
         if (f && typeof f === 'object' && f.label) followLabels[pk] = f.label;
     }
     const profiles = (foreign && foreign.profiles) || {};
@@ -299,10 +302,19 @@ export function buildPageContext(url, {
     // Separate collapsed unfollowed authors (`everyone` ring) — evil-relay defense.
     const unfollowedMap = new Map();
     const activeForeign = [];
+    const bridgeNotices = [];
     for (const ev of dedupedForeign) {
         const pk = ev.pubkey.toLowerCase();
         const id = ev.id || `${ev.kind}:${pk}:${firstTag(ev, 'd')}:${ev.created_at || 0}`;
         const ring = ringByEventId.get(id) || (selfSet.has(pk) ? 'mine' : followSet.has(pk) ? 'network' : 'everyone');
+        const notice = bridgeNotice(ev, bots.get(pk));
+        if (notice) {
+            if (!notice.hidden && !dismissals[eventCoord(ev)] && parseRespondsTo(ev).some(r => urlMatchesSet(r.target, urlSet))) {
+                bridgeNotices.push({ ...notice, eventId: ev.id, title: firstTag(ev, 'title'), ring,
+                    author: authorInfo(pk, ring, profiles, followLabels, selfSet) });
+            }
+            continue;
+        }
         if (ring === 'everyone') {
             const identity = authorInfo(pk, ring, profiles, followLabels, selfSet);
             const cur = unfollowedMap.get(pk) || {
@@ -1416,16 +1428,18 @@ export function buildPageContext(url, {
         audits: auditsPageList.length,
         briefs: caseBriefsList.length,
         responses: responses.length,
+        bridgeNotices: bridgeNotices.length,
         extractions: items.filter((i) => i.kind === 'extraction').length,
         notes: items.filter((i) => i.kind === 'note').length,
-        pageContextCount: spotlightContradictions.length + caseBriefsList.length + auditsPageList.length + responses.length + openQuestions.length + entityContext.length
+        pageContextCount: spotlightContradictions.length + caseBriefsList.length + auditsPageList.length + responses.length + openQuestions.length + entityContext.length + bridgeNotices.length
     };
 
     const relayStats = (foreign && foreign.relayStats) || {};
     const absence = {
         hasFollows: followSet.size > 0,
         mineCount: items.filter((i) => i.ring === 'mine').length + caseBriefsList.filter((b) => b.ring === 'mine').length + auditsPageList.filter((a) => a.ring === 'mine').length,
-        circleCount: items.filter((i) => i.ring === 'circle').length + caseBriefsList.filter((b) => b.ring === 'circle').length + auditsPageList.filter((a) => a.ring === 'circle').length + responses.filter((r) => r.ring === 'circle').length,
+        circleCount: items.filter((i) => i.ring === 'circle').length + caseBriefsList.filter((b) => b.ring === 'circle').length + auditsPageList.filter((a) => a.ring === 'circle').length + responses.filter((r) => r.ring === 'circle').length
+            + bridgeNotices.filter(r => r.ring === 'circle').length,
         networkChecked: !!relayStats.networkChecked,
         everyoneChecked: !!relayStats.everyoneChecked,
         relaysAnswered: Number(relayStats.relaysAnswered) || 0,
@@ -1446,6 +1460,7 @@ export function buildPageContext(url, {
             caseBriefs: caseBriefsList,
             audits: auditsPageList,
             responses,
+            bridgeNotices,
             openQuestions,
             entityContext,
             predictions,

@@ -102,11 +102,12 @@ async function saveRegistry(reg) {
 export const FollowModel = {
     anchorKey,
 
-    /** Entries for one anchor, in insertion order. */
-    async getSet(anchor) {
+    // Automation subscriptions are local to Circle. Keep them out of the
+    // people feed, draft matching, identity votes and public kind-3 mirror.
+    async getSet(anchor, { includeBridges = false } = {}) {
         const reg = await loadRegistry();
         const list = reg[anchorKey(anchor)];
-        return Array.isArray(list) ? list.slice() : [];
+        return Array.isArray(list) ? list.filter(f => includeBridges || !f.bridge) : [];
     },
 
     /** Every anchor that has at least one entry. */
@@ -128,13 +129,14 @@ export const FollowModel = {
      * and keeps the original addedAt; a provided label or hints
      * refresh the stored ones. Returns the stored entry.
      */
-    async addFollow(anchor, { pubkey, label, relayHints } = {}) {
+    async addFollow(anchor, { pubkey, label, relayHints, bridge } = {}) {
         const hex = normalizeFollowPubkey(pubkey);
         if (!hex) throw new Error('follow-model: invalid pubkey/npub');
         const key = anchorKey(anchor);
         const reg = await loadRegistry();
         const list = Array.isArray(reg[key]) ? reg[key] : [];
         let entry = list.find((e) => e && e.pubkey === hex);
+        if (entry && entry.bridge !== bridge) throw new Error('Key already followed in a different role');
         if (entry) {
             const newLabel = cleanLabel(label);
             if (newLabel !== undefined) entry.label = newLabel;
@@ -149,6 +151,7 @@ export const FollowModel = {
             if (newLabel !== undefined) entry.label = newLabel;
             list.push(entry);
         }
+        if (bridge) entry.bridge = bridge;
         reg[key] = list;
         await saveRegistry(reg);
         return { ...entry };
@@ -224,7 +227,7 @@ export const FollowModel = {
         const key = anchorKey(anchor);
         const reg = await loadRegistry();
         const entry = (reg[key] || []).find((e) => e && e.pubkey === hex);
-        if (!entry) return hints;
+        if (!entry || entry.bridge) return hints;
         entry.relayHints = hints;
         await saveRegistry(reg);
         return hints;

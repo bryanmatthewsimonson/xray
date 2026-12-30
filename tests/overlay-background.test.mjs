@@ -544,6 +544,33 @@ test('syncCircle refuses content scripts, allows extension options page, and imp
     assert.ok(io._state.follows.some((f) => f.pubkey === PK_STRANGER));
 });
 
+test('only the extension can subscribe to signed bridge packs, isolated from people follows and removable without a relay', async () => {
+    const { TV1, signWith, FIXED_TIME_S } = await import('./tools/fixture-keys.mjs');
+    const { bridgePackTags } = await import('../src/shared/context/bridges.js');
+    const { FollowModel } = await import('../src/shared/follow-model.js');
+    const anchor = { scope: 'global' };
+    const pack = await signWith({ kind: 30000, content: '', created_at: FIXED_TIME_S, tags: bridgePackTags('science-integrity', TV1.pubkey) }, TV1);
+    const io = makeMockIo();
+    io.follows = {
+        getGlobal: () => FollowModel.getSet(anchor, { includeBridges: true }),
+        addGlobal: entry => FollowModel.addFollow(anchor, entry),
+        removeGlobal: pk => FollowModel.removeFollow(anchor, pk)
+    };
+    const sender = { id: EXT_ID, url: EXT_ORIGIN + '/src/options/options.html' };
+    const send = (message, from = sender) => handleOverlayMessage({ type: 'xray:overlay:syncCircle', ...message }, from, io);
+    assert.equal((await send({ action: 'follow-bridge', pack }, contentSender())).ok, false);
+    assert.equal((await send({ action: 'import-pack', raw: JSON.stringify(pack) })).ok, false);
+    assert.equal((await send({ action: 'follow-bridge', pack: { ...pack, content: 'tampered' } })).ok, false);
+    assert.deepEqual(await io.follows.getGlobal(), []);
+    assert.equal((await send({ action: 'follow-bridge', pack })).ok, true);
+    assert.deepEqual((await send({ action: 'bridge-list' })).entries, [{ pubkey: TV1.pubkey, family: 'science-integrity' }]);
+    assert.deepEqual(await FollowModel.getSet(anchor), []);
+    await assert.rejects(FollowModel.addFollow(anchor, { pubkey: TV1.pubkey, relayHints: ['wss://example.org'] }), /role/);
+    io.circle.sync = () => assert.fail('unfollowing is local');
+    assert.equal((await send({ action: 'unfollow-bridge', pubkey: TV1.pubkey })).ok, true);
+    assert.deepEqual(await io.follows.getGlobal(), []);
+});
+
 test('openReader reconstructs NOSTR 30023 snapshot with Blossom imeta when no local capture exists', async () => {
     const snapEv = {
         id: 'ev_snap_blossom',

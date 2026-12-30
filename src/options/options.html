@@ -1094,6 +1094,14 @@
         </div>
       </div>
       <div class="xr-opt__field">
+        <label class="xr-opt__label" for="bridge-directory">Community Follow Pack directory</label>
+        <p>Preview a signed directory file locally. Each automated bridge has its own public key. Check it with the operator. A signature verifies the key, not the source or accuracy of a notice.</p>
+        <input id="bridge-directory" type="file" accept=".json,application/json">
+        <p>Following syncs public keys with your configured relays. Notices appear separately in Circle with network overlay enabled. Unfollowing stops future sync and hides cached notices.</p>
+        <div id="bridge-packs"></div>
+        <span class="xr-opt__status" id="bridge-status" role="status"></span>
+      </div>
+      <div class="xr-opt__field">
         <span class="xr-opt__label">Hidden on these sites</span>
         <div id="overlay-site-off-list"></div>
       </div>

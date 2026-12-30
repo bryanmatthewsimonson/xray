@@ -31,6 +31,11 @@ For optional discovery beyond your Circle, [configure a signed offline
 download or a four-digit hash lookup](packages/indexer/README.md#browser-discovery).
 The toolbar can suggest pages to check before you send a URL.
 
+Try the [Science Integrity and Primary-Source Filing bridges](packages/bridges/README.md)
+with `npm run smoke:bridges`. Readers can inspect signed community packs in
+**Settings → Advanced** and choose individual automated feeds. Operators
+can build notices offline and review each release before publishing.
+
 ## Status
 
 **v0.8.0** (tagged 2026-07-20): every phase through 28, plus a post-28

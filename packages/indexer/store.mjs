@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { Coverage } from './coverage.mjs';
-import { discoveryUrlKey, isSignedEventShape, replaceableKey, resolveEventWebIdentity, verifyBundle,
+import { bridgeMarker, discoveryUrlKey, isSignedEventShape, replaceableKey, resolveEventWebIdentity, verifyBundle,
     HOP1_URL_KINDS, HOP2_CLAIM_KINDS, HOP2_HASH_KINDS } from './dist/protocol.js';
 
 // Public research, follow sets and attribution. Audit disputes (30061)
@@ -128,7 +128,7 @@ export class Store {
             }
             // Internal keys are separate from exact, single-letter NIP-01 tags.
             for (const url of resolveEventWebIdentity(event).ownUrls) put.run('@url', discoveryUrlKey(url), id);
-            if (kind === 30040) db.prepare('INSERT INTO claims(rowid,content) VALUES (?,?)').run(row.lastInsertRowid, content);
+            if (kind === 30040 && !bridgeMarker(event)) db.prepare('INSERT INTO claims(rowid,content) VALUES (?,?)').run(row.lastInsertRowid, content);
             this.coverage.index(event);
             db.exec('COMMIT');
             return { event };
