@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { WebSocket, WebSocketServer } from 'ws';
 import { pullUrlGraph, verifyBundle } from '../packages/core/graph.js';
 import { eventCoord } from '../src/shared/context/lens-links.js';
+import { prepareDispute } from '../src/shared/audit/disputes.js';
 import { example } from './tools/mcp-example.mjs';
 import { FIXED_TIME_S, signWith, TV1, TV2, TV3 } from './tools/fixture-keys.mjs';
 import '../packages/indexer/build.mjs';
@@ -37,13 +38,34 @@ test('verifies every arrival, stores only signed fields and excludes sync and au
     const db = await seeded(t, [{ ...claim, score: 42 }]);
     for (const bad of [{ ...claim, content: 'changed' }, { ...claim, sig: '0'.repeat(128) },
         { ...claim, id: counter.id }, { ...claim, tags: [[]] }, fixture('30078-vault-record'),
-        fixture('30069-owned-keys'), fixture('30060-dossier-snapshot'), fixture('30061-audit-dispute'),
+        fixture('30069-owned-keys'), fixture('30060-dossier-snapshot'),
         fixture('22242-nip42-auth'), await signed(1, [], 'unrelated'),
         await signed(30040, [['d', 'a'], ['d', 'b']], 'ambiguous')]) {
         await assert.rejects(db.ingest(bad), Invalid);
     }
     assert.deepEqual(await db.ingest(claim), { duplicate: true });
     assert.deepEqual(db.select({}), [claim]);
+});
+
+test('dispute discovery respects author scope and returns withdrawals at the original address', async t => {
+    const target = fixture('30040-claim');
+    const filing = { target, summary: 'Correction', contested: ['$.content'],
+        evidence: [{ kind: 'quote', value: 'Evidence' }] };
+    const reply = await signWith(await prepareDispute(filing, TV2.pubkey, FIXED_TIME_S), TV2);
+    const db = await seeded(t, [target, reply]);
+    assert.deepEqual(ids(urlBundle(db, url).events), ids([target, reply]));
+    assert.deepEqual(urlBundle(db, url, [TV1.pubkey]).events, [target]);
+    const withdrawal = await signWith(await prepareDispute({ target, previous: reply, status: 'withdrawn' },
+        TV2.pubkey, FIXED_TIME_S + 1), TV2);
+    await db.ingest(withdrawal);
+    await assert.rejects(db.ingest(reply), Invalid);
+    assert.deepEqual(db.select({ kinds: [30061], '#a': [eventCoord(target)] }), [withdrawal]);
+    const duplicate = structuredClone(reply);
+    duplicate.tags.find(t => t[0] === 'd')[1] = 'dispute:' + '0'.repeat(16);
+    const spoof = await signWith(duplicate, TV2);
+    const graph = await pullUrlGraph({ url, ring: 'everyone',
+        queryBundle: () => ({ events: [...urlBundle(db, url).events, spoof] }), queryRelays: assert.fail });
+    assert.deepEqual(ids(graph.events), ids([target, withdrawal]));
 });
 
 test('replacement is atomic across coordinates, tag and FTS indexes, including ties and reopen', async t => {

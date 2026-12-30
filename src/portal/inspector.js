@@ -86,11 +86,11 @@ function renderAuditSection(host, audit) {
             row.appendChild(el('div', 'xr-inspector__audit-lineage',
                 `resolves dispute ${a.resolvesDisputeEventId.slice(0, 12)}…`));
         }
-        // Disputes targeting this aggregate (30061s, wire-format-only
-        // in v1 — but a filed challenge must be visible where the
-        // score is).
+        // Show an edition-pinned reply only beside the targeted run.
         const disputes = (a.coordinate && disputesByTarget) ? (disputesByTarget.get(a.coordinate) || []) : [];
         for (const d of disputes) {
+            if (d.targetKind !== 'aggregate_audit' || (d.targetEventId && d.targetEventId !== a.eventId)
+                || (d.articleHash && d.articleHash !== a.articleHash)) continue;
             row.appendChild(el('div', 'xr-inspector__audit-lineage',
                 `⚠ dispute (${d.status}) filed by ${shortNpub(d.pubkey || '')} — ${truncate(d.disputeSummary || '', 80)}`));
         }

@@ -278,7 +278,7 @@ backward-compatible:
    - Create a single machine-readable `wire/kinds.json` registry that
      auto-generates the `CONSTITUTION` Art. 10 table, `NIP_DRAFT.md` kind index,
      and positive+negative CI emit guards.
-   - Move reserved never-emitted kinds (`30050–30053`, `9803`, `30060–30061`) to
+   - Move reserved never-emitted kinds (`30050–30053`, `9803`, `30060`) to
      an appendix so third-party implementers see the live minimal core first.
 
 #### 2B. Complete the 6-Rung Entity Convergence Ladder
@@ -408,8 +408,8 @@ index):
 **PR #11a** extracts the [local ESM package](../packages/core/README.md).
 Run `npm run build:core` or `npm pack ./packages/core`. The package tests
 consume the tarball, type-check an independent client, and exercise the
-signed research fixtures. Transports are caller-supplied. Reserved kinds
-30060 and 30061 remain read-only.
+signed research fixtures. Transports are caller-supplied. Kind 30060
+remains read-only. Right of reply (#17) enables 30061.
 
 **PR #11b** adds the [cross-language kit](../conformance/README.md).
 Its versioned JSON vectors run offline against the packaged SDK. A Python
@@ -590,10 +590,12 @@ outliving any single app.*
 - [ ] **Field-test the integrations.** Check installed plugins in disposable
   desktop profiles and article, mention, label and link support in Damus,
   Amethyst, Primal, YakiHonne and Coracle. Track coverage per client.
-- [ ] **Federated Dispute & Right-of-Reply Loop:**
-  - Activate `kind 30061` dispute authoring UI so authors, journalists, and
-    independent reviewers can file evidence-bound challenges and corrections
-    directly on-protocol (`CONSTITUTION` Art. 3 & Art. 7).
+- [x] **Federated dispute and right of reply (#17).** The
+  [Research Library](USER_GUIDE.md#right-of-reply) and
+  [Workflows](../packages/workflows/README.md#right-of-reply) let anyone
+  inspect, file, amend and withdraw signed `30061` replies. Each targets
+  a signed finding with evidence (CONSTITUTION Art. 3 and Art. 7).
+  The filer cannot issue an adjudication or change the original.
 
 ---
 

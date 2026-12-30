@@ -7,6 +7,8 @@ import { articleText, colorSeed, createCoverRenderer, readingBody, showPictures,
 import { comparisons } from './comparison.js';
 import { publishedCandidate } from './claim-picker.js';
 import { mountReview } from './review.js';
+import { openReplies } from './reply.js';
+import { targetInfo } from '../shared/audit/disputes.js';
 import { lensPath } from '../shared/context/lens-source.js';
 import { share, openForShare, shareError } from '../share/controls.js';
 import { eventCoord } from '../shared/context/lens-links.js';
@@ -174,6 +176,7 @@ export function mountBrowse() {
     };
     get('articles').onclick = () => switchShelf('published');
     get('all').onclick = () => switchShelf('published', true);
+    get('reply').onclick = () => openReplies();
     get('layout').onclick = () => {
         compact = !compact;
         renderList();
@@ -358,6 +361,7 @@ export function mountBrowse() {
         if (entry.local) meta.append('Local copy');
         const shareAction = shareButton(entry);
         if (shareAction) meta.append(shareAction);
+        if (targetInfo(entry.event)) meta.append(button('Right of reply', () => openReplies(entry.event)));
         if (!entry.article) meta.append(entry.type);
         if (entry.size) meta.append(el('span', '', Math.max(1, Math.round(entry.size / 1300)) + ' min read'));
         if (entry.event && entry.readable) meta.append(button('Details', () => details(entry), 'info'));

@@ -45,6 +45,10 @@ passages from Obsidian, Logseq or Zotero, import signed citations and embed
 timestamped source cards. Run `npm run workflows` for the local review page
 or `npm run smoke:workflows` for a demo with fixture keys and a local relay.
 
+Use [Right of reply](docs/USER_GUIDE.md#right-of-reply) in the Library
+or Workflows to check a signed finding, publish an evidence-bound
+challenge or withdraw your own filing. Try `npm run smoke:replies` locally.
+
 ## Status
 
 **v0.8.0** (tagged 2026-07-20): every phase through 28, plus a post-28

@@ -9,7 +9,7 @@ can be implemented as a reader without implementing the other two writers.
 | --- | --- | --- |
 | [Web evidence and claims](web-evidence.md) | Find a capture, check a quotation, follow a claim link or resolve a subject reference | 6 |
 | [Judgments and attributed speech](judgments.md) | Show who made a judgment, its evidence and limits, or who asked a question or spoke | 9 |
-| [Audits and predictions](audits.md) | Compare audit runs on the same text or follow a prediction to a resolution | 4 |
+| [Audits and predictions](audits.md) | Compare runs, track resolutions and find evidence-bound replies | 5 |
 
 The [full wire reference](../NIP_DRAFT.md) remains the compatibility source
 for existing clients. [The kind schedule](../../wire/kinds.json) records

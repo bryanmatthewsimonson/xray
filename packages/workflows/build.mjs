@@ -14,6 +14,7 @@ const bundle = (entry, dest, extra = {}) => build({
 });
 
 await mkdir(new URL('web/', out), { recursive: true });
+await copyFile(new URL('../../src/library/reply.css', root), new URL('web/reply.css', out));
 for (const file of ['index.html', 'embed.html', 'style.css']) {
     await copyFile(new URL(file, root), new URL('web/' + file, out));
 }

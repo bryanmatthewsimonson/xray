@@ -87,6 +87,26 @@ async function classify(event) {
         case 30059: {
             const ref = get('a', 'prediction');
             if (ref.startsWith('30058:') && d === 'res:' + short(ref) && has('outcome', 'resolved-at', 'auditor', 'evidence')) return [3, 'prediction-resolution'];
+            break;
+        }
+        case 30061: {
+            const target = get('a', 'target');
+            const kind = { 30040: 'claim', 30056: 'module_result', 30057: 'aggregate_audit',
+                30059: 'prediction_resolution', 30063: 'verdict', 30064: 'integrity_finding' }[target.split(':')[0]];
+            const only = (name, role) => tags.filter(t => t[0] === name && (!role || t[3] === role));
+            const auditor = only('auditor');
+            const pin = only('e', 'target');
+            if (kind && /^\d{5}:[0-9a-f]{64}:.+$/.test(target) && kind === get('target-kind') &&
+                only('a', 'target').length === 1 && only('target-kind').length === 1 &&
+                d === 'dispute:' + short(target) && content.trim() && get('contested').trim() &&
+                only('status').length === 1 && ['open', 'withdrawn'].includes(get('status')) &&
+                auditor.length === 1 && auditor[0][1] === 'human' && auditor[0][2] === event.pubkey &&
+                only('p', 'auditor').length === 1 && get('p', 'auditor') === event.pubkey &&
+                (!pin.length || (pin.length === 1 && digest.test(pin[0][1]))) &&
+                (!only('x').length || (only('x').length === 1 && digest.test(x))) &&
+                only('evidence').length && only('evidence').every(t =>
+                    ['quote', 'url', 'document_hash', 'nostr_event'].includes(t[1]) && t[2]?.trim())) return [3, 'audit-dispute'];
+            break;
         }
     }
 }

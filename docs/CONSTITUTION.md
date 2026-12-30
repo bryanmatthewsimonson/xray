@@ -1,6 +1,6 @@
 # The X-Ray Constitution
 
-**Document version:** 1.2.0
+**Document version:** 1.3.0
 **Status:** Normative — supreme
 **Date:** 2026-07-22 (reconciled 2026-08-02, pre-ratification)
 
@@ -443,6 +443,7 @@ The project's obligations to strangers consuming its events:
 | [30057](NIP_DRAFT.md#kind-30057) | AggregateAudit | gated by `epistemicAuditing` | Whole-article audit |
 | [30058](NIP_DRAFT.md#kind-30058) | PredictionEntry | gated by `epistemicAuditing` | Prediction ledger entry |
 | [30059](NIP_DRAFT.md#kind-30059) | PredictionResolution | gated by `epistemicAuditing` | Prediction outcome |
+| [30061](NIP_DRAFT.md#kind-30061) | AuditDispute | gated by `epistemicAuditing` | Evidence-bound replies and withdrawals, no adjudication |
 | [30062](NIP_DRAFT.md#kind-30062) | BehavioralFinding | gated by `forensicPublishing` | Evidence-anchored forensic finding |
 | [30063](NIP_DRAFT.md#kind-30063) | AdjudicatedVerdict | gated by `truthAdjudicationPublishing` | Verdict on a proposition |
 | [30064](NIP_DRAFT.md#kind-30064) | IntegrityFinding | gated by `truthAdjudicationPublishing` | Documented words and actions |
@@ -462,7 +463,6 @@ The project's obligations to strangers consuming its events:
 | [30052](NIP_DRAFT.md#kind-30052) | Rating | reserved | Phase 9a scaffold, never emitted |
 | [30053](NIP_DRAFT.md#kind-30053) | TopicTrust | reserved | Phase 9a scaffold, never emitted |
 | [30060](NIP_DRAFT.md#kind-30060) | DossierSnapshot | reserved | Derived audit rollup, no publishing path |
-| [30061](NIP_DRAFT.md#kind-30061) | AuditDispute | reserved | Dispute filing deferred |
 | [30065](NIP_DRAFT.md#kind-30065) | PrecedentCitation | reserved | Precedent, unimplemented |
 | [30066](NIP_DRAFT.md#kind-30066) | Lens | reserved | Lens, if ever ratified |
 | [30043](NIP_DRAFT.md#kind-30043) | Evidence | retired | Historical evidence, never reuse |
@@ -489,9 +489,10 @@ family that nothing had ever published. Never-reuse applies to both
 states — a number that strangers may have scaffolded against does not
 come back with a new meaning.
 
-The draft formats for 30060 and 30061 have builders, parsers and
-signed test vectors. Neither has a production publishing path.
-Test fixtures do not make a reservation active.
+Kind 30060 has a draft builder, parser and signed test vector and remains
+reserved. Kind 30061 carries evidence-bound challenges to signed records.
+Only the filer can amend or withdraw their own challenge. Neither action
+changes the target. A filing cannot decide its own outcome or alter a score.
 
 - Supersession semantics hold on every addressable kind (Art. 4.5).
 - Durability is multi-relay redundancy plus the bundled signed-event
@@ -793,6 +794,21 @@ a client following this schedule may omit their read paths and miss
 experimental records produced elsewhere. X-Ray retains its readers and
 test vectors. Neither number can be repurposed. No publishing authority
 or exception to the never-reuse rule is granted.
+
+**v1.3.0 — 2026-12-30.** Art. 10 opens the 30061 reservation for its
+original purpose. Any reader should be able to answer a specific
+finding beside the signed record (Art. 3, Art. 7 and PHILOSOPHY §7).
+The extension gates individual publication on `epistemicAuditing` and
+public sharing. A filer identifies the finding, provides evidence and
+signs the challenge. Filer statuses are `open` and `withdrawn` only.
+Adjudication remains separate.
+
+Failure mode accepted — a signed objection can still mislead or
+harass. Relays can omit challenges, keep public copies or show different
+versions. One address per signer and target means relays may discard
+earlier filings. Amendments and withdrawals reference the earlier
+signed event (Art. 4.5). A reference cannot guarantee its retrieval.
+Readers retain their own filters and see attribution.
 
 ---
 

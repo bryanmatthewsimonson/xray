@@ -5,7 +5,7 @@ import { eventCoord } from '../../src/shared/context/lens-links.js';
 import { Crypto, encodeBech32 } from '../../src/shared/crypto.js';
 import { address, check, episodeId, field, locatePassage, readReceipt, sourceUrl, tag } from './evidence.mjs';
 
-function destination(value) {
+export function destination(value) {
     const relay = new URL(field(value, 512, 'write relay'));
     check((relay.protocol === 'wss:' || (relay.protocol === 'ws:' && relay.hostname === '127.0.0.1')) &&
         !relay.username && !relay.password && !relay.hash && !relay.search,

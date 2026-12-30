@@ -194,6 +194,17 @@
     }
   },
   {
+    "kind": 30061,
+    "name": "AuditDispute",
+    "status": "gated",
+    "family": "Evidence-bound replies and withdrawals, no adjudication",
+    "flag": "epistemicAuditing",
+    "transport": "relay",
+    "emitters": {
+      "audit-dispute": "src/shared/audit/builders.js#buildAuditDisputeEvent"
+    }
+  },
+  {
     "kind": 30062,
     "name": "BehavioralFinding",
     "status": "gated",
@@ -355,15 +366,6 @@
     "family": "Derived audit rollup, no publishing path",
     "drafts": {
       "dossier-snapshot": "src/shared/audit/builders.js#buildDossierSnapshotEvent"
-    }
-  },
-  {
-    "kind": 30061,
-    "name": "AuditDispute",
-    "status": "reserved",
-    "family": "Dispute filing deferred",
-    "drafts": {
-      "audit-dispute": "src/shared/audit/builders.js#buildAuditDisputeEvent"
     }
   },
   {

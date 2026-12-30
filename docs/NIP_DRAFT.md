@@ -21,7 +21,7 @@ The [registry](../wire/kinds.json) supplies this index and the [Article 10 sched
 The [appendix](#appendix) separates unshipped designs from historical records.
 
 <!-- BEGIN wire-index (npm run docs:wire) -->
-26 relay event kinds and 2 authentication kinds have production paths. Gated kinds identify the option for interactive publishing. Other kinds can still require a user action or a per-feature opt-in.
+27 relay event kinds and 2 authentication kinds have production paths. Gated kinds identify the option for interactive publishing. Other kinds can still require a user action or a per-feature opt-in.
 
 | Kind | Record | Status | Scope |
 |---|---|---|---|
@@ -42,6 +42,7 @@ The [appendix](#appendix) separates unshipped designs from historical records.
 | [30057](#kind-30057) | AggregateAudit | gated by `epistemicAuditing` | Whole-article audit |
 | [30058](#kind-30058) | PredictionEntry | gated by `epistemicAuditing` | Prediction ledger entry |
 | [30059](#kind-30059) | PredictionResolution | gated by `epistemicAuditing` | Prediction outcome |
+| [30061](#kind-30061) | AuditDispute | gated by `epistemicAuditing` | Evidence-bound replies and withdrawals, no adjudication |
 | [30062](#kind-30062) | BehavioralFinding | gated by `forensicPublishing` | Evidence-anchored forensic finding |
 | [30063](#kind-30063) | AdjudicatedVerdict | gated by `truthAdjudicationPublishing` | Verdict on a proposition |
 | [30064](#kind-30064) | IntegrityFinding | gated by `truthAdjudicationPublishing` | Documented words and actions |
@@ -496,6 +497,43 @@ Addressable. The outcome of one prediction, judged against reality with evidence
 - The `d` MUST be recomputable: `res:` + the first 16 hex of SHA-256 over the role-marked `prediction` `a` tag's value, verbatim. The role markers on the reference `a`/`e` tags exist because typed `nostr_event` evidence also emits plain `a`/`e` indexing tags — consumers MUST prefer role-marked references and MUST NOT treat evidence-derived tags as the prediction reference.
 - Resolutions feed exactly one consumer: the calibration ledger (per-hedge resolution rates, and the published Brier-based calibration spec). A 30059 `outcome` judges whether a *specific prediction resolved against reality* — it is NOT a fact-check of any claim the prediction was atomized into. Consumers MUST NOT merge 30059 outcomes with 30051 ClaimReview verdicts or 30054 stances on a linked 30040.
 
+<a id="kind-30061"></a>
+## Kind 30061 — AuditDispute
+
+> **Gated.** Enable `epistemicAuditing` for individually reviewed Library filings. Independent clients can use the same public format.
+
+Addressable. A challenge to a module result, aggregate audit, prediction resolution, claim, verdict or integrity finding. Anyone may file, **with evidence**: challenges without evidence quotes or verifiable references are returned, not adjudicated.
+
+```jsonc
+{
+  "kind": 30061,
+  "tags": [
+    ["d", "dispute:<sha256(target_coordinate).slice(0,16)>"],
+    ["a", "<target coordinate>", "<relay-hint>", "target"],
+    ["e", "<target-event-id>", "<relay-hint>", "target"],   // optional
+    ["e", "<prior-filing-id>", "", "supersedes"],   // optional amendment or withdrawal
+    ["target-kind", "aggregate_audit"],   // module_result|aggregate_audit|prediction_resolution|claim|verdict|integrity_finding
+    ["x", "<article-hash>"],              // when the target anchors to an article
+    ["status", "open"],                   // filer-asserted: open|withdrawn
+    ["contested", "<finding pointer: an evidence_quote or JSON path>"],   // ×N
+    ["evidence", "<kind>", "<value>", "<description>"],   // ×N — typed, as on 30059
+    ["auditor", "human", "<filer-pubkey>"],
+    ["p", "<filer-pubkey>", "", "auditor"],
+    ["client", "<client>"]
+  ],
+  "content": "<markdown dispute summary>"
+}
+```
+
+- One dispute per (filer, target): the `d` derives from the target coordinate verbatim (the role-marked `target` `a` tag — evidence-derived `a`/`e` tags are never the target reference), so the filer may amend pre-adjudication or withdraw (`status: withdrawn`); the filed record is otherwise stable.
+- **`status` is filer-asserted only** (`open`/`withdrawn`). Upheld/rejected outcomes are NOT wire fields here — they derive from adjudication events (a separate, future kind authored by other pubkeys) and from superseding audits that `e`-tag this dispute with role `resolves-dispute`. A dispute never edits its target; an upheld dispute produces a NEW audit that supersedes the original, and both remain visible.
+- A rejected dispute remains visible too — the record of what was challenged and survived is part of a score's credibility.
+
+- Current filings pin the exact signed target with a role-marked `e` and repeat the target's `x` when present. Legacy address-only records cannot identify a particular edition. Evidence and `supersedes` references do not identify the target.
+- Explicit amendments and withdrawals link the previous signed reply with the optional `supersedes` role. Verify the predecessor's author and address before treating it as history. A relay may retain only the current version.
+- Use `contested` to identify an exact passage or a path into the signed event, such as `$.content` or `$.tags[3][1]`. Evidence is a quote, public URL, document digest or Nostr event reference. Clients must treat descriptions and links as untrusted text.
+- The human auditor and auditor `p` name the signer. Verify both signatures and the target type. Resolve replacements per filer and address by newest timestamp and then lowest event ID. Preserve withdrawn status visibly. A reply cannot set an outcome or alter a score.
+
 <a id="kind-30062"></a>
 ## Kind 30062 — BehavioralFinding
 
@@ -575,7 +613,7 @@ Addressable. **One author's** ruling on one **adjudicable proposition** — an a
 - **`caveat` tags (≥1) are structural, not decorative.** A verdict with no caveat is malformed: what the ruling could not determine travels with it, so no state can be quoted away from its limits.
 - **There is NO `p` tag on this kind.** Verdicts attach to propositions, not persons; any entity-level reading is the reader's own aggregation over proposition verdicts, coverage-capped.
 - `d` is keyed **(author, proposition)** — recomputable from the `a` coordinate + `proposition-class` alone — so a superseding ruling by the same author **replaces** (NIP-01 addressable) and chains by the `e … supersedes` marker; lineage stays legible without mutating prior events.
-- **Disputes** are deferred. See the [reserved draft](#kind-30061).
+- **Disputes** can be filed with [kind 30061](#kind-30061).
 - **Precedent citations** (`a … precedent <weight>`, weight `binding` | `persuasive`, defaulting to `persuasive` when absent — an unweighted citation never inflates itself) reference prior 30063/30064 rulings of the same proposition or match class. Informational only until kind 30065 ships; consumers MUST NOT treat them as authority.
 - **Right of reply** (`e … reply`) references a subject-authored response event FROM the ruling, so the reply travels with it; consumers SHOULD surface it alongside. A dedicated reply UI is out of scope here.
 - **`exposure`** discloses the adjudicator's relevant financial/political/relational interests, published WITH the ruling (the political-capture defense). It is author-asserted and optional; consumers SHOULD render it verbatim when present, and its absence is itself information.
@@ -622,7 +660,7 @@ Addressable. The adjudicated **word-deed match**: links a subject's **stated** c
 - **`gap-cause` is DOCUMENTED or absent.** One of `lie` / `revision` / `incapacity` / `constraint` / `misattribution`, attaching only to a `broken`/`contradicted` match, and it MUST carry a non-empty documented explanation — an undocumented cause is an intent inference, and **intent is never adjudicated** (there is no intent field to smuggle it into). `constraint` additionally requires an `a … constraint` reference to a **corroborated action-fact** (the constraint is evidence that discounts the finding, not an excuse, and clears the same corroboration bar as any proposition). A disclosed `revision` MAY cite the 30055 `revision/*` edge it composes (`a … revision`) — disclosed revision on new evidence is potential **credit**; undisclosed reversal is already a 30062 `walks-back`/`narrative-patch`, composed, not re-invented.
 - A finding is read as **pattern, not instance**: consumers SHOULD render an entity's findings as a time series ordered on the deeds' `occurred-at`, and SHOULD NOT surface a single match as a conclusion about the person.
 - **There is deliberately NO kind-1985 mirror for this kind.** A bare match-label on a person's pubkey, stripped of its evidence and caveats, is exactly the decontextualized person-grade this family forbids; the full 30064 is the only wire shape.
-- **Disputes** are deferred. See the [reserved draft](#kind-30061).
+- **Disputes** can be filed with [kind 30061](#kind-30061).
 - **Precedent citations, right of reply, and `exposure`** carry the same grammar and semantics as on kind 30063.
 
 <a id="kind-30068"></a>
@@ -1123,6 +1161,13 @@ An addressable event (`NIP-33`) capturing a standalone verbatim quote together w
 
 ## Querying
 
+For challenges to a signed record, query its full address. A matching `a`
+can also be evidence. Check the `target` role before displaying the reply.
+
+```json
+{"kinds": [30061], "#a": ["30040:<author-hex>:claim_<id>"], "limit": 40}
+```
+
 For a URL lookup, clients can merge the following results. The examples include records from other clients, such as highlights and comments, alongside the kinds X-Ray publishes.
 
 ```jsonc
@@ -1199,7 +1244,6 @@ Reserved numbers have no production emitter. The examples below preserve the des
 | [30052](#kind-30052) | Rating | reserved | Phase 9a scaffold, never emitted |
 | [30053](#kind-30053) | TopicTrust | reserved | Phase 9a scaffold, never emitted |
 | [30060](#kind-30060) | DossierSnapshot | reserved | Derived audit rollup, no publishing path |
-| [30061](#kind-30061) | AuditDispute | reserved | Dispute filing deferred |
 | [30065](#kind-30065) | PrecedentCitation | reserved | Precedent, unimplemented |
 | [30066](#kind-30066) | Lens | reserved | Lens, if ever ratified |
 | [30043](#kind-30043) | Evidence | retired | Historical evidence, never reuse |
@@ -1505,37 +1549,6 @@ Addressable. A materialized rollup of a subject's audit record — author, publi
 - **Beat subjects MUST be canonical slugs from the publisher's versioned beat vocabulary** — free-form topic tags ride audit events but never mint dossier subjects (fragmented beats silently shrink sample sizes and distort the shrinkage math on reputation-bearing rollups). Beat semantics derive from matching `t` values against that published vocabulary.
 - **Shrinkage is published, always**: rolled-up means are pulled toward the population mean (`shrunk = (n/(n+k))·raw + (k/(n+k))·population`), and the applied factor rides the wire — a raw three-article mean is never presented as a stable reputation.
 - `calibration_v1` in the content is informational: the published Brier-based calibration spec, logged so the wire shape is stable; the `multiplier` field stays `null` until an explicit activation decision, and is never applied retroactively to article scores.
-
-<a id="kind-30061"></a>
-## Kind 30061 — AuditDispute
-
-> **Reserved.** The reference code has a draft builder, parser and test fixture only. Publishing is deferred.
-
-Addressable. A challenge to an audit record — module result, aggregate audit, prediction resolution, or claim. Anyone may file, **with evidence**: challenges without evidence quotes or verifiable references are returned, not adjudicated.
-
-```jsonc
-{
-  "kind": 30061,
-  "tags": [
-    ["d", "dispute:<sha256(target_coordinate).slice(0,16)>"],
-    ["a", "<target coordinate>", "<relay-hint>", "target"],
-    ["e", "<target-event-id>", "<relay-hint>", "target"],   // optional
-    ["target-kind", "aggregate_audit"],   // module_result|aggregate_audit|prediction_resolution|claim
-    ["x", "<article-hash>"],              // when the target anchors to an article
-    ["status", "open"],                   // filer-asserted: open|withdrawn
-    ["contested", "<finding pointer: an evidence_quote or JSON path>"],   // ×N
-    ["evidence", "<kind>", "<value>", "<description>"],   // ×N — typed, as on 30059
-    ["auditor", "human", "<filer-pubkey>"],
-    ["p", "<filer-pubkey>", "", "auditor"],
-    ["client", "<client>"]
-  ],
-  "content": "<markdown dispute summary>"
-}
-```
-
-- One dispute per (filer, target): the `d` derives from the target coordinate verbatim (the role-marked `target` `a` tag — evidence-derived `a`/`e` tags are never the target reference), so the filer may amend pre-adjudication or withdraw (`status: withdrawn`); the filed record is otherwise stable.
-- **`status` is filer-asserted only** (`open`/`withdrawn`). Upheld/rejected outcomes are NOT wire fields here — they derive from adjudication events (a separate, future kind authored by other pubkeys) and from superseding audits that `e`-tag this dispute with role `resolves-dispute`. A dispute never edits its target; an upheld dispute produces a NEW audit that supersedes the original, and both remain visible.
-- A rejected dispute remains visible too — the record of what was challenged and survived is part of a score's credibility.
 
 <a id="kind-30065"></a>
 ## Kind 30065 — PrecedentCitation

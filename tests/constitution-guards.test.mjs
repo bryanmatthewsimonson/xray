@@ -193,10 +193,14 @@ test('guard: the Art. 10 kind schedule matches the code — retired and reserved
     for (const kind of [30043, 30067]) {
         assert.equal(registry.find(row => row.kind === kind)?.status, 'retired');
     }
-    for (const kind of [9803, 30050, 30051, 30052, 30053, 30060, 30061, 30065, 30066]) {
+    for (const kind of [9803, 30050, 30051, 30052, 30053, 30060, 30065, 30066]) {
         assert.equal(registry.find(row => row.kind === kind)?.status, 'reserved');
     }
-    assert.deepEqual(registry.filter(r => r.drafts).map(r => r.kind), [30060, 30061]);
+    assert.deepEqual(registry.filter(r => r.drafts).map(r => r.kind), [30060]);
+    const dispute = registry.find(r => r.kind === 30061);
+    assert.equal(dispute.status, 'gated');
+    assert.equal(dispute.flag, 'epistemicAuditing');
+    assert.deepEqual(dispute.emitters, { 'audit-dispute': 'src/shared/audit/builders.js#buildAuditDisputeEvent' });
     const constants = [...inventory.constants].filter(([key]) => /#(?:[A-Z0-9_]+_)?KIND(?:_[A-Z0-9_]+)?$/.test(key));
     assert.ok(constants.some(([key, k]) => key.endsWith('#KIND_PRECEDENT_RESERVED') && k === 30065));
     for (const [, k] of constants) assert.ok(![30066, 30067, 30043].includes(k), 'forbidden constant ' + k);
