@@ -36,6 +36,7 @@ the entry's heading anchor in its monthly file.
 
 ## 2026-12
 
+- **2026-12-30** — [Separate relay checks from client observations](journal/2026-12.md#2026-12-30--separate-relay-checks-from-client-observations) · ubiquity, workflows, interoperability
 - **2026-12-30** — [Give signed findings a right of reply](journal/2026-12.md#2026-12-30--give-signed-findings-a-right-of-reply) · ubiquity, governance, publishing, audits
 - **2026-12-30** — [Exchange selected research with desktop tools and Nostr](journal/2026-12.md#2026-12-30--exchange-selected-research-with-desktop-tools-and-nostr) · ubiquity, publishing, verification, interoperability
 - **2026-12-29** — [Test modular Nostr proposals in two readers](journal/2026-12.md#2026-12-29--test-modular-nostr-proposals-in-two-readers) · ubiquity, protocol, verification, conformance

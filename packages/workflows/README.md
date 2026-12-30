@@ -136,6 +136,8 @@ display. No app-specific SDK, gateway or account is required.
 
 Plugin packaging, host API doubles, Chromium and a local X-Ray relay are
 covered here. Real desktop profiles, mobile URL handlers and rendering in
-each named client still need hands-on checks. Keep the
+each named client still need hands-on checks. Run `npm run field:workflows`
+to test the [same six records](../../tools/field/README.md) with each app
+and save observations by client version and platform. Keep the
 [provisional kind conflicts](../../docs/nips/README.md#before-sending-any-draft-upstream)
 in mind. Readers must check the record shape before interpreting `30040`.

@@ -587,6 +587,11 @@ outliving any single app.*
     `podcast:item:guid:` discovery.
   - Nostr clients can open long-form articles and optional `kind 1` mentions,
     find `kind 1985` assessment mirrors and query NIP-73 `#i` URLs.
+- [x] **Prepare repeatable client checks (proposed #18).** The
+  [Workflows field kit](../tools/field/README.md) serves six signed records
+  on a read-only local relay. An exportable report separates observations by
+  client build, platform and capability. Automated lookups leave every
+  client cell untested.
 - [ ] **Field-test the integrations.** Check installed plugins in disposable
   desktop profiles and article, mention, label and link support in Damus,
   Amethyst, Primal, YakiHonne and Coracle. Track coverage per client.
