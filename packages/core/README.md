@@ -54,14 +54,9 @@ matching is opt-in for a client's own records.
   seconds `createdAt` and any `entitiesById` needed by the writer. Captures take
   Markdown in `article.content`. The archival header uses the local date.
   Signing, publishing, private sync and managing keys stay with the caller.
-- `buildEvent('audit-dispute', input)` constructs an unsigned 30061. Verify
-  the target before supplying its coordinate, kind, event ID and article hash.
-  Use the signing key's public hex as the human auditor ID. The
-  [filing flow](../../docs/USER_GUIDE.md#right-of-reply) also checks the
-  contested passage, evidence, previous signature and author.
 - `parseEvent(event)` returns untrusted structured fields or null. It reads
-  reserved kind 30060 without enabling a writer. Treat article content
-  as untrusted Markdown. `verifyEvent(event)` checks the signed envelope,
+  reserved kind 30060 and retired kind 30061 without enabling writers.
+  Treat article content as untrusted Markdown. `verifyEvent(event)` checks the signed envelope,
   event ID and signature. `verifyBundle(events)` returns signed fields only in
   `events` and a count in `rejected`. Verification authenticates authorship,
   leaving factual judgments to the reader.

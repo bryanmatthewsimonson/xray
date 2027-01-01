@@ -104,7 +104,7 @@ Members' content events tag the case pubkey (the role-marked
 their own identities.
 
 **Custody rule (normative, unchanged):** the case key **never signs
-judgment kinds** (30054, 30056–30061, 30062, 30063, 30064). A
+judgment kinds** (30054, 30056–30059, 30062, 30063, 30064). A
 subject-naming finding signed by a shared or container key is
 accountability laundering — it breaks the truth design's §3.5
 symmetric-accountability principle ("no free shots") and is the worst
@@ -157,9 +157,8 @@ pointing at the author's pubkey and event).
 This is the design's quality core: **every incorporation is a review.**
 Adversarial collaboration needs no additional machinery — a teammate's
 competing verdict on the same coordinate or x-hash renders side by side
-with yours (never averaged, P8) whether or not you incorporate it; a
-30061 dispute or `reply_refs` right-of-reply is the escalation path,
-identical for teammates and strangers.
+with yours (never averaged, P8) whether or not you incorporate it.
+Teammates and strangers can publish their own evidence and comments.
 
 ### §2.5 Publish reliability on public relays
 

@@ -143,8 +143,7 @@ function sourceUrlTags(sourceUrl) {
  *   - precedents [{coord, weight}] → ['a', coord, relay, 'precedent', weight]
  *     (informational-only until 30065 ships; coord must be a prior
  *     30063/30064; weight binding|persuasive)
- *   - replyEventIds → ['e', id, relay, 'reply'] (the subject-authored
- *     right-of-reply, referenced FROM the ruling)
+ *   - replyEventIds → ['e', id, relay, 'reply'] (citation of an existing response)
  *   - exposure → ['exposure', text] (adjudicator interests, published
  *     with the ruling — never inferred)
  */

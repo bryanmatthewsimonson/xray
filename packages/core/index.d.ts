@@ -62,13 +62,6 @@ export interface ShapeInputs {
     'aggregate-audit': { articleHash: string };
     'prediction-entry': { articleHash: string; predictionText: string };
     'prediction-resolution': { predictionCoord: string };
-    'audit-dispute': {
-        targetCoord: string; targetEventId?: string; articleHash?: string; supersedesEventId?: string;
-        targetKind: 'claim' | 'module_result' | 'aggregate_audit' | 'prediction_resolution' | 'verdict' | 'integrity_finding';
-        auditor: { kind: 'human'; id: string }; status?: 'open' | 'withdrawn';
-        contested: string[]; disputeSummary: string;
-        evidence: { kind: 'url' | 'nostr_event' | 'document_hash' | 'quote'; value: string; description?: string }[];
-    };
     'forensic-finding': { subjectPubkey: string; maneuver: string };
     verdict: { claimCoord: string; verdict: string };
     'integrity-finding': { subjectPubkey: string };

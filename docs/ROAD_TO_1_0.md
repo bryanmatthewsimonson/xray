@@ -1372,20 +1372,10 @@ deferred.
   Firefox 128 ESR once and record it, or narrow the claim in README and
   CHANGELOG to "community-supported and unverified beyond capture."
   Shipping the claim unverified is the only unacceptable option.
-- The audit family's cross-user read path. Kinds 30056-30061 are the
-  project's largest single wire investment and a group member cannot
-  see, fetch or respond to another member's audit — NETWORK_FEED_KINDS
-  omits the whole family, PROPOSAL_CLASSES excludes it, and
-  buildAuditDisputeEvent is marked wire-format-only with no filing UI.
-  1.0 can defer this, but NIP_DRAFT's reference-implementations
-  paragraph and ROADMAP must say so explicitly: an undelivered
-  escalation path documented as normative is worse than one documented
-  as deferred.
-- Kind 30061 dispute filing and right-of-reply authoring. The wire
-  carries reply refs and precedent tags, the models store them, the
-  inspector renders them — and neither the adjudicate nor the integrity
-  modal has an input. NIP_DRAFT promises "the reply travels with it";
-  document that no user can currently keep that promise.
+- The audit family's cross-user read path. Assess which published audits
+  and prediction records a group member can read. Dedicated dispute
+  filing was [retired](CONSTITUTION.md#article-10--the-wire-covenant) on
+  2027-01-01. Readers can respond through ordinary publications.
 - The moral lens entirely (recommended: retire the surfaces, keep the
   modules, tests and the reserved 30066). If instead it is kept, it
   needs the jurisdiction editor and one real casework use before the tag
@@ -3565,36 +3555,11 @@ silently filtering speech for a reader who asked to see it.
     in src/options/index.js beside the existing sixteen. Then add a
     guard asserting every key in FLAGS_DEFAULTS is either surfaced in
     options.html or on an explicit devtools-only allowlist.
-- **The audit family (30056–30061) has no group path: not in the feed,
-  not incorporable, disputes unfileable** *(L, user-visible)*
-- Evidence: src/shared/network-feed.js:50 NETWORK_FEED_KINDS omits
-    30056–30061. src/shared/incorporation.js:39 PROPOSAL_CLASSES is
-    ['claim','link','assessment','verdict'] only. Every 30056–30061
-    reference outside the builders is own-events reconciliation
-    (src/portal/reconcile.js:43 LEDGERED_KINDS,
-    src/portal/inspector.js:53-85). buildAuditDisputeEvent is marked
-    'WIRE-FORMAT-ONLY in v1 (no filing UI, no adjudication runtime)' at
-    src/shared/audit/builders.js:1059-1060, echoed at
-    src/portal/reconcile.js:41.
-- Why 1.0: Six kind numbers — the project's largest single wire
-    investment — and a group member cannot see, fetch, or respond to
-    another member's audit. NIP_DRAFT's headline audit query
-    `{"kinds":[30056,30057,30058],"#x":["<article-hash>"]}` ('every
-    audit of this exact text', docs/NIP_DRAFT.md:1239) is never issued
-    by X-Ray against any author but the user. And 30061 is the
-    escalation path TEAM_CASE_DESIGN §2.4 names for disagreeing
-    teammates — 'a 30061 dispute or right-of-reply is the escalation
-    path, identical for teammates and strangers' — with no way to file
-    one.
-- Fix: Take the smallest honest slice rather than the whole family: (a)
-    issue the `#x` foreign-audit query in the reader's audit panel so a
-    teammate's aggregate audit of the same text renders side by side,
-    read-only, disagreement-as-data per docs/NIP_DRAFT.md:488; (b) ship
-    the 30061 filing UI from the portal inspector against a rendered
-    foreign audit or verdict. If neither fits 1.0, say so in NIP_DRAFT's
-    reference-implementations paragraph and in ROADMAP — an undelivered
-    escalation path documented as normative is worse than one documented
-    as deferred.
+- **Cross-user audit visibility** *(L, user-visible)*. Check whether the
+  reader can retrieve a teammate's aggregate audit of the same text
+  using the article hash and display it alongside other runs. Keep
+  independent judgments separate. The earlier proposal for a dedicated
+  filing interface was retired on 2027-01-01.
 - **Unknown and unparseable events are dropped from the follows feed
   silently, with no count** *(S, user-visible)*
 - Evidence: src/shared/entity-feed.js:114-136 — parseFeedEvent returns
@@ -3659,19 +3624,9 @@ silently filtering speech for a reader who asked to see it.
   this is should-fix rather than blocker — but the comment at
   entity-sync.js:357 advertises it as 'cross-app compatible', so merge
   is the honest behavior.
-- **Right-of-reply and precedent citations exist on the wire and in the
-  model but have no authoring UI** *(M)* —
-  src/shared/truth-builders.js:146-170 emits `['e', id, relay, 'reply']`
-  and precedent `a` tags; the model carries reply_refs
-  (src/shared/truth-adjudication-model.js:598,
-  src/shared/integrity-model.js:319); consumed for display at
-  src/portal/inspector.js:265. But `grep -in "reply"
-  src/shared/adjudicate-modal.js src/shared/integrity-modal.js` finds
-  nothing — only `exposure` has an input (adjudicate-modal.js:684,
-  integrity-modal.js:426). → Add a reply-event-id field to the
-  adjudicate and integrity modals. docs/NIP_DRAFT.md:695 promises 'the
-  reply travels with it' — a wire promise no user can currently keep,
-  and it matters most where group members rule on each other's subjects.
+- **Precedent citations** *(M)*. The models and wire format carry
+  precedent references, but the adjudication and integrity forms lack
+  a precedent field. Ordinary response events can still be cited by ID.
 - **The kind-30023 `d` derivation is undocumented, so a second client
   cannot compute the group rendezvous key** *(S)* —
   src/shared/event-builder.js:152 uses

@@ -1096,6 +1096,10 @@ disputes, first-class auditor identity), and a working Node scorer —
 is recovered and vendored at
 [`docs/auditor-prototype/`](auditor-prototype/README.md) (PRs #58/#60).
 
+**2027-01-01 update.** [Article 10](CONSTITUTION.md#article-10--the-wire-covenant)
+retires kind 30061. The dispute proposals in the phase history below
+are closed. People can publish articles, claims and comments in response.
+
 Phase 13 integrates it into X-Ray. The design note,
 [`docs/EPISTEMIC_AUDIT_DESIGN.md`](EPISTEMIC_AUDIT_DESIGN.md)
 (drafted 2026-06-11 from the rev-3 kickoff,

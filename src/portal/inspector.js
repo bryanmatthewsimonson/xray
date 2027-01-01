@@ -26,12 +26,12 @@ import { renderPortalBlossomSection } from './blossom-view.js';
 
 // Audit section (13.7): every run anchored to this article —
 // side-by-side, never averaged (PHILOSOPHY P8) — with module results
-// and dispute lineage joined in. Display rules hold: no naked
+// and supersession history. Display rules hold: no naked
 // numbers, review states carry no band, a binding ceiling always
 // shows its context; URL joins (pre-13.4 hashless articles) are
 // marked advisory.
 function renderAuditSection(host, audit) {
-    const { runs, joinedBy, vintage, modules = [], disputesByTarget } = audit;
+    const { runs, joinedBy, vintage, modules = [] } = audit;
     const section = el('div', 'xr-inspector__audit');
     section.appendChild(el('h3', 'xr-case__heading',
         `Audit record — ${runs.length} run(s)${runs.length > 1 ? ' (side-by-side, never averaged)' : ''}`));
@@ -81,18 +81,6 @@ function renderAuditSection(host, audit) {
         if (a.supersedesEventId) {
             row.appendChild(el('div', 'xr-inspector__audit-lineage',
                 `supersedes ${a.supersedesEventId.slice(0, 12)}… — the prior audit remains visible`));
-        }
-        if (a.resolvesDisputeEventId) {
-            row.appendChild(el('div', 'xr-inspector__audit-lineage',
-                `resolves dispute ${a.resolvesDisputeEventId.slice(0, 12)}…`));
-        }
-        // Show an edition-pinned reply only beside the targeted run.
-        const disputes = (a.coordinate && disputesByTarget) ? (disputesByTarget.get(a.coordinate) || []) : [];
-        for (const d of disputes) {
-            if (d.targetKind !== 'aggregate_audit' || (d.targetEventId && d.targetEventId !== a.eventId)
-                || (d.articleHash && d.articleHash !== a.articleHash)) continue;
-            row.appendChild(el('div', 'xr-inspector__audit-lineage',
-                `⚠ dispute (${d.status}) filed by ${shortNpub(d.pubkey || '')} — ${truncate(d.disputeSummary || '', 80)}`));
         }
         section.appendChild(row);
     }

@@ -11,6 +11,7 @@
 // route NIP-07 sign requests through an active tab via the existing
 // `xray:sign` message — see [content/index.js].
 
+import { isRetiredKind } from './nostr-events.js';
 import { Storage } from './storage.js';
 import { getSigningMethod, signLocalEvent, verifySignedPayload } from './local-signer.js';
 export { requireLocalSigner, verifySignedPayload } from './local-signer.js';
@@ -114,7 +115,7 @@ export const Signer = {
   signEvent: async (event, expectedMethod = null) => {
     const method = await Signer.getMethod();
     if (expectedMethod && expectedMethod !== method) throw new Error('Signing method changed. Review publication again.');
-    if ([0, 30069].includes(event.kind)) throw new Error('Legacy entity signatures are disabled.');
+    if (isRetiredKind(event.kind)) throw new Error('Signatures for retired event kinds are disabled.');
     const pubkey = event.pubkey || await Signer.getPublicKey();
     const unsigned = { ...event, pubkey };
     if (method === 'local') return signLocalEvent(unsigned);

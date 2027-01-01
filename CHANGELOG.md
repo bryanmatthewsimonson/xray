@@ -12,6 +12,9 @@ them), **Security**, and **Docs & process**.
 
 ## [Unreleased]
 
+- Removed the dedicated Right of reply workflow and retired kind 30061.
+  Articles, claims and comments remain available for responses.
+
 - Unified extension headers, tab icons and Web Lens with the purple
   toolbar mark. Clarified which data each reset and backup includes.
 - Refreshed the [illustrated guide](docs/USER_GUIDE.md), [documentation

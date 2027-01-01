@@ -14,8 +14,6 @@
 // production shape is the flat one.
 
 import { normalizeEventBeats, computeDossier, computeReachView, DEFAULT_SHRINKAGE_K } from '../shared/audit/dossier.js';
-import { replyFor, targetInfo } from '../shared/audit/disputes.js';
-import { dedupeReplaceableDeterministic } from '../shared/context/relay-pull.js';
 
 // The §4 population mean, a PUBLISHED assumption (the design's worked
 // examples use it; competent journalism's expected mean is 70–85).
@@ -37,18 +35,16 @@ function predKeyFromCoord(coord) {
 
 /**
  * Build the audit index from library items: aggregates/modules/
- * predictions/resolutions/disputes, keyed for the joins every surface
+ * predictions/resolutions, keyed for the joins every surface
  * needs.
  */
 export function buildAuditIndex(items) {
-    const aggregates = new Map(), filings = [];
     const index = {
         aggregatesByHash: new Map(),    // articleHash → [{...parsedAudit, coordinate, source:'relay'}]
         aggregatesByUrl: new Map(),     // url → same (ADVISORY fallback join)
         modulesByHash: new Map(),       // articleHash → [parsedModule]
         predictions: [],                // [{...parsedPrediction, coordinate, source:'relay'}]
-        resolutionsByCoord: new Map(),  // predictionCoord → [resolution-ish {outcome, resolvedAt, source}]
-        disputesByTarget: new Map()     // targetCoord → [parsedDispute]
+        resolutionsByCoord: new Map()   // predictionCoord → [resolution-ish {outcome, resolvedAt, source}]
     };
     for (const item of items || []) {
         const x = extraOf(item);
@@ -58,7 +54,6 @@ export function buildAuditIndex(items) {
                 coordinate: item.event ? `30057:${item.event.pubkey}:${x.parsedAudit.id}` : null,
                 source: 'relay'
             };
-            if (a.coordinate) aggregates.set(a.coordinate, item.event);
             const list = index.aggregatesByHash.get(a.articleHash) || [];
             list.push(a);
             index.aggregatesByHash.set(a.articleHash, list);
@@ -72,8 +67,6 @@ export function buildAuditIndex(items) {
             const list = index.modulesByHash.get(m.articleHash) || [];
             list.push(m);
             index.modulesByHash.set(m.articleHash, list);
-        } else if (item.typeKey === 'audit' && x.parsedDispute) {
-            if (item.event) filings.push(item.event);
         } else if (item.typeKey === 'prediction' && x.parsedPrediction) {
             const p = x.parsedPrediction;
             index.predictions.push({
@@ -87,17 +80,6 @@ export function buildAuditIndex(items) {
             list.push({ outcome: r.outcome, resolvedAt: r.resolvedAt, source: 'relay' });
             index.resolutionsByCoord.set(r.predictionCoord, list);
         }
-    }
-    // A challenge may precede the targeted run in the Library. Match only
-    // after collecting the signed targets and resolving replacements.
-    for (const event of dedupeReplaceableDeterministic(filings)) {
-        const coord = event.tags.find(t => t[0] === 'a' && t[3] === 'target')?.[1];
-        const target = aggregates.has(coord) && targetInfo(aggregates.get(coord));
-        const d = target && replyFor(event, target);
-        if (!d) continue;
-        const list = index.disputesByTarget.get(coord) || [];
-        list.push(d);
-        index.disputesByTarget.set(coord, list);
     }
     for (const list of index.aggregatesByHash.values()) list.sort(latestFirst);
     for (const list of index.aggregatesByUrl.values()) list.sort(latestFirst);

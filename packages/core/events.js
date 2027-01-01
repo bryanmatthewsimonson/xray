@@ -17,7 +17,7 @@ import {
 import {
     buildModuleResultEvent, buildAggregateAuditEvent, buildPredictionEntryEvent, buildPredictionResolutionEvent,
     parseModuleResultEvent, parseAggregateAuditEvent, parsePredictionEntryEvent, parsePredictionResolutionEvent,
-    parseDossierSnapshotEvent, buildAuditDisputeEvent, parseAuditDisputeEvent
+    parseDossierSnapshotEvent, parseAuditDisputeEvent
 } from '../../src/shared/audit/builders.js';
 import {
     buildAdjudicatedVerdictEvent, buildVerdictMirrorEvent, buildIntegrityFindingEvent,
@@ -64,7 +64,6 @@ const writers = {
     'aggregate-audit': buildAggregateAuditEvent,
     'prediction-entry': buildPredictionEntryEvent,
     'prediction-resolution': buildPredictionResolutionEvent,
-    'audit-dispute': buildAuditDisputeEvent,
     'forensic-finding': buildBehavioralFindingEvent,
     verdict: buildAdjudicatedVerdictEvent,
     'integrity-finding': buildIntegrityFindingEvent,

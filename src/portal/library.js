@@ -20,7 +20,7 @@ import { EventBuilder } from '../shared/event-builder.js';
 import {
     parseModuleResultEvent, parseAggregateAuditEvent,
     parsePredictionEntryEvent, parsePredictionResolutionEvent,
-    parseDossierSnapshotEvent, parseAuditDisputeEvent
+    parseDossierSnapshotEvent
 } from '../shared/audit/builders.js';
 import { parseBehavioralFindingEvent } from '../shared/forensic-model.js';
 import { parseAdjudicatedVerdictEvent, parseIntegrityFindingEvent } from '../shared/truth-builders.js';
@@ -81,7 +81,6 @@ const KIND_LABELS = {
     30058: 'Prediction',
     30059: 'Resolution',
     30060: 'Dossier',
-    30061: 'Dispute',
     30062: 'Behavioral finding',
     30063: 'Adjudicated verdict',
     30064: 'Integrity finding',
@@ -316,19 +315,6 @@ function buildItem(record, entityIndex) {
                 sub = `window ${d.windowStart || '?'} → ${d.windowEnd || '?'}`;
                 extra.auditRole = 'dossier';
                 haystack.push(d.subjectKind, d.beat);
-            }
-            break;
-        }
-        case 30061: {
-            const dis = parseAuditDisputeEvent(event);
-            if (dis) {
-                typeKey = 'audit';
-                title = `Dispute — ${dis.status}`;
-                sub = dis.targetCoord;
-                extra.articleHash = dis.articleHash;
-                extra.auditRole = 'dispute';
-                extra.parsedDispute = dis;
-                haystack.push(dis.targetKind, dis.status);
             }
             break;
         }

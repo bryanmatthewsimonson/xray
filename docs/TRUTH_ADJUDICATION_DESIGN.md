@@ -1,5 +1,10 @@
 # TRUTH_ADJUDICATION_DESIGN.md
 
+**Amended 2027-01-01.** [Article 10](CONSTITUTION.md#article-10--the-wire-covenant)
+retires kind 30061. Any proposals below for dedicated dispute filing are
+historical. People can respond with their own articles, claims and comments.
+Readers may need to follow citations to find those responses.
+
 **Status:** design draft (Phase 15). A **new feature set**, governed by its
 own objective (below) — not a derivation of `PHILOSOPHY.md`, which governs
 the epistemic-audit layer only. Good ideas are borrowed from there with
@@ -245,12 +250,6 @@ the operational meaning of "rigorous and descriptive."
 **Knowability is an honest descriptive limit, not a ceiling-score.** A
 proposition resting on unverifiable sources resolves `insufficient-evidence`
 or `unresolved` and says why — it is not assigned an approximate maximum.
-
-**Amended 2026-12-30 — the amendment governs.** The [30061 filing
-path](NIP_DRAFT.md#kind-30061) accepts replies to signed verdicts and
-integrity findings. The earlier deferral still applies to adjudication.
-A reply may contest the reasoning or evidence. It cannot itself change
-a verdict or assert an adjudicated outcome.
 
 **Disputes (v1 posture).** A verdict reuses the **dispute wire format**
 (`30061` `AuditDispute`) and the **append-only supersession idiom** (§3.6,

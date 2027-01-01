@@ -455,11 +455,7 @@ export function cleanPrecedents(input) {
     });
 }
 
-/**
- * Right-of-reply references (§2, defamation row) — subject-authored
- * response EVENT IDS referenced from the ruling so the reply travels
- * with it. Emittable in v1; the dedicated reply UI is deferred.
- */
+/** Ordinary response events cited by a ruling. */
 export function cleanReplyRefs(input) {
     if (input === undefined || input === null) return [];
     if (!Array.isArray(input)) throw new Error('reply_refs must be an array of 64-hex event ids');

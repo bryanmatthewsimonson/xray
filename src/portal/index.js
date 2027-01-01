@@ -288,7 +288,7 @@ function openInspector(item) {
         : 'no-ledger';
     // 13.7: articles get their audit record in the drawer — every
     // run, side-by-side, never averaged, with module results and
-    // dispute lineage joined in.
+    // supersession history.
     let audit = null;
     if (item.typeKey === 'article' && state.auditIndex) {
         const { runs, joinedBy, vintage } = auditsForArticle(state.auditIndex, item, state.priorHashesByUrl);
@@ -302,8 +302,7 @@ function openInspector(item) {
                 runs,
                 joinedBy,
                 vintage,
-                modules: hash ? (state.auditIndex.modulesByHash.get(hash) || []) : [],
-                disputesByTarget: state.auditIndex.disputesByTarget
+                modules: hash ? (state.auditIndex.modulesByHash.get(hash) || []) : []
             };
         }
     }

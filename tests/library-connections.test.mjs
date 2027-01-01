@@ -29,12 +29,11 @@ const { saveArticle, getArticle } = await import('../src/shared/archive-cache.js
 const { clear, listAll } = await import('../src/shared/event-journal.js');
 const { prepareConnection, publishConnection, linkLocally } = await import('../src/library/connection.js');
 const { publishReviewed, respondCompare } = await import('../src/background/compare-handlers.js');
-const { prepareDispute } = await import('../src/shared/audit/disputes.js');
 const { speakerNames } = await import('../src/library/speakers.js');
 const { reviewRows } = await import('../src/library/review-model.js');
 const { pinFor } = await import('../src/library/comparison.js');
 const { claimCandidates, publishedCandidate } = await import('../src/library/claim-picker.js');
-const { deviceRows } = await import('../src/library/browse-model.js');
+const { deviceRows, publications } = await import('../src/library/browse-model.js');
 
 const relay = 'wss://relay.example.test';
 const flags = enabled => Storage.set('xray:flags', { assessmentPublishing: enabled });
@@ -199,32 +198,14 @@ test('reviewing a local link publishes it once and keeps one searchable copy of 
     assert.equal(published.item.claimId, '30040:' + signer.pubkey + ':' + saved.source_claim_id);
 });
 
-test('reply worker rechecks the Library sender, public profile, flag, exact payload, signer and relays', async () => {
-    const target = JSON.parse(readFileSync(new URL('./fixtures/wire/30040-claim.json', import.meta.url))).event;
-    const filing = { target, summary: 'Correction', contested: ['$.content'],
-        evidence: [{ kind: 'url', value: 'https://example.com/record' }] };
-    const event = await prepareDispute(filing, signer.pubkey);
-    const msg = { event, id: await Crypto.getEventHash(event), filing, method: 'local', relays: [relay], storeFirst: false };
-    await assert.rejects(send(msg), /disabled/);
-    await Storage.set('xray:flags', { epistemicAuditing: true });
-    await Storage.set('xray:sharing-profile', 'private');
-    await assert.rejects(send(msg), /Public sharing is off/);
-    await Storage.set('xray:sharing-profile', 'public');
-    const sender = { id: 'test', url: globalThis.chrome.runtime.getURL('src/sidepanel/index.html') };
-    const refused = await new Promise(resolve => respondCompare(msg, sender, resolve, assert.fail));
-    assert.equal(refused.ok, false);
-    await assert.rejects(send({ ...msg, filing: { ...filing, evidence: [] } }), /evidence/);
-    await assert.rejects(send({ ...msg, filing: { ...filing, target: { ...target, content: 'fake' } } }), /signature/);
-    const changed = { ...event, content: 'Switch summary' };
-    await assert.rejects(send({ ...msg, event: changed, id: await Crypto.getEventHash(changed) }), /Invalid/);
-    await assert.rejects(send({ ...msg, relays: ['wss://other.test'] }), /settings changed/);
-    await assert.rejects(send({ ...msg, method: 'nip07' }), /settings changed/);
-    await assert.rejects(send({ ...msg, event: { ...event, created_at: 1 } }), /expired/);
+test('the Library ignores retired filings and rejects publication from an older tab', async () => {
+    const { event } = JSON.parse(readFileSync(new URL('./fixtures/wire/30061-audit-dispute.json', import.meta.url)));
+    const journal = [{ event, relays: [{ success: true }] }];
+    assert.deepEqual(publications([event], journal, [event.pubkey]), []);
+    await Storage.set('xray:flags', { assessmentPublishing: true, epistemicAuditing: true });
+    await assert.rejects(send({ event, id: event.id, method: 'local', relays: [relay], storeFirst: false }), /Invalid comparison/);
     assert.deepEqual(sent, []);
-    const result = await send(msg);
-    assert.equal(result.confirmedOk, true);
-    assert.deepEqual(result.signed, sent[0]);
-    assert.deepEqual((await listAll()).map(row => row.event.id), [msg.id]);
+    assert.deepEqual(await listAll(), []);
 });
 
 test('the picker excludes other claims about the same YouTube video across URL forms', async () => {

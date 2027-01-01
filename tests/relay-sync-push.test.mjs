@@ -9,6 +9,7 @@ import { createLegacyEntity, seedSyncKey } from './seed-primary.mjs';
 //   - Rate-limit backoff/retry vs permanent rejection classification
 //   - Cooperative cancellation
 
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -78,6 +79,16 @@ test('classifyRelayError separates duplicates, permanent rejections, and retryab
     assert.equal(classifyRelayError('invalid: bad sig').retryable, false);
     assert.equal(classifyRelayError('rate-limited: slow down').retryable, true);
     assert.equal(classifyRelayError('rate-limited: slow down').rateLimited, true);
+});
+
+test('signed historical filings stay in the journal and out of relay sync', async () => {
+    await resetAll();
+    await Storage.primaryIdentity.set(Crypto.generatePrivateKey());
+    const { event } = JSON.parse(readFileSync(new URL('./fixtures/wire/30061-audit-dispute.json', import.meta.url)));
+    await recordPulledEvent(event, ['wss://relay.example']);
+    const plan = await planRelayPush({ targetRelays: [TARGET], includeHistorical: true });
+    assert.equal(plan.counts.verbatim, 0);
+    assert.deepEqual((await getByEventId(event.id)).event, event);
 });
 
 test('planRelayPush + executeRelayPush handles all four buckets and updates journal/ledgers', async () => {

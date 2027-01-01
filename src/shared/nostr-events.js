@@ -15,6 +15,9 @@
 // keep the first-seen event, and output preserves input order — both
 // properties the old implementation had and callers may lean on.
 
+// X-Ray can read historical records but must never create new signatures for them.
+export const isRetiredKind = kind => [0, 30043, 30061, 30067, 30069].includes(kind);
+
 /** NIP-01 storage class for a kind: 'replaceable' | 'addressable' | 'regular'. */
 export function eventClass(kind) {
     if (kind === 0 || kind === 3 || (kind >= 10000 && kind < 20000)) return 'replaceable';

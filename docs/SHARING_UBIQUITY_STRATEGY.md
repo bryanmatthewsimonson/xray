@@ -408,8 +408,8 @@ index):
 **PR #11a** extracts the [local ESM package](../packages/core/README.md).
 Run `npm run build:core` or `npm pack ./packages/core`. The package tests
 consume the tarball, type-check an independent client, and exercise the
-signed research fixtures. Transports are caller-supplied. Kind 30060
-remains read-only. Right of reply (#17) enables 30061.
+signed research fixtures. Transports are caller-supplied. The SDK can read reserved
+kind 30060 and retired kind 30061.
 
 **PR #11b** adds the [cross-language kit](../conformance/README.md).
 Its versioned JSON vectors run offline against the packaged SDK. A Python
@@ -595,12 +595,6 @@ outliving any single app.*
 - [ ] **Field-test the integrations.** Check installed plugins in disposable
   desktop profiles and article, mention, label and link support in Damus,
   Amethyst, Primal, YakiHonne and Coracle. Track coverage per client.
-- [x] **Federated dispute and right of reply (#17).** The
-  [Research Library](USER_GUIDE.md#right-of-reply) and
-  [Workflows](../packages/workflows/README.md#right-of-reply) let anyone
-  inspect, file, amend and withdraw signed `30061` replies. Each targets
-  a signed finding with evidence (CONSTITUTION Art. 3 and Art. 7).
-  The filer cannot issue an adjudication or change the original.
 
 ---
 

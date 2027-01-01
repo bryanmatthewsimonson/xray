@@ -279,7 +279,7 @@ export async function buildModuleResultEvent({
  *
  * Module references are `a` coordinates first (durable under
  * idempotent republish), with `e` ids as optional convenience.
- * Supersession and dispute resolution are FORWARD `e`-tag roles on
+ * Supersession uses forward `e`-tag roles on
  * this new event — the superseded audit is never edited (P9).
  * `ceiling-binding` is present only when the ceiling binds.
  *
@@ -303,7 +303,6 @@ export async function buildAggregateAuditEvent({
     articleUrl = '',
     beats = [],
     supersedesEventId = null,
-    resolvesDisputeEventId = null,
     auditor,
     constituents = [],
     manifestHash = null,
@@ -362,7 +361,6 @@ export async function buildAggregateAuditEvent({
         if (c.eventId) tags.push(tag('e', c.eventId, relayHint, c.module));   // optional convenience
     }
     if (supersedesEventId) tags.push(tag('e', supersedesEventId, '', 'supersedes'));
-    if (resolvesDisputeEventId) tags.push(tag('e', resolvesDisputeEventId, '', 'resolves-dispute'));
     tags.push(...auditorTags({ auditor, constituents, manifestHash }, FN));
     tags.push(tag('client', 'xray'));
 
@@ -551,14 +549,12 @@ export function parseAggregateAuditEvent(event) {
 
 // =============================================================================
 // Ledger + governance kinds: 30058 PredictionEntry, 30059
-// PredictionResolution, 30060 DossierSnapshot, 30061 AuditDispute
-// (Phase 13, slice 13.3). Right of reply adds reviewed filing. No adjudication.
+// PredictionResolution, 30060 DossierSnapshot. Kind 30061 is read-only.
 // =============================================================================
 
 const KIND_PREDICTION_ENTRY = 30058;
 const KIND_PREDICTION_RESOLUTION = 30059;
 const KIND_DOSSIER_SNAPSHOT = 30060;
-const KIND_AUDIT_DISPUTE = 30061;
 
 export const PREDICTION_TYPES = Object.freeze(['explicit', 'implicit', 'conditional', 'negative', 'counterfactual']);
 export const HEDGE_LEVELS = Object.freeze(['confident', 'hedged', 'speculative']);
@@ -567,11 +563,9 @@ export const TRACTABILITIES = Object.freeze(['publicly_resolvable', 'requires_pr
 export const RESOLUTION_OUTCOMES_WIRE = Object.freeze(['true', 'false', 'partial', 'unresolvable']);
 export const EVIDENCE_KINDS = Object.freeze(['url', 'nostr_event', 'document_hash', 'quote']);
 export const DOSSIER_SUBJECT_KINDS = Object.freeze(['author', 'publication', 'beat', 'publication_x_beat']);
-// 'verdict' + 'integrity_finding' added in Phase 15.6 so a 30061 can
-// target 30063/30064 coordinates — additive: clients predating these
-// values null-parse such disputes (the parser checks this enum).
-export const DISPUTE_TARGET_KINDS = Object.freeze(['module_result', 'aggregate_audit', 'prediction_resolution', 'claim', 'verdict', 'integrity_finding']);
-export const DISPUTE_STATUSES = Object.freeze(['open', 'withdrawn']);   // filer-asserted only
+// Decode historical filings only.
+const DISPUTE_TARGET_KINDS = Object.freeze(['module_result', 'aggregate_audit', 'prediction_resolution', 'claim', 'verdict', 'integrity_finding']);
+const DISPUTE_STATUSES = Object.freeze(['open', 'withdrawn']);   // filer-asserted only
 
 function assertEnum(value, allowed, name, fn) {
     if (!allowed.includes(value)) {
@@ -587,7 +581,7 @@ function normalizePredictionTextWire(text) {
 }
 
 /**
- * Typed evidence tags (30059/30061): each entry
+ * Typed evidence tags (30059): each entry
  * {kind, value, description} becomes ["evidence", kind, value,
  * description] — a flagged extension of the dormant 30051 builder's
  * bare-string idiom, which could not express document_hash or quote
@@ -646,11 +640,6 @@ export async function derivePredictionResolutionDTag(predictionCoord) {
 /** `d` for a 30060: dossier:<sha16(subjectKind|subjectId)>. */
 export async function deriveDossierSnapshotDTag(subjectKind, subjectId) {
     return 'dossier:' + (await sha16(`${subjectKind}|${subjectId}`));
-}
-
-/** `d` for a 30061: dispute:<sha16(targetCoord verbatim)>. */
-export async function deriveAuditDisputeDTag(targetCoord) {
-    return 'dispute:' + (await sha16(String(targetCoord || '').trim()));
 }
 
 /**
@@ -1054,82 +1043,9 @@ export function parseDossierSnapshotEvent(event) {
     };
 }
 
-/**
- * Build a kind-30061 AuditDispute. One dispute per (filer, target); the
- * filer may amend pre-adjudication or withdraw (`status`). Status on
- * the wire is FILER-ASSERTED only (open|withdrawn) — upheld/rejected
- * derive from future adjudication events and superseding audits,
- * which are other pubkeys' records. Evidence-bound: challenges
- * without evidence are returned, not adjudicated (P3, §7).
- *
- * @returns {Promise<{event: object, body: string, dTag: string}>}
- */
-export async function buildAuditDisputeEvent({
-    targetCoord,
-    targetEventId = null,
-    supersedesEventId = null,
-    targetKind,
-    articleHash = null,
-    status = 'open',
-    contested,
-    evidence,
-    disputeSummary,
-    relayHint = '',
-    auditor,
-    constituents = [],
-    manifestHash = null,
-    createdAt = nowSeconds()
-} = {}) {
-    const FN = 'buildAuditDisputeEvent';
-    if (!targetCoord || !COORD_RE.test(targetCoord)) {
-        throw new Error(`${FN}: targetCoord must be a kind:pubkey:d coordinate (got ${targetCoord})`);
-    }
-    assertEnum(targetKind, DISPUTE_TARGET_KINDS, 'targetKind', FN);
-    assertEnum(status, DISPUTE_STATUSES, 'status', FN);
-    if (!Array.isArray(contested) || contested.length === 0 || contested.some((c) => typeof c !== 'string' || !c)) {
-        throw new Error(`${FN}: contested must be a nonempty array of finding pointers (evidence_quote or JSON path)`);
-    }
-    const evTags = evidenceTags(evidence, FN);
-    if (!evidence || evidence.length === 0) {
-        throw new Error(`${FN}: at least one evidence entry required — challenges without evidence are returned, not adjudicated`);
-    }
-    if (typeof disputeSummary !== 'string' || !disputeSummary.trim()) {
-        throw new Error(`${FN}: disputeSummary required`);
-    }
-    if (articleHash !== null) assertArticleHash(articleHash, FN);
-    if (targetEventId !== null && !HASH64_RE.test(targetEventId)) {
-        throw new Error(`${FN}: targetEventId must be a 64-hex event id (got ${targetEventId})`);
-    }
-
-    const coord = targetCoord.trim();
-    const dTag = await deriveAuditDisputeDTag(coord);
-    if (supersedesEventId !== null && !HASH64_RE.test(supersedesEventId)) {
-        throw new Error('Invalid previous dispute event ID');
-    }
-
-    const tags = [tag('d', dTag)];
-    tags.push(tag('a', coord, relayHint, 'target'));
-    if (targetEventId) tags.push(tag('e', targetEventId, relayHint, 'target'));
-    if (supersedesEventId) tags.push(tag('e', supersedesEventId, '', 'supersedes'));
-    tags.push(tag('target-kind', targetKind));
-    if (articleHash) tags.push(tag('x', articleHash));
-    tags.push(tag('status', status));
-    for (const c of contested) tags.push(tag('contested', c));
-    tags.push(...evTags);
-    tags.push(...auditorTags({ auditor, constituents, manifestHash }, FN));
-    tags.push(tag('client', 'xray'));
-
-    const body = disputeSummary.trim();
-    return {
-        event: { kind: KIND_AUDIT_DISPUTE, created_at: createdAt, tags, content: body },
-        body,
-        dTag
-    };
-}
-
 /** Parse a kind-30061 event. Null when structurally unusable. */
 export function parseAuditDisputeEvent(event) {
-    if (!event || event.kind !== KIND_AUDIT_DISPUTE) return null;
+    if (!event || event.kind !== 30061) return null;
     const tags = event.tags || [];
     const id = firstTag(tags, 'd');
     const evValues = evidenceValues(tags);

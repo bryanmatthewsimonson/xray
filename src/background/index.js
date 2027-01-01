@@ -46,6 +46,7 @@ import { pdfDocumentUrl } from '../shared/pdf-detect.js';
 import { crossrefRequestFor, mapCrossrefWork } from '../shared/crossref.js';
 import { lookupPodcastIdentity } from '../shared/podcast-identity.js';
 import { buildArchiveReconstructFilters, pickReconstructedArticle, mergeRelayQueryResponses } from '../shared/context/relay-pull.js';
+import { isRetiredKind } from '../shared/nostr-events.js';
 import { Signer, verifySignedPayload } from '../shared/signer.js';
 import { loadFlags, isEnabled } from '../shared/metadata/feature-flags.js';
 import { publishConfirmed, IDENTITY_KINDS } from '../shared/confirmed-publish.js';
@@ -1329,8 +1330,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message.type === 'xray:relay:publish') {
         const relays = Array.isArray(message.relays) ? message.relays : [];
         const event = message.event;
-        if (!event || !event.id || !event.pubkey || !event.sig) {
-            sendResponse({ ok: false, error: 'missing or unsigned event' });
+        if (!event?.id || !event.pubkey || !event.sig || event.kind === 30061) {
+            sendResponse({ ok: false, error: 'missing, unsigned or retired event' });
             return false;
         }
         if (relays.length === 0) {
@@ -1787,7 +1788,7 @@ async function handleCapturePublish(id, unsignedEvent, { ledger = null, articleU
     //    error rather than a misleading "tab unreachable".
     const method = await Signer.getMethod();
     if (!reviewed?.pubkey || !reviewed.relays?.length || method !== reviewed.method ||
-        (unsignedEvent.pubkey && unsignedEvent.pubkey !== reviewed.pubkey) || [0, 30069].includes(unsignedEvent.kind)) {
+        (unsignedEvent.pubkey && unsignedEvent.pubkey !== reviewed.pubkey) || isRetiredKind(unsignedEvent.kind)) {
         throw new Error('Signing identity changed or missing. Review publication again.');
     }
     unsignedEvent = { ...unsignedEvent, pubkey: reviewed.pubkey };

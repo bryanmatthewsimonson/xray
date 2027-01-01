@@ -61,7 +61,7 @@ teams to strangers). Concretely:
 
 1. **Share captured content** — publish paths exist for 15+ kinds
    (articles 30023, claims 30040, comments 30041, assessments 30054,
-   link edges 30055, audits 30056–30061, forensic 30062, verdicts
+   link edges 30055, audits 30056–30059, forensic 30062, verdicts
    30063/30064, profiles 0, relations 32125, relay lists 10002). Every
    artifact is a signed, addressable event on shared relays.
 2. **Reference the same entities** — broken today. Entity *ids* are
@@ -276,9 +276,9 @@ The properties being leveraged, each mapped to a shipped mechanism:
    (`verdictVariance`; the adjudicate modal's "others' rulings" view).
    There is no convergence step, by design — the verdict-state
    *distribution* is the calibrated view.
-6. **Adversarial review is structural.** 30061 disputes target any
-   judgment kind including verdicts; `e …reply` gives right-of-reply;
-   the auditor's methodology is itself signed and disputable.
+6. **Adversarial review is structural.** Readers can publish their own
+   claims, assessments and comments. A ruling can cite an existing
+   response by its event ID.
 7. **No server.** The format outlives the app; relays are caches; the
    signed-event JSON export is the archive.
 

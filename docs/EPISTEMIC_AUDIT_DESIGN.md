@@ -1,14 +1,9 @@
 # Epistemic audits — the X-Ray auditor, integrated (Phase 13)
 
-**Amended 2026-12-30 — the amendment governs.** The original v1 scope
-below records the deferral of dispute filing. Under CONSTITUTION
-v1.3.0 Art. 10, [right of reply](USER_GUIDE.md#right-of-reply) now
-publishes individual 30061 challenges, amendments and withdrawals.
-The [wire section](NIP_DRAFT.md#kind-30061) also covers verdicts and
-integrity findings. The filer supplies evidence and identifies the
-contested finding. The target remains intact. Adjudication, tallying and
-30060 publication remain out of scope. Public filings can mislead and
-relays can omit prior versions, as recorded in the amendment log.
+**Amended 2027-01-01.** [Article 10](CONSTITUTION.md#article-10--the-wire-covenant)
+retires kind 30061. Any proposals below for dedicated dispute filing are
+historical. People can respond with their own articles, claims and comments.
+Readers may need to follow citations to find those responses.
 
 **Status:** design **accepted** (drafted 2026-06-11 from the rev-3
 kickoff brief, [`docs/EPISTEMIC_AUDIT_KICKOFF.md`](EPISTEMIC_AUDIT_KICKOFF.md);

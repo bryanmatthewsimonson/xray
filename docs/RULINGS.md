@@ -346,3 +346,22 @@ words), then the answer chosen and the maintainer's words, verbatim.
 - **Supersedes:** the temporary `INTERPRETATION` provenance headers on those six test files.
 - **Pinned by:** the six test files listed above (each citing `// Provenance: R-027`); ruling-ID existence checked by `tests/rulings-guards.test.mjs`.
 - **Record:** this ledger; issue #483; JOURNAL 2026-12-18.
+
+### R-028 — Retire dedicated dispute filing
+
+- **Ruled** by the maintainer on 2027-01-01.
+- **In the maintainer's words**
+
+  > Remove the "right of reply" feature entirely.
+
+  > The protocol is the right of reply.
+
+- **Scope** covers the dedicated filing workflow and kind 30061. Articles,
+  claims and comments continue to serve as responses.
+- **Supersedes** the activation of kind 30061 in Constitution v1.3.0.
+  The historical format remains readable.
+- **Guards** include `tests/constitution-guards.test.mjs`,
+  `tests/protocol-core.test.mjs` and `tests/relay-sync-push.test.mjs`.
+- **Merge instruction** from the maintainer for this removal
+
+  > Merge it

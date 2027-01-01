@@ -125,7 +125,7 @@ and `records` sorted by event ID. Each record contains `tier`, `shape`,
 coordinate for addressable records or the event ID for a mirror. Each
 reader verifies before choosing replacements and filtering. Both omit
 unsupported shapes, ambiguous addresses, bridge notices, briefs and entity
-pages. Expect 6, 9 and 5 results for the three respective tiers above.
+pages. Expect 6, 9 and 4 results for the three respective tiers above.
 
 Treat this as an index of candidate records. The readers demonstrate the
 linked subset and may differ on malformed or historical payloads. They

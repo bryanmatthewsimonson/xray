@@ -221,7 +221,7 @@ test('no fallback to local or legacy entity signing and no changed remote payloa
     await Storage.set('preferences', { signing_method: 'nip07', publish_entity_kind0: true });
     const { requireLocalSigner } = await import('../src/shared/signer.js');
     await assert.rejects(requireLocalSigner(id.pubkey), /unavailable/);
-    for (const kind of [0, 30069]) await assert.rejects(Signer.signEvent({ ...event, kind }), /disabled/);
+    for (const kind of [0, 30061, 30069]) await assert.rejects(Signer.signEvent({ ...event, kind }), /disabled/);
     await assert.rejects(Signer.signEvent(event, 'local'), /method changed/);
     for (const signEvent of [
         async e => Crypto.signEvent({ ...e, pubkey: id.pubkey }, id.privateKey),
