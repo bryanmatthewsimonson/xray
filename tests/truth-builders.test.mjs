@@ -16,7 +16,6 @@ const {
     buildIntegrityFindingEvent, parseIntegrityFindingEvent,
     deriveIntegrityFindingDTag
 } = await import('../src/shared/truth-builders.js');
-const { DISPUTE_TARGET_KINDS } = await import('../src/shared/audit/builders.js');
 const { FLAGS_DEFAULTS } = await import('../src/shared/metadata/feature-flags.js');
 
 const AUTHOR = 'a'.repeat(64);
@@ -256,21 +255,16 @@ test('30064: parser is defensive — wrong kind, smuggled match, missing caveat 
 
 // --- surrounding wiring -----------------------------------------------------
 
-test('wire: kind constants, dispute targets extended, flag default off', () => {
+test('wire: kind constants, flag default off', () => {
     assert.equal(KIND_ADJUDICATED_VERDICT, 30063);
     assert.equal(KIND_INTEGRITY_FINDING, 30064);
     assert.equal(KIND_PRECEDENT_RESERVED, 30065, 'reserved, unimplemented (§3.6)');
-
-    assert.deepEqual(DISPUTE_TARGET_KINDS.slice().sort(), [
-        'aggregate_audit', 'claim', 'integrity_finding',
-        'module_result', 'prediction_resolution', 'verdict'
-    ], 'a 30061 can now target verdict/integrity coordinates — additive');
 
     assert.equal(FLAGS_DEFAULTS.truthAdjudicationPublishing, false,
         'publish paths gated off by default; the SW always accepts inbound');
 });
 
-// --- Slice A conformance: citations, right-of-reply, exposure, read-side adequacy ---
+// --- Slice A conformance: citations, event references, exposure, read-side adequacy ---
 
 test('citations: precedents / reply refs / exposure round-trip on both kinds', async () => {
     const PRECEDENT = `30063:${AUTHOR}:verdict_abcdef1234567890`;

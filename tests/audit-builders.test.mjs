@@ -425,19 +425,19 @@ test('30057: contribution confidence is validated; wrong-kind coords rejected', 
     })), /must be a 30023/, 'the article pointer must be an article');
 });
 
-test('30057: supersession/dispute-resolution are forward e-roles on the NEW event — and parse back', async () => {
+test('30057: supersession is a forward e-role and legacy dispute references are read-only', async () => {
     const { event } = await buildAggregateAuditEvent(aggregateArgs({
         supersedesEventId: '3'.repeat(64),
         resolvesDisputeEventId: '4'.repeat(64)
     }));
     assert.deepEqual(tagsNamed(event, 'e').filter((t) => t[3] === 'supersedes'),
         [['e', '3'.repeat(64), '', 'supersedes']]);
-    assert.deepEqual(tagsNamed(event, 'e').filter((t) => t[3] === 'resolves-dispute'),
-        [['e', '4'.repeat(64), '', 'resolves-dispute']]);
+    assert.ok(!tagsNamed(event, 'e').some(t => t[3] === 'resolves-dispute'));
 
     const parsed = parseAggregateAuditEvent({ ...event, pubkey: 'e'.repeat(64), id: 'b'.repeat(64) });
     assert.equal(parsed.supersedesEventId, '3'.repeat(64), 'P9 lineage is consumer-facing');
-    assert.equal(parsed.resolvesDisputeEventId, '4'.repeat(64));
+    const old = { ...event, tags: [...event.tags, ['e', '4'.repeat(64), '', 'resolves-dispute']] };
+    assert.equal(parseAggregateAuditEvent(old).resolvesDisputeEventId, '4'.repeat(64));
 
     const plain = await buildAggregateAuditEvent(aggregateArgs());
     const parsedPlain = parseAggregateAuditEvent({ ...plain.event, pubkey: 'e'.repeat(64), id: 'c'.repeat(64) });

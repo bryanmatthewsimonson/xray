@@ -1,7 +1,7 @@
 {
   "builder": {
-    "fn": "buildAuditDisputeEvent",
-    "module": "src/shared/audit/builders.js"
+    "fn": "historicalDispute",
+    "module": "tests/tools/legacy-audit.mjs"
   },
   "createdAt": 1700000000,
   "event": {

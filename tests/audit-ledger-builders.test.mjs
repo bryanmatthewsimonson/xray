@@ -1,6 +1,7 @@
 // Phase 13.3 — wire builders + parsers for kinds 30058–30061.
 // Pinned-tag-vocabulary tests, the Phase-11 idiom.
 
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -9,16 +10,16 @@ import {
     buildPredictionEntryEvent, parsePredictionEntryEvent,
     buildPredictionResolutionEvent, parsePredictionResolutionEvent,
     buildDossierSnapshotEvent, parseDossierSnapshotEvent,
-    buildAuditDisputeEvent, parseAuditDisputeEvent,
+    parseAuditDisputeEvent,
     derivePredictionEntryDTag, derivePredictionResolutionDTag,
-    deriveDossierSnapshotDTag, deriveAuditDisputeDTag
+    deriveDossierSnapshotDTag
 } from '../src/shared/audit/builders.js';
 
 const HASH = 'a'.repeat(64);
 const MODEL = { kind: 'model', id: 'anthropic/claude-sonnet-4-6' };
 const HUMAN = { kind: 'human', id: 'b'.repeat(64) };
 const PIPELINE = { kind: 'pipeline', id: 'xray-auditor/0.1.0/anthropic/claude-sonnet-4-6' };
-const URL = 'https://example.com/story?utm_source=feed';
+const ARTICLE_URL = 'https://example.com/story?utm_source=feed';
 
 function sha16(s) {
     return createHash('sha256').update(s, 'utf8').digest('hex').slice(0, 16);
@@ -40,7 +41,7 @@ function predictionArgs(overrides = {}) {
         tractability: 'publicly_resolvable',
         evidenceQuote: 'rates will come down before December',
         moduleVersion: '1.0',
-        articleUrl: URL,
+        articleUrl: ARTICLE_URL,
         auditor: MODEL,
         ...overrides
     };
@@ -75,7 +76,7 @@ test('30058: full tag shape; content is the prediction text and NOTHING else', a
     assert.deepEqual(firstTag(event, 'module-version'), ['module-version', '1.0']);
     assert.deepEqual(JSON.parse(firstTag(event, 'anchor')[1]),
         [{ type: 'TextQuoteSelector', exact: 'rates will come down' }]);
-    assert.deepEqual(firstTag(event, 'r'), ['r', URL]);
+    assert.deepEqual(firstTag(event, 'r'), ['r', ARTICLE_URL]);
     assert.deepEqual(firstTag(event, 'i'), ['i', 'https://example.com/story']);
     assert.deepEqual(firstTag(event, 'client'), ['client', 'xray']);
     for (const name of ['stance', 'rating-value', 'L', 'l', 'score', 'confidence']) {
@@ -384,112 +385,30 @@ test('30060 parser: null when the subject anchors are missing', async () => {
     assert.equal(parseDossierSnapshotEvent({ ...event, kind: 30054 }), null);
 });
 
-function disputeArgs(overrides = {}) {
-    return {
-        targetCoord: `30057:${'c'.repeat(64)}:agg:2222222222222222`,
-        targetKind: 'aggregate_audit',
-        articleHash: HASH,
-        contested: ['the omission finding quoting "no parent was reached"'],
-        evidence: [
-            { kind: 'url', value: 'https://example.com/parents-statement', description: 'parents were quoted here' },
-            { kind: 'quote', value: 'we spoke to the reporter on Tuesday', description: 'from the statement' }
-        ],
-        disputeSummary: 'The omission module missed a published stakeholder response.',
-        auditor: HUMAN,
-        ...overrides
-    };
-}
-
-test('30061: full tag shape — wire-format-only kind, filer-asserted status', async () => {
-    const { event, body, dTag } = await buildAuditDisputeEvent(disputeArgs());
-
-    assert.equal(event.kind, 30061);
-    assert.equal(body, 'The omission module missed a published stakeholder response.');
-    assert.equal(dTag, 'dispute:' + sha16(`30057:${'c'.repeat(64)}:agg:2222222222222222`),
-        'd over the target coordinate — one dispute per (filer, target)');
-    assert.deepEqual(firstTag(event, 'a'),
-        ['a', `30057:${'c'.repeat(64)}:agg:2222222222222222`, '', 'target'],
-        'role-marked — evidence also emits plain a tags');
-    assert.deepEqual(firstTag(event, 'target-kind'), ['target-kind', 'aggregate_audit']);
-    assert.deepEqual(firstTag(event, 'status'), ['status', 'open']);
-    assert.deepEqual(tagsNamed(event, 'contested'),
-        [['contested', 'the omission finding quoting "no parent was reached"']]);
-    assert.equal(tagsNamed(event, 'evidence').length, 2);
-    assert.deepEqual(tagsNamed(event, 'p').find((t) => t[3] === 'auditor'),
-        ['p', HUMAN.id, '', 'auditor'], 'the filer, indexed');
-});
-
-test('30061: challenges without evidence are returned, not adjudicated (§7)', async () => {
-    await assert.rejects(buildAuditDisputeEvent(disputeArgs({ evidence: [] })),
-        /at least one evidence entry required/);
-    await assert.rejects(buildAuditDisputeEvent(disputeArgs({ contested: [] })),
-        /contested must be a nonempty array/);
-    await assert.rejects(buildAuditDisputeEvent(disputeArgs({ status: 'upheld' })),
-        /status must be one of/,
-        'upheld\\/rejected derive from adjudication events — the filer cannot self-assert them');
-    await assert.rejects(buildAuditDisputeEvent(disputeArgs({ targetKind: 'assessment' })),
-        /targetKind must be one of/);
-});
-
-test('30061: round-trip; withdrawal replaces (filer amendment pre-adjudication)', async () => {
-    const open = await buildAuditDisputeEvent(disputeArgs());
-    const withdrawn = await buildAuditDisputeEvent(disputeArgs({ status: 'withdrawn' }));
-    assert.equal(open.dTag, withdrawn.dTag, 'same (filer, target) — amendment, not a new dispute');
-
-    const parsed = parseAuditDisputeEvent({ ...open.event, pubkey: HUMAN.id, id: '4'.repeat(64) });
-    assert.ok(parsed);
+test('retired 30061 records retain their original evidence and version references', () => {
+    const { event } = JSON.parse(readFileSync(new URL('./fixtures/wire/30061-audit-dispute.json', import.meta.url)));
+    const parsed = parseAuditDisputeEvent(event);
     assert.equal(parsed.targetKind, 'aggregate_audit');
-    assert.equal(parsed.status, 'open');
-    assert.equal(parsed.contested.length, 1);
     assert.equal(parsed.evidence.length, 2);
-    assert.deepEqual(parsed.auditor, HUMAN);
-    assert.equal(await deriveAuditDisputeDTag(parsed.targetCoord), parsed.id);
-
-    // A withdrawn dispute must not re-present as live.
-    const parsedWithdrawn = parseAuditDisputeEvent({ ...withdrawn.event, pubkey: HUMAN.id, id: '5'.repeat(64) });
-    assert.equal(parsedWithdrawn.status, 'withdrawn');
-    // Unknown/missing status defaults to open — a dispute of unknown
-    // state is treated as live, the conservative pole.
-    const noStatus = { ...open.event, pubkey: HUMAN.id, id: '6'.repeat(64),
-        tags: open.event.tags.filter((t) => t[0] !== 'status') };
-    assert.equal(parseAuditDisputeEvent(noStatus).status, 'open');
-});
-
-test('30061 parser: evidence a-tags are never the target — foreign tag order cannot misroute', async () => {
-    const { event } = await buildAuditDisputeEvent(disputeArgs({
-        evidence: [
-            { kind: 'nostr_event', value: `30023:${'d'.repeat(64)}:abcd1234abcd1234`, description: 'a captured article as evidence' },
-            { kind: 'url', value: 'https://example.com/x', description: 'context' }
-        ]
-    }));
-    // Foreign serialization: evidence-derived plain a tag FIRST.
-    const reordered = {
-        ...event, pubkey: HUMAN.id, id: '7'.repeat(64),
-        tags: [...event.tags.filter((t) => t[0] === 'evidence' || (t[0] === 'a' && t.length === 2)),
-            ...event.tags.filter((t) => !(t[0] === 'evidence' || (t[0] === 'a' && t.length === 2)))]
-    };
-    const parsed = parseAuditDisputeEvent(reordered);
-    assert.equal(parsed.targetCoord, `30057:${'c'.repeat(64)}:agg:2222222222222222`,
-        'the role-marked target wins; the d-recompute discipline depends on it');
-    assert.equal(await deriveAuditDisputeDTag(parsed.targetCoord), parsed.id);
-});
-
-test('30061 parser: null without d, target coord, valid target-kind, or auditor', async () => {
-    const { event } = await buildAuditDisputeEvent(disputeArgs());
+    assert.equal(parsed.status, 'open');
+    const prior = 'a'.repeat(64);
+    const target = 'b'.repeat(64);
+    const tags = [['e', prior, '', 'supersedes'], ['e', target, '', 'target'],
+        ['status', 'withdrawn'], ...event.tags.filter(t => t[0] !== 'status')];
+    const withdrawn = parseAuditDisputeEvent({ ...event, tags });
+    assert.equal(withdrawn.status, 'withdrawn');
+    assert.equal(withdrawn.targetEventId, target);
+    assert.equal(withdrawn.supersedesEventId, prior);
     for (const name of ['d', 'a', 'target-kind', 'auditor']) {
-        assert.equal(parseAuditDisputeEvent({ ...event, tags: event.tags.filter((t) => t[0] !== name) }),
-            null, `must be null without ${name}`);
+        assert.equal(parseAuditDisputeEvent({ ...event, tags: event.tags.filter(t => t[0] !== name) }), null);
     }
-    assert.equal(parseAuditDisputeEvent({ ...event, kind: 30055 }), null);
 });
 
 test('cross-kind: every d derivation is deterministic and distinct per prefix', async () => {
     const pred = await derivePredictionEntryDTag(HASH, 'X will happen');
     const res = await derivePredictionResolutionDTag(`30058:${'c'.repeat(64)}:${pred}`);
     const dossier = await deriveDossierSnapshotDTag('beat', 'bitcoin');
-    const dispute = await deriveAuditDisputeDTag(`30057:${'c'.repeat(64)}:agg:x`);
     assert.match(pred, /^pred:[0-9a-f]{16}$/);
     assert.match(res, /^res:[0-9a-f]{16}$/);
     assert.match(dossier, /^dossier:[0-9a-f]{16}$/);
-    assert.match(dispute, /^dispute:[0-9a-f]{16}$/);
 });

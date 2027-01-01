@@ -75,6 +75,7 @@ const TB = await import('../../src/shared/truth-builders.js');
 const CP = await import('../../src/shared/corpus-publish.js');
 const EPP = await import('../../src/shared/entity-page-publish.js');
 const XP = await import('../../src/shared/extraction-publish.js');
+const { historicalDispute } = await import('./legacy-audit.mjs');
 const legacyIdentity = await import('./legacy-identity.mjs');
 const IB = await import('../../src/shared/identity-builders.js');
 const MN = await import('../../src/shared/mention-notes.js');
@@ -567,7 +568,7 @@ export const SPECS = [
     },
     {
         kind: 30061, shape: 'audit-dispute', signer: 'TV1', rebuild: 'exact',
-        builder: { module: 'src/shared/audit/builders.js', fn: 'buildAuditDisputeEvent' },
+        builder: { module: 'tests/tools/legacy-audit.mjs', fn: 'historicalDispute' },
         notes: 'Dispute of an aggregate audit by a human auditor (TV1); content = the dispute summary.',
         inputs: {
             targetCoord: `30057:${TV1.pubkey}:agg:2222222222222222`, targetKind: 'aggregate_audit', articleHash: H['article:story'],
@@ -578,7 +579,7 @@ export const SPECS = [
             ],
             disputeSummary: 'The omission module missed a published stakeholder response.', auditor: HUMAN
         },
-        async build(i, createdAt) { return withPubkey((await AB.buildAuditDisputeEvent({ ...i, createdAt })).event, TV1); }
+        async build(i, createdAt) { return withPubkey(historicalDispute(i, createdAt), TV1); }
     },
     {
         kind: 30063, shape: 'verdict', signer: 'TV1', rebuild: 'exact',

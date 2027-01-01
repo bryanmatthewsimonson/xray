@@ -1,6 +1,6 @@
 # The X-Ray Constitution
 
-**Document version:** 1.3.0
+**Document version:** 1.4.0
 **Status:** Normative — supreme
 **Date:** 2026-07-22 (reconciled 2026-08-02, pre-ratification)
 
@@ -443,7 +443,6 @@ The project's obligations to strangers consuming its events:
 | [30057](NIP_DRAFT.md#kind-30057) | AggregateAudit | gated by `epistemicAuditing` | Whole-article audit |
 | [30058](NIP_DRAFT.md#kind-30058) | PredictionEntry | gated by `epistemicAuditing` | Prediction ledger entry |
 | [30059](NIP_DRAFT.md#kind-30059) | PredictionResolution | gated by `epistemicAuditing` | Prediction outcome |
-| [30061](NIP_DRAFT.md#kind-30061) | AuditDispute | gated by `epistemicAuditing` | Evidence-bound replies and withdrawals, no adjudication |
 | [30062](NIP_DRAFT.md#kind-30062) | BehavioralFinding | gated by `forensicPublishing` | Evidence-anchored forensic finding |
 | [30063](NIP_DRAFT.md#kind-30063) | AdjudicatedVerdict | gated by `truthAdjudicationPublishing` | Verdict on a proposition |
 | [30064](NIP_DRAFT.md#kind-30064) | IntegrityFinding | gated by `truthAdjudicationPublishing` | Documented words and actions |
@@ -463,6 +462,7 @@ The project's obligations to strangers consuming its events:
 | [30052](NIP_DRAFT.md#kind-30052) | Rating | reserved | Phase 9a scaffold, never emitted |
 | [30053](NIP_DRAFT.md#kind-30053) | TopicTrust | reserved | Phase 9a scaffold, never emitted |
 | [30060](NIP_DRAFT.md#kind-30060) | DossierSnapshot | reserved | Derived audit rollup, no publishing path |
+| [30061](NIP_DRAFT.md#kind-30061) | AuditDispute | retired | Historical audit disputes, read-only |
 | [30065](NIP_DRAFT.md#kind-30065) | PrecedentCitation | reserved | Precedent, unimplemented |
 | [30066](NIP_DRAFT.md#kind-30066) | Lens | reserved | Lens, if ever ratified |
 | [30043](NIP_DRAFT.md#kind-30043) | Evidence | retired | Historical evidence, never reuse |
@@ -476,7 +476,7 @@ as relay records. Kinds read only from other clients follow their own
 specifications.
 
 **Reserved vs retired.** The distinction is load-bearing for anyone
-implementing against this wire. *Retired* (30043, 30067) means events
+implementing against this wire. *Retired* (including 30061) means events
 of that kind exist in the wild and a consumer must still be able to
 read them; X-Ray keeps its parsers. *Reserved* means the number was
 defined but **no event was ever emitted** — there is nothing in the
@@ -490,9 +490,8 @@ states — a number that strangers may have scaffolded against does not
 come back with a new meaning.
 
 Kind 30060 has a draft builder, parser and signed test vector and remains
-reserved. Kind 30061 carries evidence-bound challenges to signed records.
-Only the filer can amend or withdraw their own challenge. Neither action
-changes the target. A filing cannot decide its own outcome or alter a score.
+reserved. Kind 30061 is retired. People can respond through ordinary
+publications, claims and comments.
 
 - Supersession semantics hold on every addressable kind (Art. 4.5).
 - Durability is multi-relay redundancy plus the bundled signed-event
@@ -809,6 +808,15 @@ versions. One address per signer and target means relays may discard
 earlier filings. Amendments and withdrawals reference the earlier
 signed event (Art. 4.5). A reference cannot guarantee its retrieval.
 Readers retain their own filters and see attribution.
+
+**v1.4.0 — 2027-01-01.** Art. 10 retires kind 30061. Ordinary articles,
+claims and comments let anyone answer a published finding. A separate
+filing process duplicates those tools. Existing signatures remain valid
+and the kind number cannot be reused.
+
+Accepted tradeoff — readers may need to follow citations to find a
+response. X-Ray no longer files, amends or withdraws dedicated disputes.
+Copies that were already published may remain on relays.
 
 ---
 

@@ -6,14 +6,12 @@ import { draft } from './sync.mjs';
 import { publicSource } from '../../src/shared/context/lens-source.js';
 import { review, signReviewed, send, clientLink } from './release.mjs';
 import { add, link, show } from './card.mjs';
-import { openReplies } from './reply.mjs';
 
 const byId = id => document.getElementById(id);
 const form = byId('draft');
 const field = key => form.elements.namedItem(key);
 const labels = { 30023: 'Source', 30040: 'Claim', 30073: 'Quote', 1: 'Mention', 30054: 'Assessment', 1985: 'Label' };
 const results = byId('results');
-byId('reply').onclick = () => openReplies(field('relay').value);
 for (const [key, text] of Object.entries(QUOTE_FUNCTION_LABELS)) field('role').add(new Option(text, key));
 for (const label of ASSESSMENT_LABELS) field('label').add(new Option(label, label));
 
@@ -55,10 +53,6 @@ function copy(parent, text, value) {
 function outputs(parent, data) {
     add(parent, 'h3', data.claim ? 'Claim receipt' : 'Quote receipt');
     copy(parent, 'Copy signed receipt', data.receipt);
-    if (data.claim) {
-        const replies = add(parent, 'button', 'Right of reply', 'secondary');
-        replies.onclick = () => openReplies(field('relay').value, JSON.parse(data.receipt)[1]);
-    }
     if (playback(data)) {
         const src = new URL('embed.html', location.href);
         src.hash = encodeURIComponent(data.receipt);

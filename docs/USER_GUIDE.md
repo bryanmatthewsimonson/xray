@@ -37,7 +37,7 @@ exercise without paying for a model or publishing anything.
 2. [Setup](#2-setup) · [Modes and sharing](#choose-a-mode) · [Data sharing](#24-models-and-data-sharing) · [Switches](#25-feature-flags) · [Backups](#26-backups) · [Transcription](#27-transcription)
 3. [Capturing a page](#3-capturing-a-page)
 4. [The reader](#4-the-reader) · [Assisted review](#assisted-review) · [Quotes and questions](#quotes-and-questions) · [Blossom](#archive-media-on-blossom)
-5. [The judgment vocabulary](#5-the-judgment-vocabulary) · [Right of reply](#right-of-reply)
+5. [The judgment vocabulary](#5-the-judgment-vocabulary)
 6. [Publishing](#6-publishing) · [Web Lens](#share-a-public-record) · [Research Library](#research-library) · [Compare claims](#compare-claims) · [Projects](#projects)
 7. [My Archive](#7-the-portal-my-archive) · [Ask / Retrieve](#ask--retrieve) · [Sync and recovery](#sync-and-recovery)
 8. [The side panel](#8-the-side-panel)
@@ -273,7 +273,7 @@ Push preview separately before sending records.
 |---|---|---|
 | `trustGraphFilter` | on | The Network feed's "trusted provenance only" narrow toggle (the "followed by N of your follows" chips always show) |
 | `assessmentPublishing` | off | Publishing assessments (30054), claim relationships (30055), and the 1985 label mirror |
-| `epistemicAuditing` | off | Publishing the audit family (30056–30061). *Running* an audit needs the API key too |
+| `epistemicAuditing` | off | Publishing the audit family (30056–30059). *Running* an audit needs the API key too |
 | `forensicPublishing` | off | Publishing behavioral findings (30062) + their `revision/*` story-change edges |
 | `truthAdjudicationPublishing` | off | Publishing verdicts (30063) + integrity findings (30064) |
 | `platformAccountPublishing` | off | Publishing platform-account identity links (32126) — discloses your account↔entity graph |
@@ -948,40 +948,6 @@ philosophy ([`PHILOSOPHY.md`](PHILOSOPHY.md)) made structural.
 pulls falsifiable predictions out of the article into a ledger (text,
 hedge level, resolution horizon, criteria). You can **atomize** any of
 them into a claim — an offered action, never automatic.
-
-#### Right of reply
-
-Anyone can contest a claim, module result, aggregate audit, prediction
-resolution, verdict or integrity finding. The reply attaches to the
-signed record. It cannot change that record or its score.
-
-1. In **Research Library**, choose **Right of reply** on a publication
-   or in the navigation. Paste the target's `nostr:naddr…`, its
-   `kind:pubkey:identifier` coordinate, or the signed event JSON.
-   **Verify target** checks JSON locally. Looking up an address sends
-   the author, kind and identifier to the listed read relays.
-2. Inspect the signer and event ID. **Check replies** asks those relays
-   for public challenges to that address. Each reply shows its filer,
-   status and evidence. Read the original evidence independently.
-   An empty or partial result says nothing about other relays.
-3. To file, enable public sharing and **Publish audit events to relays**
-   in Settings. Choose **Write a reply**. Select a signed field or quote
-   the exact passage. Explain the correction and supply at least one
-   public HTTPS URL, quote, document SHA-256 or Nostr reference.
-4. **Review reply** shows the signer, destination and exact public event.
-   Check the evidence for sensitive material. Confirm and choose
-   **Sign and publish**. Check for relay confirmation. The Library
-   publishes this reply separately from article publication.
-5. Use **Check replies** with the same target to amend or withdraw your
-   own reply. Reuse the signing identity that filed it. The new event
-   references the previous ID. Withdrawal keeps the explanation and
-   evidence visible with a withdrawn status. Others can retain copies.
-
-One address is shared by all of your filings about the same target.
-Even a new reply can replace your previous one. Save signed JSON if you
-need the history. A target that has since changed will have a different
-event ID. Use its original signed JSON to inspect the earlier version.
-Readers without the extension can use [Workflows](../packages/workflows/README.md#right-of-reply).
 
 ### 5.7 Forensic findings (behavioral maneuvers)
 

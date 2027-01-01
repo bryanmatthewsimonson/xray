@@ -17,7 +17,6 @@
 //           and kind-0 author profiles.
 
 import { replaceableKey } from '../nostr-events.js';
-import { deriveAuditDisputeDTag } from '../audit/builders.js';
 import { parseRelationshipEvent } from '../evidence-linker.js';
 import { widenRelays } from '../network-feed.js';
 import { extractRawMirrorTarget, decodeEmbeddedMirrorTarget, stripMirrorDirective, mirrorDiscoverySource, matchesDiscoverySource, articleAnswersTo } from '../url-identity.js';
@@ -31,8 +30,8 @@ export const HOP1_URL_KINDS = Object.freeze([
     30056, 30057, 30062, 30063, 30064, 30072, 30073, 1985
 ]);
 export const HOP1_NIP73_KINDS = Object.freeze([30023, 30040, 30054, 30055, 30056, 30057, 30062, 30063, 30064, 30072, 30073]);
-export const HOP2_HASH_KINDS = Object.freeze([30056, 30057, 30058, 30059, 30061, 30068, 30070, 30072, 30073]);
-export const HOP2_CLAIM_KINDS = Object.freeze([30054, 30055, 30061, 30063, 30064, 1985]);
+export const HOP2_HASH_KINDS = Object.freeze([30056, 30057, 30058, 30059, 30068, 30070, 30072, 30073]);
+export const HOP2_CLAIM_KINDS = Object.freeze([30054, 30055, 30063, 30064, 1985]);
 
 const HEX64_RE = /^[0-9a-f]{64}$/i;
 const COORD_30040_RE = /^30040:([0-9a-f]{64}):(.+)$/i;
@@ -410,17 +409,9 @@ export async function pullPageFromRelays({
         }
     }
     const all = dedupeReplaceableDeterministic([...joined, ...related]);
-    const disputeIds = new Map();
     const profiles = {};
     const contentEvents = [];
     for (const ev of all) {
-        // A filer cannot evade replacement by choosing another d tag.
-        if (ev.kind === 30061) {
-            const coord = ev.tags?.find(t => t[0] === 'a' && t[3] === 'target')?.[1];
-            if (!coord) continue;
-            if (!disputeIds.has(coord)) disputeIds.set(coord, await deriveAuditDisputeDTag(coord));
-            if (ev.tags.find(t => t[0] === 'd')?.[1] !== disputeIds.get(coord)) continue;
-        }
         if (ev.kind === 0) {
             try {
                 const parsed = JSON.parse(ev.content || '{}');

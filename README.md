@@ -154,10 +154,6 @@ or `npm run smoke:workflows` for a demo with fixture keys and a local relay.
 Run `npm run field:workflows` for the [client compatibility checks](tools/field/README.md)
 and a local report of observations in installed apps.
 
-Use [Right of reply](docs/USER_GUIDE.md#right-of-reply) in the Library
-or Workflows to check a signed finding, publish an evidence-bound
-challenge or withdraw your own filing. Try `npm run smoke:replies` locally.
-
 ## Layout
 
 ES modules bundled by esbuild into **twelve bundles** — one per entry point

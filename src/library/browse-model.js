@@ -8,7 +8,7 @@ import { parseClaimEvent } from '../shared/claim-model.js';
 const FORMATS = {
     30023: 'Article', 30040: 'Claim', 30041: 'Comment', 30054: 'Assessment', 30055: 'Connection',
     30056: 'Analysis', 30057: 'Audit', 30058: 'Prediction', 30059: 'Resolution', 30060: 'Dossier',
-    30061: 'Dispute', 30062: 'Finding', 30063: 'Verdict', 30064: 'Integrity finding', 30068: 'Brief',
+    30062: 'Finding', 30063: 'Verdict', 30064: 'Integrity finding', 30068: 'Brief',
     30069: 'Identity record', 30070: 'Extraction', 30071: 'Entity', 30072: 'Question', 30073: 'Quote',
     3: 'Follows', 1985: 'Label', 10002: 'Relay list', 32125: 'Reference', 32126: 'Account'
 };

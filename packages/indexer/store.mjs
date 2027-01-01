@@ -3,8 +3,7 @@ import { Coverage } from './coverage.mjs';
 import { bridgeMarker, discoveryUrlKey, isSignedEventShape, replaceableKey, resolveEventWebIdentity, verifyBundle,
     HOP1_URL_KINDS, HOP2_CLAIM_KINDS, HOP2_HASH_KINDS } from './dist/protocol.js';
 
-// Public research, follow sets and attribution. Disputes are addressable
-// by filer and target, so withdrawals use the same replacement rules.
+// Public research, follow sets and attribution.
 export const KINDS = [...new Set([0, 1, 30000, 30041, 30071, 32125, 32126,
     ...HOP1_URL_KINDS, ...HOP2_CLAIM_KINDS, ...HOP2_HASH_KINDS])];
 export const HEX = /^[0-9a-f]{64}$/;
@@ -140,7 +139,8 @@ export class Store {
 
     // Wire filters must pass validateFilter before using this internal API.
     select({ ids, kinds, authors, since, until, limit, ...tags }, { coords, search } = {}) {
-        const where = [], params = [];
+        // Existing databases may contain retired filings. Leave the signed rows intact.
+        const where = ['e.kind <> 30061'], params = [];
         for (const [field, values] of Object.entries({ id: ids, kind: kinds, pubkey: authors, coord: coords })) {
             if (!values) continue;
             if (!values.length) return [];

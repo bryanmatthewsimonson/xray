@@ -34,6 +34,10 @@ the entry's heading anchor in its monthly file.
 
 <!-- journal-index:start -->
 
+## 2027-01
+
+- **2027-01-01** — [Retire the dedicated dispute workflow](journal/2027-01.md#2027-01-01--retire-the-dedicated-dispute-workflow) · publishing, audits, governance
+
 ## 2026-12
 
 - **2026-12-30** — [One X-Ray mark and a guide for the current archive](journal/2026-12.md#2026-12-30--one-x-ray-mark-and-a-guide-for-the-current-archive) · docs, branding, options, verification

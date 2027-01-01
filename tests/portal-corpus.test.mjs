@@ -62,7 +62,7 @@ test('CONTENT_KINDS pins the full corpus kind list from the design note', () => 
         // are RESERVED — scaffolded, never emitted, never reuse.
         1985, 10002, 30023, 30040, 30041, 30054, 30055,
         // Phase 13.7: the audit family (docs/EPISTEMIC_AUDIT_DESIGN.md)
-        30056, 30057, 30058, 30059, 30060, 30061,
+        30056, 30057, 30058, 30059, 30060,
         // Phase 14.4: behavioral findings (docs/CRIMINOLOGY_DESIGN.md)
         30062,
         // Phase 15.9: adjudicated verdicts + integrity findings

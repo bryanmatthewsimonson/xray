@@ -24,7 +24,7 @@ import { EventBuilder } from './event-builder.js';
 import { planEntityRecords, confirmEntityRecord } from './entity-publication.js';
 import { serializeEntityForSync, syncAddress } from './entity-sync-record.js';
 import { loadFlags } from './metadata/feature-flags.js';
-import { dedupeReplaceable, replaceableKey } from './nostr-events.js';
+import { dedupeReplaceable, isRetiredKind, replaceableKey } from './nostr-events.js';
 import { EntityModel } from './entity-model.js';
 import { entityForSource } from './entity-id.js';
 import { ClaimModel } from './claim-model.js';
@@ -84,7 +84,7 @@ const PLAN_MODEL_KIND = Object.freeze({
     entitySync: 30078,
     relayList: 10002
 });
-const JUDGMENT_KINDS = new Set([30054, 30055, 30056, 30057, 30058, 30059, 30060, 30061, 30062, 30063, 30064, 1985, 30068, 30069, 30070]);
+const JUDGMENT_KINDS = new Set([30054, 30055, 30056, 30057, 30058, 30059, 30060, 30062, 30063, 30064, 1985, 30068, 30069, 30070]);
 
 const PERMANENT_REJECTION_RE = /(?:^|:\s*)(invalid|blocked|restricted|mute|pow):/i;
 const DUPLICATE_RE = /(?:^|:\s*)duplicate:/i;
@@ -213,6 +213,7 @@ export async function planRelayPush({
     for (const row of verbatimRows) {
         if (row.kind === 0) { skippedEntityKind0++; continue; }
         if (legacyKeyBackup(row.event)) { skippedKeyBackups++; continue; }
+        if (row.event.kind === 30061) continue;
         if (row.kind === 30069 || (row.event.pubkey !== resolvedActivePubkey && !includeHistorical)) {
             skippedOtherAuthors++;
             continue;
@@ -995,8 +996,8 @@ export async function executeRelayPush(plan, {
     };
     const signUserEvent = async ev => {
         await checkSigner();
-        if ((ev.pubkey && ev.pubkey !== userPubkey) || [0, 30069].includes(ev.kind)) {
-            throw new Error('Unexpected signer or retired entity event.');
+        if ((ev.pubkey && ev.pubkey !== userPubkey) || isRetiredKind(ev.kind)) {
+            throw new Error('Unexpected signer or retired event kind.');
         }
         const unsigned = { ...ev, pubkey: userPubkey };
         try {
@@ -1080,8 +1081,8 @@ export async function executeRelayPush(plan, {
 
         try {
             if (item.bucket === 'verbatim') {
-                if ([0, 30069].includes(item.event.kind) || legacyKeyBackup(item.event)) {
-                    throw new Error('Legacy entity event retained locally. Scan again.');
+                if ([0, 30061, 30069].includes(item.event.kind) || legacyKeyBackup(item.event)) {
+                    throw new Error('Legacy event retained locally. Scan again.');
                 }
                 if (item.migrate || (!plan?.includeHistorical && item.event.pubkey !== userPubkey)) {
                     throw new Error('Cross-author migration disabled. Scan again.');

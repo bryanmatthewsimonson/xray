@@ -336,7 +336,7 @@ test('reconcile: audit kinds are ledgered — unledgered ones surface as remote-
         item(EV('8'), 30058, PK_A, { d: 'pred:' + '3'.repeat(16) }), // remote-only: ledgered kind, no record
         item(EV('6'), 30056, PK_A, { d: 'mod:' + '5'.repeat(16) }),  // remote-only: ledgered kind, no record
         item(EV('5'), 30059, PK_A, { d: 'res:' + '6'.repeat(16) }),  // remote-only: ledgered kind, no record
-        item(EV('7'), 30061, PK_A, { d: 'dispute:' + '4'.repeat(16) }), // 30061 uses the signed journal, no model ledger
+        item(EV('7'), 30061, PK_A, { d: 'dispute:' + '4'.repeat(16) }), // 30061 has no publish path — no-ledger
         item(EV('4'), 30060, PK_A, { d: 'dossier:' + '7'.repeat(16) })  // 30060 deferred — no-ledger by design
     ];
     const r = reconcile(ledger, items);

@@ -14,6 +14,11 @@ available technology."* This document is the answer, and the evidence
 base under the constitution's articles. Its gap list (§2) doubles as
 the constitutional roadmap-seed registry.
 
+> **2027-01-01 clarification.** The proposals below for a dedicated reply
+> interface are historical. [Article 10](CONSTITUTION.md#article-10--the-wire-covenant)
+> retires kind 30061. People can publish responses directly through the
+> existing protocol.
+
 ---
 
 ## §0. The answer in one paragraph

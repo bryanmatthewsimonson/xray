@@ -587,20 +587,6 @@ export function renderCorpusSection(pageContext, sharing = false) {
     const auditHtml = renderAuditFence([], pc.audits);
     if (auditHtml) parts.push(auditHtml);
 
-    if (list(pc.disputes).length) {
-        parts.push('<div class="xr-ov-subhead"><span>Right of reply · filer statements</span></div>');
-        for (const d of pc.disputes) {
-            parts.push('<article class="xr-ov-card"><div class="xr-ov-card-meta">'
-                + (d.status === 'withdrawn' ? 'Withdrawn by filer' : 'Open challenge')
-                + ' · ' + authorTag(d.author, d.ring) + '</div>'
-                + row('Target', d.targetCoord)
-                + row('Contested', list(d.contested).join(' · '))
-                + row('Reply', d.disputeSummary)
-                + list(d.evidence).map(e => row('Evidence', [e.value, e.description].filter(Boolean).join(' · '))).join('')
-                + '</article>');
-        }
-    }
-
     // 5. Extraction Open Questions
     if (list(pc.openQuestions).length) {
         const qs = pc.openQuestions.map((q) => `<li>${esc(str(q.text))} <span class="xr-ov-muted">(${esc(str(q.status))})</span></li>`).join('');

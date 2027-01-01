@@ -1,4 +1,5 @@
 // Shared with encrypted side-panel sync, which has no remote signer client.
+import { isRetiredKind } from './nostr-events.js';
 import { Storage } from './storage.js';
 import { Crypto } from './crypto.js';
 
@@ -35,7 +36,7 @@ export async function requireLocalSigner(pubkey) {
 }
 
 export async function signLocalEvent(event) {
-  if ([0, 30069].includes(event.kind)) throw new Error('Legacy entity signatures are disabled.');
+  if (isRetiredKind(event.kind)) throw new Error('Signatures for retired event kinds are disabled.');
   const id = await matchingLocalIdentity(event.pubkey);
   const signed = await Crypto.signEvent(event, id.privateKey);
   await requireLocalSigner(event.pubkey);

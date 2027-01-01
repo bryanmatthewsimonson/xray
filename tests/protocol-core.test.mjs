@@ -148,9 +148,11 @@ test('every public research emitter rebuilds and parses its signed golden event'
         }
         assert.deepEqual(draft, expected, shape);
     }
-    const snapshot = fixture('30060-dossier-snapshot');
-    assert.ok(core.parseEvent(snapshot.event));
-    await assert.rejects(core.buildEvent(snapshot.shape, snapshot.inputs), /Unknown/);
+    for (const name of ['30060-dossier-snapshot', '30061-audit-dispute']) {
+        const { event, shape, inputs } = fixture(name);
+        assert.ok(core.parseEvent(event));
+        await assert.rejects(core.buildEvent(shape, inputs), /Unknown/);
+    }
     assert.equal(core.parseEvent({ ...claim, tags: [null] }), null);
     assert.equal(core.parseEvent({ ...claim, kind: 9999 }), null);
     await assert.rejects(core.buildEvent('constructor', {}), /Unknown/);

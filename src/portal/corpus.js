@@ -40,7 +40,7 @@ export const CONTENT_KINDS = [
     // 30050-30053 + 9803 removed 2026-08-09 (T3): X-Ray never emitted
     // them and this query filters on `authors: myPubkeys`, so the rows
     // could only ever be zero. Their numbers are RESERVED, not retired.
-    30056, 30057, 30058, 30059, 30060, 30061, // Phase 13 audit kinds (publish lands in 13.8; read always)
+    30056, 30057, 30058, 30059, 30060, // Phase 13 audit kinds (publish lands in 13.8; read always)
     30062, // Phase 14 behavioral findings (docs/CRIMINOLOGY_DESIGN.md)
     30063, 30064, // Phase 15 adjudicated verdicts + integrity findings (docs/TRUTH_ADJUDICATION_DESIGN.md)
     30068, // Phase 23.2 case briefs (docs/NIP_DRAFT.md §CaseBrief)

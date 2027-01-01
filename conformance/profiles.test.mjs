@@ -23,7 +23,7 @@ const tiers = [
     ['capture-article', 'claim', 'relationship', 'dependency', 'entity-record', 'platform-account'],
     ['assessment', 'forensic-finding', 'verdict', 'integrity-finding', 'assessment-mirror',
         'forensic-mirror', 'verdict-mirror', 'question', 'quote'],
-    ['module-result', 'aggregate-audit', 'prediction-entry', 'prediction-resolution', 'audit-dispute']
+    ['module-result', 'aggregate-audit', 'prediction-entry', 'prediction-resolution']
 ];
 const read = name => readFileSync(new URL(name, import.meta.url), 'utf8');
 const registry = JSON.parse(read('../wire/kinds.json'));
@@ -127,21 +127,6 @@ test('valid signatures on unrelated kinds, automation, ambiguous addresses and i
     assert.deepEqual(await compare({ events: rows }), { rejected: 0, records: [] });
     const withoutLimits = await signed(30063, verdict.tags.filter(t => t[0] !== 'caveat'), verdict.content);
     assert.deepEqual(await compare({ events: [withoutLimits] }), { rejected: 0, records: [] });
-});
-
-test('both readers recognize a withdrawal and reject conflicting or unsupported filings', async () => {
-    const open = fixture('audit-dispute');
-    const change = (tag, value) => open.tags.map(t => t[0] === tag ? [tag, value] : t);
-    const withdrawn = await signed(30061, change('status', 'withdrawn'), open.content, open.created_at + 1);
-    const index = await compare({ events: [withdrawn, open] });
-    assert.deepEqual(index.records.map(r => r.event.id), [withdrawn.id]);
-    for (const tags of [change('status', 'upheld'), change('target-kind', 'claim'),
-        change('d', 'dispute:0000000000000000'), open.tags.filter(t => t[0] !== 'evidence'),
-        [...open.tags, ['a', '30040:' + TV1.pubkey + ':other', '', 'target']],
-        [...open.tags, ['e', 'wrong', '', 'target']], [...open.tags, ['auditor', 'human', TV2.pubkey]]]) {
-        const invalid = await signed(30061, tags, open.content);
-        assert.deepEqual((await compare({ events: [invalid] })).records, []);
-    }
 });
 
 test('exact tag lookups resolve signed replacements before filtering and keep signers separate', async () => {
