@@ -333,19 +333,36 @@ export function interpretEntityClassification(answers = {}, candidates = []) {
     };
 }
 
+function hygienePairKey(a, b) {
+    return [a.id, b.id].sort().join('|');
+}
+
+const MAX_HYGIENE_PAIRS = 24;
+
+// Keep just the evidence needed to resume a scan. Never copy descriptions,
+// alias lists or whole registry records into the saved review.
+export function compactHygienePairs(flagged) {
+    if (!Array.isArray(flagged)) return [];
+    const valid = e => typeof e?.id === 'string' && e.id && typeof e.name === 'string' && e.name
+        && CLASSIFIABLE_ENTITY_TYPES.includes(e.type);
+    const side = ({ id, name, type }) => ({ id, name, type });
+    return flagged.slice(0, MAX_HYGIENE_PAIRS)
+        .filter(f => valid(f?.a) && valid(f.b) && Number.isFinite(f.prob) && f.prob >= 0 && f.prob <= 1)
+        .map(({ a, b, prob }) => ({ a: side(a), b: side(b), prob }));
+}
+
 /**
  * Find top candidate pairs across an entity registry for Slice J.4 batch
  * hygiene scanning (acronyms, nicknames, near-trigram names, cross-type dupes).
  */
-export function buildRegistryHygienePairs(recordsById = {}, { maxPairs = 24, dismissedKeys = new Set() } = {}) {
+export function buildRegistryHygienePairs(recordsById = {}, { maxPairs = MAX_HYGIENE_PAIRS, dismissedKeys = new Set() } = {}) {
     const entries = canonicalRegistryEntries(recordsById);
     const pairs = [];
     for (let i = 0; i < entries.length; i++) {
         for (let j = i + 1; j < entries.length; j++) {
             const a = entries[i];
             const b = entries[j];
-            const pairKey = [a.id, b.id].sort().join('|');
-            if (dismissedKeys.has(pairKey)) continue;
+            if (dismissedKeys.has(hygienePairKey(a, b))) continue;
             const sig = Math.max(
                 candidateRecallSignal(a.name, a.type, b),
                 candidateRecallSignal(b.name, b.type, a)
@@ -359,8 +376,30 @@ export function buildRegistryHygienePairs(recordsById = {}, { maxPairs = 24, dis
     return pairs.slice(0, maxPairs).map(({ a, b }) => ({ a, b }));
 }
 
+// Reconcile the original ranked scan with the current registry. After
+// A → B, an A/C suggestion must act on B/C or it could undo the first
+// link. Keep the scored names for display and the original scan for undo.
+export function pendingHygienePairs(flagged, entities, dismissedKeys = new Set()) {
+    const pending = [];
+    const seen = new Set();
+    // A rename or type correction keeps the ID, but invalidates the old estimate.
+    const unchanged = e => entities[e.id]?.name === e.name && entities[e.id]?.type === e.type;
+    for (const suggestion of flagged) {
+        if (!unchanged(suggestion.a) || !unchanged(suggestion.b)) continue;
+        const a = entities[canonicalIdOf(suggestion.a.id, entities)];
+        const b = entities[canonicalIdOf(suggestion.b.id, entities)];
+        if (!a || !b || a.id === b.id) continue;
+        const key = hygienePairKey(a, b);
+        if (seen.has(key) || dismissedKeys.has(key)
+            || dismissedKeys.has(hygienePairKey(suggestion.a, suggestion.b))) continue;
+        seen.add(key);
+        pending.push({ a, b, suggestion });
+    }
+    return pending;
+}
+
 export function buildHygieneBatchRequest(pairs = []) {
-    const cleanPairs = (Array.isArray(pairs) ? pairs : []).slice(0, 24).map((p, idx) => ({
+    const cleanPairs = (Array.isArray(pairs) ? pairs : []).slice(0, MAX_HYGIENE_PAIRS).map((p, idx) => ({
         index: idx,
         a: { id: p.a.id, name: p.a.name, type: p.a.type, aliases: p.a.aliases || [], description: p.a.description || '' },
         b: { id: p.b.id, name: p.b.name, type: p.b.type, aliases: p.b.aliases || [], description: p.b.description || '' }

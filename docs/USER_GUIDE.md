@@ -1484,6 +1484,16 @@ aliases or merging. Similar names alone can refer to different people.
 With assisted analysis configured, **Audit with LLM…** can propose
 additional corrections for review.
 
+With TypeSafe Jev enabled and a key saved, choose **Health → Quick scan
+(Jev)** to send candidate pairs to Jev. Select **Alias →** followed by
+the name to keep, or choose **Not duplicates**. Use **Unlink** under
+**Recent merges** to undo a link.
+
+Reopen **Health** in the same browser profile to resume the remaining
+suggestions without another scan. A successful new scan replaces the
+previous one. Saved suggestions stay out of backups and sync. Resetting
+or replacing the archive clears them.
+
 **Export** and **Import** handle the registry. Inspect any file for keys
 before sharing it. These actions are separate from a full recovery backup.
 Use the case-specific exports below for collaboration.

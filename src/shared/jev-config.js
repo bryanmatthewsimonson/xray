@@ -19,6 +19,8 @@ export const JEV_KEY_STORAGE         = 'xray:jev:key';
 export const JEV_MODEL_STORAGE       = 'xray:jev:model';
 export const JEV_AUTO_TRIAGE_STORAGE = 'xray:jev:auto_triage';
 export const JEV_TRIAGE_CACHE_PREFIX = 'xray:jev:triage-cache:';
+// Device-local review of this archive. Cleared on archive reset or replacement.
+export const JEV_HYGIENE_REVIEW_STORAGE = 'entity_jev_review';
 
 export const JEV_MODELS = Object.freeze([
     { id: 'jev-latest', label: 'Jev Latest (recommended)' },

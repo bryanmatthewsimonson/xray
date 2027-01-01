@@ -57,7 +57,7 @@ import {
     LLM_KEY_STORAGE, LLM_OPENAI_KEY_STORAGE, LLM_GEMINI_KEY_STORAGE,
     LLM_DISCOVERED_MODELS_STORAGE
 } from './llm-prompts.js';
-import { JEV_KEY_STORAGE } from './jev-config.js';
+import { JEV_KEY_STORAGE, JEV_HYGIENE_REVIEW_STORAGE } from './jev-config.js';
 import { isLlmJobKey } from './llm-jobs.js';
 import { isBlossomJobKey } from './blossom.js';
 import { isVaultTransientKey } from './vault-keys.js';
@@ -140,6 +140,7 @@ export const CREDENTIAL_STORAGE_KEYS = Object.freeze([
 // Anthropic account: restored elsewhere it would offer models that
 // install's key may not reach, and the next refresh rebuilds it anyway.
 const EXCLUDED_STORAGE_KEYS = [...CREDENTIAL_STORAGE_KEYS, 'workspaces', 'active_workspace', 'xray:diagnostics',
+    JEV_HYGIENE_REVIEW_STORAGE, // local scan results belong to the current registry
     // A portable backup must never select an automatic discovery destination.
     COVERAGE_CONFIG, COVERAGE_SNAPSHOT, COVERAGE_STATUS, LLM_DISCOVERED_MODELS_STORAGE];
 
@@ -419,6 +420,7 @@ async function applyStorage(entries, warn = () => {}) {
     // Replace-all within the unified archive's scope; legacy `ws:*`
     // keys awaiting consolidation remain untouched.
     const toRemove = Object.keys(current).filter((k) => {
+        if (k === JEV_HYGIENE_REVIEW_STORAGE) return true;
         if (isExcludedStorageKey(k)) return false;
         if (k.startsWith('ws:')) return false;
         return inScope(k);
