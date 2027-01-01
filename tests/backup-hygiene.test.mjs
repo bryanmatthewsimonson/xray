@@ -58,7 +58,7 @@ const {
 const {
     LLM_KEY_STORAGE, LLM_OPENAI_KEY_STORAGE, LLM_GEMINI_KEY_STORAGE
 } = await import('../src/shared/llm-prompts.js');
-const { JEV_KEY_STORAGE } = await import('../src/shared/jev-config.js');
+const { JEV_KEY_STORAGE, JEV_HYGIENE_REVIEW_STORAGE } = await import('../src/shared/jev-config.js');
 const {
     TRANSCRIBER_TOKEN_STORAGE, ASSEMBLYAI_KEY_STORAGE, DEEPGRAM_KEY_STORAGE
 } = await import('../src/shared/transcriber-client.js');
@@ -131,6 +131,23 @@ test('the discovered-models list never rides in a backup, and a restore never wr
     _stateStore.delete(LLM_DISCOVERED_MODELS_STORAGE);
     await applyBackup({ ...backup, storage: { ...backup.storage, [LLM_DISCOVERED_MODELS_STORAGE]: list } });
     assert.equal(_stateStore.has(LLM_DISCOVERED_MODELS_STORAGE), false, 'a hand-edited file wrote the list');
+});
+
+test('Jev duplicate suggestions stay local and are cleared when the archive is replaced or reset', async () => {
+    const { resetWorkspace } = await import('../src/shared/identity-profiles.js');
+    const { isSyncableVaultKey } = await import('../src/shared/vault-sync.js');
+    const key = JEV_HYGIENE_REVIEW_STORAGE;
+    seedStorage();
+    _stateStore.set(key, 'previous review');
+    assert.equal(isSyncableVaultKey(key), false);
+    const backup = await collectBackup();
+    assert.equal(backup.storage[key], undefined);
+    assert.equal((await collectBackup({ shareable: true })).storage[key], undefined);
+    await applyBackup({ ...backup, storage: { entities: '{}', [key]: 'imported review' } });
+    assert.equal(_stateStore.has(key), false);
+    _stateStore.set(key, 'another review');
+    await resetWorkspace({ idb: { deleteDatabase() {} } });
+    assert.equal(_stateStore.has(key), false);
 });
 
 test('restore leaves every stored credential untouched', async () => {

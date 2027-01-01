@@ -8,12 +8,14 @@
 
 import { EntityModel, ENTITY_ICONS } from '../shared/entity-model.js';
 import { DedupeDismissals } from '../shared/entity-health.js';
-import { buildRegistryHygienePairs } from '../shared/jev-entity.js';
+import { JEV_ENTITY_VERSION, buildRegistryHygienePairs, compactHygienePairs, pendingHygienePairs } from '../shared/jev-entity.js';
+import { JEV_HYGIENE_REVIEW_STORAGE } from '../shared/jev-config.js';
+import { Storage } from '../shared/storage.js';
+import { escapeHtml } from './format.js';
 
-function escapeHtml(s) {
-    return String(s == null ? '' : s)
-        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+function displayName(entity, scanned) {
+    if (entity.id !== scanned.id) return `${scanned.name} (alias of ${entity.name})`;
+    return entity.name;
 }
 
 function runtimeApi() {
@@ -22,19 +24,23 @@ function runtimeApi() {
         || null;
 }
 
+async function jevReady(rt) {
+    try { return (await rt.sendMessage({ type: 'xray:jev:config' }))?.ready; }
+    catch (_) { return false; }
+}
+
 /**
- * Mount the optional Jev quick-duplicate button + review surface inside
- * the Entity Health panel. Zero-op when Jev is disabled or keyless.
+ * Mount once per Health visit. The returned function updates the local
+ * review from fresh registry snapshots without sending another scan.
  */
-export async function mountJevHygieneScanner({ entities, dismissals, summaryEl, reviewHost, onMutated, toast }) {
+export function mountJevHygieneScanner({ summaryEl, reviewHost, onMutated, toast }) {
     const rt = runtimeApi();
     if (!rt || !summaryEl || !reviewHost) return;
 
-    let cfg = null;
-    try { cfg = await rt.sendMessage({ type: 'xray:jev:config' }); }
-    catch (_) { cfg = null; }
-    if (!cfg || !cfg.ready) return;
-    if (!summaryEl.isConnected) return;
+    let entities = null;
+    let dismissedSet = new Set();
+    let flagged = null;
+    let restored = false;
 
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -42,52 +48,81 @@ export async function mountJevHygieneScanner({ entities, dismissals, summaryEl, 
     btn.id = 'xr-jev-hygiene-scan';
     btn.textContent = '⚡ Quick scan (Jev)';
     btn.title = 'Fast acronym/nickname/near-duplicate check across your entity registry using TypeSafe Jev. Nothing merges without your click.';
-    summaryEl.appendChild(btn);
+    Promise.all([jevReady(rt), Storage.get(JEV_HYGIENE_REVIEW_STORAGE)]).then(([ready, saved]) => {
+        if (!ready || !summaryEl.isConnected) return;
+        if (saved?.version === JEV_ENTITY_VERSION) {
+            const pairs = compactHygienePairs(saved.flagged);
+            if (pairs.length) {
+                flagged = pairs;
+                restored = true;
+                if (entities) renderFlagged();
+            }
+        }
+        summaryEl.appendChild(btn);
+    });
 
-    const dismissedSet = new Set(
-        Array.isArray(dismissals)
-            ? dismissals.map((d) => Array.isArray(d) ? [...d].sort().join('|') : String(d || ''))
-            : (dismissals instanceof Set ? [...dismissals] : Object.keys(dismissals || {}))
-    );
+    // Only a successful scan replaces the saved batch. Alias links and
+    // dismissals already persist, so reapply those decisions on every open.
+    async function replaceScan(pairs) {
+        const saved = pairs.length
+            ? await Storage.set(JEV_HYGIENE_REVIEW_STORAGE, { version: JEV_ENTITY_VERSION, flagged: pairs })
+            : await Storage.delete(JEV_HYGIENE_REVIEW_STORAGE);
+        if (!saved) toast?.('Could not save the Jev review. Changes may be lost when you close Health.', 'warning');
+        flagged = pairs;
+        restored = false;
+    }
 
     btn.addEventListener('click', async () => {
-        const pairs = buildRegistryHygienePairs(entities, { maxPairs: 24, dismissedKeys: dismissedSet });
-        if (pairs.length === 0) {
-            reviewHost.innerHTML = '<div class="xr-side__empty">⚡ Jev quick scan: no candidate near-duplicate pairs found.</div>';
-            return;
-        }
         btn.disabled = true;
         btn.textContent = '⚡ Scanning…';
         try {
-            const resp = await rt.sendMessage({ type: 'xray:jev:hygiene-scan', pairs });
-            if (!resp || !resp.ok) {
-                if (typeof toast === 'function') toast((resp && resp.error) || 'Jev registry scan failed.', 'error');
+            const pairs = buildRegistryHygienePairs(entities, { dismissedKeys: dismissedSet });
+            if (!pairs.length) {
+                await replaceScan([]);
+                reviewHost.innerHTML = '<div class="xr-side__empty">⚡ Jev quick scan: no candidate near-duplicate pairs found.</div>';
                 return;
             }
-            const flagged = Array.isArray(resp.flagged) ? resp.flagged : [];
-            renderFlagged(flagged);
+            const resp = await rt.sendMessage({ type: 'xray:jev:hygiene-scan', pairs });
+            if (!resp?.ok || !Array.isArray(resp.flagged)) {
+                toast?.(resp?.error || 'Jev registry scan failed.', 'error');
+                return;
+            }
+            await replaceScan(compactHygienePairs(resp.flagged));
+            renderFlagged();
         } catch (err) {
-            if (typeof toast === 'function') toast((err && err.message) || 'Jev registry scan failed.', 'error');
+            toast?.(err?.message || 'Jev registry scan failed.', 'error');
         } finally {
             btn.disabled = false;
             btn.textContent = '⚡ Quick scan (Jev)';
         }
     });
 
-    function renderFlagged(flagged) {
+    return (records, dismissals) => {
+        entities = records;
+        dismissedSet = new Set(Object.keys(dismissals || {}));
+        if (flagged) renderFlagged();
+    };
+
+    function renderFlagged() {
         if (!reviewHost.isConnected) return;
         if (!flagged.length) {
             reviewHost.innerHTML = '<div class="xr-side__empty">⚡ Jev quick scan checked candidate pairs — no likely duplicates flagged.</div>';
             return;
         }
-        const rowsHtml = flagged.map((f, idx) => `
+        const pending = pendingHygienePairs(flagged, entities, dismissedSet);
+        if (!pending.length) {
+            if (restored && !reviewHost.childElementCount) return;
+            reviewHost.innerHTML = '<div class="xr-side__empty">⚡ No more Jev suggestions to review.</div>';
+            return;
+        }
+        const rowsHtml = pending.map((f, idx) => `
           <div class="xr-side__health-pair" data-jev-pair="${idx}">
             <div class="xr-side__health-names">
-              <span>${ENTITY_ICONS[f.a.type] || '🔷'} ${escapeHtml(f.a.name)}</span>
+              <span>${ENTITY_ICONS[f.a.type] || '🔷'} ${escapeHtml(displayName(f.a, f.suggestion.a))}</span>
               <span class="xr-side__health-vs">↔</span>
-              <span>${ENTITY_ICONS[f.b.type] || '🔷'} ${escapeHtml(f.b.name)}</span>
+              <span>${ENTITY_ICONS[f.b.type] || '🔷'} ${escapeHtml(displayName(f.b, f.suggestion.b))}</span>
             </div>
-            <div class="xr-side__health-evidence">Estimate (Jev): ${Math.round((f.prob || 0) * 100)}% likely same entity — review before linking</div>
+            <div class="xr-side__health-evidence">Estimate (Jev): ${Math.round((f.suggestion.prob || 0) * 100)}% likely same entity — review before linking</div>
             <div class="xr-side__health-actions">
               <button type="button" class="xr-side__ghost-btn" data-jev-act="link-ab" data-idx="${idx}" title="Make ${escapeHtml(f.a.name)} an alias of ${escapeHtml(f.b.name)}">Alias → ${escapeHtml(f.b.name)}</button>
               <button type="button" class="xr-side__ghost-btn" data-jev-act="link-ba" data-idx="${idx}" title="Make ${escapeHtml(f.b.name)} an alias of ${escapeHtml(f.a.name)}">Alias → ${escapeHtml(f.a.name)}</button>
@@ -97,34 +132,29 @@ export async function mountJevHygieneScanner({ entities, dismissals, summaryEl, 
 
         reviewHost.innerHTML = `
           <div class="xr-side__health-cluster">
-            <div class="xr-side__health-cluster-head">⚡ Jev duplicate suggestions (${flagged.length}) — human review required</div>
+            <div class="xr-side__health-cluster-head">⚡ ${restored ? 'Saved ' : ''}Jev duplicate suggestions (${pending.length}) — human review required</div>
             ${rowsHtml}
           </div>`;
 
         reviewHost.querySelectorAll('[data-jev-act]').forEach((actionBtn) => {
             actionBtn.addEventListener('click', async () => {
-                const idx = Number(actionBtn.dataset.idx);
-                const item = flagged[idx];
+                const item = pending[Number(actionBtn.dataset.idx)];
                 if (!item) return;
                 const act = actionBtn.dataset.jevAct;
-                actionBtn.disabled = true;
+                reviewHost.inert = true;
                 try {
-                    if (act === 'link-ab') {
-                        await EntityModel.linkAlias(item.a.id, item.b.id);
-                        if (typeof toast === 'function') toast(`Linked “${item.a.name}” → “${item.b.name}”`, 'success');
-                        if (typeof onMutated === 'function') await onMutated();
-                    } else if (act === 'link-ba') {
-                        await EntityModel.linkAlias(item.b.id, item.a.id);
-                        if (typeof toast === 'function') toast(`Linked “${item.b.name}” → “${item.a.name}”`, 'success');
-                        if (typeof onMutated === 'function') await onMutated();
-                    } else if (act === 'dismiss') {
+                    if (act === 'dismiss') {
                         await DedupeDismissals.dismiss(item.a.id, item.b.id);
-                        flagged.splice(idx, 1);
-                        renderFlagged(flagged);
-                    }
+                    } else if (act === 'link-ab' || act === 'link-ba') {
+                        const [alias, keep] = act === 'link-ab' ? [item.a, item.b] : [item.b, item.a];
+                        await EntityModel.linkAlias(alias.id, keep.id);
+                        toast?.(`Linked “${alias.name}” → “${keep.name}”`, 'success');
+                    } else return;
+                    await onMutated();
                 } catch (err) {
-                    actionBtn.disabled = false;
-                    if (typeof toast === 'function') toast((err && err.message) || 'Action failed.', 'error');
+                    toast?.(err?.message || 'Action failed.', 'error');
+                } finally {
+                    reviewHost.inert = false;
                 }
             });
         });

@@ -22,6 +22,7 @@
 //   { [pubkey]: { pubkey, npub, label, privateKey, nsec, created } }
 
 import { Storage } from './storage.js';
+import { JEV_HYGIENE_REVIEW_STORAGE } from './jev-config.js';
 import { Crypto } from './crypto.js';
 import { withKeyStoreLock } from './local-key-manager.js';
 import { withEntityStoreLock } from './entity-model.js';
@@ -240,6 +241,7 @@ export async function resetWorkspace({ idb } = {}) {
         }
         // Disposable URL hints hold capture data. Do not enroll them in sync or merge.
         if (!await Storage.delete('url_discovery_aliases')) throw new Error('Could not clear discovery aliases');
+        if (!await Storage.delete(JEV_HYGIENE_REVIEW_STORAGE)) throw new Error('Could not clear Jev duplicate suggestions');
     }));
     const databases = [];
     const factory = idb || (typeof indexedDB !== 'undefined' ? indexedDB : null);

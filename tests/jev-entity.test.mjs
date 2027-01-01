@@ -20,6 +20,8 @@ const {
     buildEntityClassifyRequest,
     interpretEntityClassification,
     buildRegistryHygienePairs,
+    compactHygienePairs,
+    pendingHygienePairs,
     buildHygieneBatchRequest,
     interpretHygieneBatch
 } = await import('../src/shared/jev-entity.js');
@@ -138,4 +140,41 @@ test('buildRegistryHygienePairs & hygiene batch flag acronym duplicates and resp
 
     const dismissed = new Set([[idA, idB].sort().join('|')]);
     assert.equal(buildRegistryHygienePairs(reg, { dismissedKeys: dismissed }).length, 0);
+});
+
+test('one Jev scan follows alias decisions, dismissals and undo without changing the scored pairs', () => {
+    const [a, b, c, d, e] = ['a', 'b', 'c', 'd', 'e'].map(id => ({ id, name: id, type: 'person' }));
+    const flagged = [
+        { a, b, prob: 0.99 },
+        { a, b: c, prob: 0.95 },
+        { a: d, b: e, prob: 0.91 },
+        { a: c, b, prob: 0.88 }
+    ];
+    const linked = { a: { ...a, canonical_id: b.id }, b, c, d, e };
+    const pending = pendingHygienePairs(flagged, linked);
+    assert.deepEqual(pending, [
+        { a: b, b: c, suggestion: flagged[1] },
+        { a: d, b: e, suggestion: flagged[2] }
+    ], 'keep the highest-ranked evidence once per remaining family pair');
+    assert.equal(pending[0].suggestion.a.id, 'a', 'Jev scored the original name');
+    assert.deepEqual(pendingHygienePairs(flagged, linked, new Set(['b|c'])), [pending[1]]);
+    assert.deepEqual(pendingHygienePairs(flagged, { ...linked, e: undefined }), [pending[0]]);
+    assert.equal(pendingHygienePairs(flagged, { a, b, c, d, e }).length, 4, 'undo restores the scan');
+});
+
+test('saved reviews keep only the scored names, types and IDs, and ignore stale or malformed pairs', () => {
+    const a = { id: 'a', name: 'WHO', type: 'organization' };
+    const b = { id: 'b', name: 'World Health Organization', type: 'organization' };
+    const pair = { a, b, prob: 0.93 };
+    const saved = compactHygienePairs([
+        null, {}, { ...pair, a: null }, { ...pair, prob: '93%' },
+        { ...pair, a: { ...a, description: 'private', aliases: ['another name'] }, extra: 'unused' }
+    ]);
+    assert.deepEqual(saved, [pair]);
+    assert.deepEqual(compactHygienePairs('corrupt'), []);
+    assert.equal(compactHygienePairs(Array(60).fill(pair)).length, 24);
+    assert.equal(pendingHygienePairs(saved, { a, b }).length, 1);
+    assert.equal(pendingHygienePairs(saved, { a: { ...a, name: 'The Who' }, b }).length, 0);
+    assert.equal(pendingHygienePairs(saved, { a, b: { ...b, type: 'place' } }).length, 0);
+    assert.equal(pendingHygienePairs(saved, { b }).length, 0);
 });

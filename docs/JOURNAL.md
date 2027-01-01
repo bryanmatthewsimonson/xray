@@ -36,6 +36,7 @@ the entry's heading anchor in its monthly file.
 
 ## 2027-01
 
+- **2027-01-01** — [Resume Jev duplicate reviews in Entity Health](journal/2027-01.md#2027-01-01--resume-jev-duplicate-reviews-in-entity-health) · entities, Jev, sidepanel
 - **2027-01-01** — [Retire the dedicated dispute workflow](journal/2027-01.md#2027-01-01--retire-the-dedicated-dispute-workflow) · publishing, audits, governance
 
 ## 2026-12

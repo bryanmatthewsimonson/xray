@@ -1777,25 +1777,58 @@ async function renderCompactDossier(entity) {
 async function openHealth() {
     setView('health');
     const body = $('#xr-health-body');
-    body.innerHTML = '<div class="xr-side__empty">Scanning registry…</div>';
+    body.innerHTML = `
+        <div class="xr-side__health-summary" hidden>
+          <span id="xr-health-count"></span>
+          <button type="button" class="xr-side__ghost-btn" id="xr-entity-audit"
+                  title="Ask the LLM for merge/rename/type corrections the deterministic detectors can't see. Every proposal is reviewed here before anything changes.">🤖 Audit with LLM…</button>
+        </div>
+        <div id="xr-entity-audit-review"></div>
+        <div id="xr-jev-hygiene-review"></div>
+        <div id="xr-health-report"><div class="xr-side__empty">Scanning registry…</div></div>`;
+    const summaryEl = $('.xr-side__health-summary', body);
+    const reportEl = $('#xr-health-report');
+    // Reconcile the saved quick scan after each decision, including
+    // decisions in the regular report.
+    const updateJev = mountJevHygieneScanner({
+        summaryEl, reviewHost: $('#xr-jev-hygiene-review'), onMutated: refresh, toast
+    });
+
+    async function refresh() {
+        const [entities, accounts, archiveRecords, dismissals] = await Promise.all([
+            EntityModel.getAll(),
+            Storage.platformAccounts.getAll(),
+            listArticleSummaries().catch(() => []),
+            DedupeDismissals.getAll()
+        ]);
+        if (!reportEl.isConnected) return;
+        const counts = renderHealthReport(reportEl, { entities, accounts, archiveRecords, dismissals }, refresh);
+        $('#xr-health-count').textContent = `${counts.pairs} suspect pair${counts.pairs === 1 ? '' : 's'} in ${counts.clusters} cluster${counts.clusters === 1 ? '' : 's'}`;
+        summaryEl.hidden = false;
+        updateJev?.(entities, dismissals);
+
+        // Keep the LLM audit scoped to the current registry snapshot.
+        // A job finishing after this visit stays available for pickup.
+        const host = $('#xr-entity-audit-review');
+        host.replaceChildren();
+        $('#xr-entity-audit').onclick = () =>
+            runEntityAudit({ entities, archiveRecords }, {
+                host: () => (state.view === 'health' && host.isConnected ? host : null),
+                render: renderEntityAuditReview, toast
+            }).catch((err) => {
+                toast(err.message || String(err), 'error');
+            });
+    }
+
     try {
-        await renderHealth();
+        await refresh();
     } catch (err) {
         console.warn('[X-Ray Sidepanel] health scan failed:', err);
-        body.innerHTML = '<div class="xr-side__empty">Scan failed — see console.</div>';
+        if (reportEl.isConnected) body.innerHTML = '<div class="xr-side__empty">Scan failed — see console.</div>';
     }
 }
 
-async function renderHealth() {
-    const body = $('#xr-health-body');
-    // Snapshots computed on OPEN, not on every storage change — the
-    // report is a review surface, not a live dashboard.
-    const [entities, accounts, archiveRecords, dismissals] = await Promise.all([
-        EntityModel.getAll(),
-        Storage.platformAccounts.getAll(),
-        listArticleSummaries().catch(() => []),
-        DedupeDismissals.getAll()
-    ]);
+function renderHealthReport(body, { entities, accounts, archiveRecords, dismissals }, refresh) {
     // Archive records nest the refs under `.article.entities`; the
     // co-mention detector takes flat {url, entities} rows — without
     // this flatten it silently never fires (review finding, 19.8).
@@ -1853,33 +1886,7 @@ async function renderHealth() {
             </div>
           </div>`).join('')}`;
 
-    body.innerHTML = `
-        <div class="xr-side__health-summary">${report.counts.pairs} suspect pair${report.counts.pairs === 1 ? '' : 's'} in ${report.counts.clusters} cluster${report.counts.clusters === 1 ? '' : 's'}
-          <button type="button" class="xr-side__ghost-btn" id="xr-entity-audit"
-                  title="Ask the LLM for merge/rename/type corrections the deterministic detectors can't see. Every proposal is reviewed here before anything changes.">🤖 Audit with LLM…</button>
-        </div>
-        <div id="xr-entity-audit-review"></div>
-        ${clusterHtml}
-        ${mergeHtml}`;
-
-    // E2 — the LLM entity audit (ENTITY_CORPUS_DESIGN §3.2). Explicit
-    // click → explicit disclosure → one call (an LLM job) → firewall →
-    // per-op Accept. The run lives in ./entity-audit.js. No host while
-    // another view is up: a hidden review is not a delivered one, and
-    // returning to Health re-renders it away — the job record stays for
-    // the next identical audit instead.
-    $('#xr-entity-audit').addEventListener('click', () =>
-        runEntityAudit({ entities, archiveRecords }, {
-            host: () => (state.view === 'health' ? $('#xr-entity-audit-review') : null),
-            render: renderEntityAuditReview, toast
-        }).catch((err) => {
-            toast(err.message || String(err), 'error');
-        }));
-    mountJevHygieneScanner({
-        entities, dismissals, summaryEl: body.querySelector('.xr-side__health-summary'),
-        reviewHost: $('#xr-entity-audit-review'), onMutated: renderHealth, toast
-    }).catch(() => {});
-
+    body.innerHTML = clusterHtml + mergeHtml;
     body.querySelectorAll('[data-act]').forEach((btn) => {
         btn.addEventListener('click', async () => {
             const act = btn.dataset.act;
@@ -1897,17 +1904,18 @@ async function renderHealth() {
                         // actions for an inline keep-which choice.
                         // linkAlias validates types/cycles; Unlink is
                         // the undo. No storage change until a pick.
-                        showMergeChoice(btn.closest('.xr-side__health-pair'), pair, entities);
+                        showMergeChoice(btn.closest('.xr-side__health-pair'), pair, entities, refresh);
                         return;   // no rescan yet
                     }
                 }
                 await refreshEntities();
-                await renderHealth();
+                await refresh();
             } catch (err) {
                 toast(err.message || String(err), 'error');
             }
         });
     });
+    return report.counts;
 }
 
 function describeEntityOp(op, nameOf) {
@@ -1994,7 +2002,7 @@ async function applyEntityOp(op, model) {
     }
 }
 
-function showMergeChoice(pairEl, pair, entities) {
+function showMergeChoice(pairEl, pair, entities, refresh) {
     const a = entities[pair.a], b = entities[pair.b];
     if (!pairEl || !a || !b) return;
     const actions = pairEl.querySelector('.xr-side__health-actions');
@@ -2006,13 +2014,13 @@ function showMergeChoice(pairEl, pair, entities) {
     actions.querySelectorAll('[data-keep]').forEach((choice) => {
         choice.addEventListener('click', async () => {
             const keepId = choice.dataset.keep;
-            if (!keepId) { await renderHealth(); return; }
+            if (!keepId) { await refresh(); return; }
             const aliasId = keepId === a.id ? b.id : a.id;
             try {
                 await EntityModel.linkAlias(aliasId, keepId);
                 toast(`Merged: “${(entities[aliasId] || {}).name}” → “${(entities[keepId] || {}).name}”`);
                 await refreshEntities();
-                await renderHealth();
+                await refresh();
             } catch (err) {
                 toast(err.message || String(err), 'error');
             }
