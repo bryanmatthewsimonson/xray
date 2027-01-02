@@ -440,6 +440,7 @@
     "portal_identities": "{\"npub1ccz8l9zpa47k6vz9gphftsrumpw80rjt3nhnefat4symjhrsnmjs38mnyd\":{\"added\":1700000000,\"id\":\"npub1ccz8l9zpa47k6vz9gphftsrumpw80rjt3nhnefat4symjhrsnmjs38mnyd\",\"label\":\"A followed portal viewer\",\"npub\":\"npub1ccz8l9zpa47k6vz9gphftsrumpw80rjt3nhnefat4symjhrsnmjs38mnyd\"}}",
     "preferences": "{\"debug\":false,\"default_relays\":[\"wss://relay.example\"],\"signing_method\":\"local\"}",
     "published_mentions": "{\"ent_org_fixture|30023:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:fixture-article-a\":{\"address\":\"30023:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:fixture-article-a\",\"at\":1700000000,\"entity_id\":\"ent_org_fixture\",\"id\":\"ent_org_fixture|30023:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:fixture-article-a\"}}",
+    "source_references": "{\"ref_1\":{\"from\":{\"articleHash\":\"568d723f94c70deb80f0f0587ec2632991bde4d3b92369ff4c6bde3ec49624fc\",\"url\":\"https://example.com/articles/fixture-a\"},\"id\":\"ref_1\",\"mentions\":[],\"passage\":\"\",\"relationship\":\"references\",\"to\":{\"articleHash\":\"f3711523fb4c8bd4fd35db527e99e2e757d645125a6a6b77f3ae34cc4c72f3a2\",\"url\":\"https://example.com/articles/fixture-b\"}}}",
     "url_aliases": "{\"https://example.com/articles/fixture-a?utm=1\":{\"canonical\":\"https://example.com/articles/fixture-a\",\"created\":1700000000,\"id\":\"https://example.com/articles/fixture-a?utm=1\"}}",
     "xray:flags": "{\"captureAutomation\":false}"
   },

@@ -91,11 +91,11 @@ test('CA.1: the captureArticleHash alias joins — a truncated-capture run is ne
     assert.equal(viaCapture.audited.length, 1, 'joined via the capture hash');
 });
 
-test('CA.1: the draft store uses the reader\'s LITERAL keys — cross-surface resume can never fork', async () => {
-    // The contract pin: the reader's source carries the same prefix.
+test('CA.1: the reader uses the shared draft store — cross-surface resume can never fork', async () => {
+    // The reader imports the actual storage implementation.
     const readerSrc = await readFile(join(ROOT, 'src/reader/index.js'), 'utf8');
-    assert.ok(readerSrc.includes(`AUDIT_DRAFT_PREFIX = '${AUDIT_DRAFT_PREFIX}'`),
-        'the reader and corpus-audit.js must share one draft prefix');
+    assert.match(readerSrc, /loadAuditDraft, appendAuditDraft, clearAuditDraft\s*} from '\.\.\/shared\/audit\/corpus-audit\.js'/);
+    assert.equal(AUDIT_DRAFT_PREFIX, 'xray:audit:draft:');
 
     _store.clear();
     const h = 'a'.repeat(64);

@@ -191,3 +191,21 @@ test('case-graph: a dependency chain running off the case draws only the edge th
     assert.equal(g.counts.dependencies, 1);
     assert.equal(g.nodes.filter((n) => n.type === 'ghost').length, 1, 'one ghost premise, not a web');
 });
+
+test('manual source arrows point from response to cited capture and stay inside the case and editions', () => {
+    const data = makeData();
+    const [from, to] = data.articles;
+    const references = [
+        { id: 'direct', from, to, relationship: 'responds to' },
+        { id: 'stale', from, to: { ...to, articleHash: 'c'.repeat(64) }, relationship: 'quotes' },
+        { id: 'outside', from: { ...from, url: 'https://x/outside' }, to, relationship: 'references' }
+    ];
+    const graph = buildCaseGraph(data, { references });
+    assert.equal(graph.counts.references, 1);
+    assert.equal(graph.counts.dependencies, 0);
+    const edge = graph.edges.find(e => e.kind === 'reference');
+    assert.equal(edge.from, 'article:' + from.url);
+    assert.equal(edge.to, 'article:' + to.url);
+    assert.ok(edge.directed);
+    assert.match(edge.note, /responds to/);
+});

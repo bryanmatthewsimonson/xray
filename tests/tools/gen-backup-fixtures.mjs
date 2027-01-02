@@ -311,6 +311,11 @@ async function contentTemplates() {
         page_notes: {
             pn_0000000000000001: { id: 'pn_0000000000000001', url: A_URL, anchor: null, quote: 'budget approval', seconds: null, endSeconds: null, text: 'Fixture personal note.', created: T * 1000, updated: T * 1000 }
         },
+        source_references: {
+            ref_1: { id: 'ref_1', relationship: 'references', passage: '', mentions: [],
+                from: { url: A_URL, articleHash: await fixtureHash('article-hash:fixture-a') },
+                to: { url: FIXTURE_ORIGIN + '/articles/fixture-b', articleHash: await fixtureHash('article-hash:fixture-b') } }
+        },
         library_comparisons: {
             pin_1: { id: 'pin_1', type: 'pin', sourceId: flushedArticleAddress, kind: 'Passage', quote: 'budget approval', created: T * 1000 }
         },

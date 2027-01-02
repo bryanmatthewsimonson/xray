@@ -44,7 +44,7 @@ function selectionIn(body) {
     };
 }
 
-export function mountReview({ body, entry, events, top, workspace, compare, citation, onReview }) {
+export function mountReview({ body, entry, events, top, workspace, compare, citation, linkReference, onReview }) {
     const controller = new AbortController();
     const { signal } = controller;
     const narrow = matchMedia('(max-width: 1130px)');
@@ -66,6 +66,12 @@ export function mountReview({ body, entry, events, top, workspace, compare, cita
     toggle.setAttribute('aria-controls', panel.id);
     const showCompare = action('Compare', null, 'compare-open');
     const toolbar = el('div', 'research-tools');
+    const link = action('Link reference', () => {
+        if (selection) linkReference(selection.quote, selection.href);
+    });
+    link.hidden = true;
+    if (linkReference) toolbar.append(link);
+    link.addEventListener('mousedown', e => e.preventDefault(), { signal });
     if (citation?.resumeInvestigation) toolbar.append(action('Back to investigation', citation.resumeInvestigation));
     toolbar.append(pin, showCompare, toggle);
     top.append(toolbar);
@@ -77,12 +83,16 @@ export function mountReview({ body, entry, events, top, workspace, compare, cita
     const selected = () => {
         selection = selectionIn(body);
         if (selection) {
-            const { speaker, selector } = turnAt(window.getSelection().getRangeAt(0), turns);
+            const range = window.getSelection().getRangeAt(0);
+            const node = range.commonAncestorContainer;
+            selection.href = (node.nodeType === 1 ? node : node.parentElement)?.closest('a[href]')?.href;
+            const { speaker, selector } = turnAt(range, turns);
             selection.speaker = speaker;
             if (selector) selection.anchor.push(selector);
             selection.location = location(selection.anchor);
         }
         pin.hidden = !selection;
+        link.hidden = !selection;
         showCompare.hidden = !!selection;
         pin.disabled = selection?.quote.length > 4000;
         pin.title = pin.disabled ? 'Select up to 4,000 characters' : 'Make a claim from this passage';

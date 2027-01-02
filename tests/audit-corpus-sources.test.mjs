@@ -4,8 +4,7 @@
 // deduped, capped; excerpts are sliced with the truncation disclosed;
 // the prompt section carries the step-7 contract; the module-04 schema
 // accepts corpus_source_checks as OPTIONAL (1.0 results still
-// validate); and CURRENT_MODULE_VERSIONS moves source_quality alone to
-// 1.1 while the ceiling heuristic's version literal stays 1.0.
+// validate); and CURRENT_MODULE_VERSIONS versions the comparison modules while the ceiling heuristic's version literal stays 1.0.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -173,10 +172,10 @@ const SQ_BASE = () => ({
     score: 70, confidence: 0.8, auditor_caveats: []
 });
 
-test('R2 versions: source_quality is 1.1, every other module stays 1.0', () => {
-    assert.equal(CURRENT_MODULE_VERSIONS.source_quality, '1.1');
+test('Source comparisons version both modules, leaving the others untouched', () => {
+    assert.equal(CURRENT_MODULE_VERSIONS.source_quality, '1.2');
     for (const [m, v] of Object.entries(CURRENT_MODULE_VERSIONS)) {
-        if (m !== 'source_quality') assert.equal(v, '1.0', m);
+        if (m !== 'source_quality') assert.equal(v, m === 'premise_accuracy' ? '1.1' : '1.0', m);
     }
 });
 

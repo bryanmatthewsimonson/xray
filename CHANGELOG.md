@@ -21,6 +21,18 @@ them), **Security**, and **Docs & process**.
   index](docs/README.md), privacy and setup references, smoke checklist
   and [cleanup recommendations](docs/STATUS.md#recommended-cleanup).
 
+- Link a capture to another article, episode or transcript from
+  **References** in the Reader and Research Library. Follow incoming
+  references, resolve mentions in a case and see the connections on its
+  graph. These private links stay separate from published article links.
+- Highlight text and choose **Link reference** to keep the citing words.
+  Search saved titles, URLs, authors and channels as you type. Find and
+  select the corresponding passage in the other article or transcript.
+- Thorough and case audits can compare a characterization with a chosen
+  passage and show the quotations together. Source quality 1.2 and
+  premise accuracy 1.1 record the comparison in audit findings. Case
+  audits read full case members and detect changed comparison inputs.
+
 ## [0.9.0] — 2026-12-30
 
 ### Signing and archive recovery

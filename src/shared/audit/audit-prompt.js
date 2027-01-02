@@ -230,29 +230,33 @@ export function buildSingleModuleTool(name) {
     };
 }
 
-/**
- * The CORPUS-HELD CITED SOURCES section appended to module 04's user
- * turn when the reference resolver matched cited documents to corpus
- * members (R2, methodology 1.1). Pure over pre-built entries; the
- * excerpts arrive already capped (corpus-sources.js). Returns '' when
- * there is nothing to attach — the prompt's step 7 says an absent
- * section means "emit an empty corpus_source_checks array".
- */
-export function buildCorpusSourcesSection(entries) {
+// The same excerpt format for reporting and opinion. The source title
+// of a manual match is metadata, never a quotation from the article.
+export function buildCorpusSourcesSection(entries, markdown = '') {
     const list = (entries || []).filter((e) => e && e.excerpt);
     if (list.length === 0) return '';
     const blocks = list.map((e, i) => {
-        const head = `[SOURCE ${i + 1} — cited as "${e.cited_as}"; matched by ${e.match}; `
+        const basis = e.match === 'manual' ? 'identified by researcher' : `cited as "${e.cited_as}"; matched by ${e.match}`;
+        const head = `[SOURCE ${i + 1} — ${basis}; `
             + `${e.member_title ? `"${e.member_title}" ` : ''}<${e.member_url}>`
             + `${e.truncated ? '; excerpt TRUNCATED' : ''}]`;
-        return `${head}\n---\n${e.excerpt}\n---`;
+        // Recheck against exactly the texts sent, including the input cap.
+        // Never promote a saved annotation or a case hint to evidence.
+        const focus = [];
+        if (e.match === 'manual') {
+            if (typeof e.citing_quote === 'string' && e.citing_quote && markdown.includes(e.citing_quote)) {
+                focus.push('Selected words in the article under audit: ' + JSON.stringify(e.citing_quote));
+            }
+            if (typeof e.reference_quote === 'string' && e.reference_quote && e.excerpt.includes(e.reference_quote)) {
+                focus.push('Selected words in the source below: ' + JSON.stringify(e.reference_quote));
+            }
+        }
+        return [head, ...focus, '---', e.excerpt, '---'].join('\n');
     });
-    return '\n\nCORPUS-HELD CITED SOURCES — the case corpus already holds these documents '
-        + 'the article cites (identity matched mechanically by url/alias/DOI, never by '
-        + 'similarity). Apply methodology step 7: judge whether the article characterizes '
-        + 'each accurately, quoting the article in evidence_quote and the source in '
-        + 'source_quote. Judge only against these excerpts; when an excerpt does not '
-        + 'cover the claim, say cannot_determine.\n\n'
+    return '\n\nCORPUS-HELD CITED SOURCES — compare the article with each supplied excerpt. '
+        + 'Researcher identifications are leads only. Do not infer a published link, endorsement or factual truth. '
+        + 'Use evidence_quote for the article and source_quote for the supplied excerpt. '
+        + 'If the identification or coverage is uncertain, use cannot_determine.\n\n'
         + blocks.join('\n\n');
 }
 

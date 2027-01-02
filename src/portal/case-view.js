@@ -33,6 +33,7 @@ import { renderCorpusAuditBlock } from './corpus-audit-block.js';
 import { renderEpistemicsBlock } from './epistemics-block.js';
 import { renderCrossCoverageBlock } from './cross-coverage-block.js';
 import { renderKnownUnknownsBlock } from './known-unknowns-block.js';
+import { listSourceReferences } from '../shared/source-references.js';
 import { renderReferencesBlock } from './references-block.js';
 import { renderWireScanBlock } from './wire-scan-block.js';
 import { renderForensicCorpusBlock } from './forensic-corpus-block.js';
@@ -322,8 +323,12 @@ export function renderCaseView(host, params) {
                     } catch (err) { Utils.error('Remove from case failed', err); }
                 }
             });
+            const references = await listSourceReferences().catch(err => {
+                Utils.error('Could not load private source references', err);
+                return [];
+            });
             renderCaseGraph(graphViewHost, {
-                data,
+                data, references,
                 callbacks: {
                     onOpenEntityDossier: callbacks.onOpenEntityDossier,
                     onOpenArticle: openArchivedInReader
@@ -369,10 +374,10 @@ export function renderCaseView(host, params) {
             // R1 (founding-transcript integration; JOURNAL 2026-08-02) —
             // cited sources resolved against the corpus: already-held /
             // suggested / capturable (one-click ingest through the
-            // url-import pipeline) / unresolved mentions. No LLM call;
-            // absent until members cite anything.
+            // url-import pipeline) / unresolved mentions. Researchers
+            // can also link captures without a detected citation.
             renderReferencesBlock(analysisHost, {
-                data, callbacks: { onReloadCase: callbacks.onReloadCase }
+                data, references, callbacks: { onReloadCase: callbacks.onReloadCase }
             });
             // R8 (founding-transcript integration; JOURNAL 2026-08-02) —
             // click-triggered shared-text scan: wire-copy suggestions a

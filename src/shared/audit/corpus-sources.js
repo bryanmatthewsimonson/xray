@@ -1,31 +1,16 @@
-// Corpus-held cited sources for the source-quality audit — R2 of the
-// founding-transcript integration (JOURNAL 2026-08-02).
-//
-// The audit's oldest honest complaint is module 04's own caveat:
-// sourcing is "unverifiable from the article alone." When the case
-// corpus ALREADY HOLDS a document the article cites, that stops being
-// true — the reference resolver identifies the member (url / alias /
-// DOI, never similarity), and this module packages capped excerpts of
-// those members for the module-04 call, which then judges whether the
-// article characterizes each source accurately (corpus_source_checks[],
-// methodology 1.1).
-//
-// Layer 4 of the founding architecture (fetch-and-compare), made
-// corpus-internal: nothing is fetched from the web — only documents the
-// user already captured are consulted, and identity is mechanical.
-//
-// Pure core + an orchestrator with injected io (the extraction-block
-// test seam pattern). No chrome, no network, no DOM at module level.
-
+// Cited excerpts for news source quality and opinion premise accuracy.
+// A manual identification is a lead, never an author-supplied link.
+// Resolve only within the supplied archive or case. No web fetches.
+import { manualReferenceRows } from '../source-references.js';
 import { Utils } from '../utils.js';
 import {
-    collectReferenceCandidates, resolveReferenceCandidates
+    collectReferenceCandidates, createReferenceResolver
 } from '../reference-resolver.js';
 
 // At most this many resolved sources ride along — the spend confirm
 // discloses the added characters, and four full excerpts is already a
 // substantial prompt. Deterministic pick: resolution-tier order
-// (doi > url > alias), then member url, so re-runs attach the same set.
+// (manual > doi > url > alias), then member url, so re-runs attach the same set.
 export const MAX_CORPUS_SOURCES = 4;
 
 // Per-source excerpt cap. Long enough to cover most cited passages,
@@ -33,11 +18,11 @@ export const MAX_CORPUS_SOURCES = 4;
 // 120k budget.
 export const MAX_SOURCE_EXCERPT_CHARS = 6000;
 
-const MATCH_RANK = { doi: 0, url: 1, alias: 2 };
+const MATCH_RANK = { manual: -1, doi: 0, url: 1, alias: 2 };
 
 /**
  * Pick the resolved rows that become corpus sources: deterministic
- * identity only (never title suggestions), self excluded, deduped by
+ * or manually identified (never title suggestions), self excluded, deduped by
  * member, capped. Pure.
  *
  * @param {Array} resolvedRows  resolveReferenceCandidates output
@@ -50,7 +35,7 @@ export function pickCorpusSources(resolvedRows, { selfHash = '', selfUrl = '', m
     const seen = new Set();
     const out = [];
     const rows = (resolvedRows || [])
-        .filter((r) => r && r.status === 'resolved' && r.member)
+        .filter((r) => r && r.status === 'resolved' && Object.hasOwn(MATCH_RANK, r.match) && r.member)
         .filter((r) => r.member.articleHash !== selfHash && r.member.url !== selfUrl)
         .sort((a, b) => (MATCH_RANK[a.match] ?? 9) - (MATCH_RANK[b.match] ?? 9)
             || String(a.member.url).localeCompare(String(b.member.url)));
@@ -74,22 +59,33 @@ export function buildCorpusSourceEntries(picked, bodyOf, { excerptChars = MAX_SO
     for (const r of picked || []) {
         const body = String(bodyOf(r.member) || '');
         if (!body.trim()) continue;
+        // A locator chooses a window in the saved text. Never append
+        // user input to an excerpt or silently move a missing locator.
+        const focus = r.passage ? (r.passageStart ?? body.indexOf(r.passage)) : 0;
+        if (focus < 0 || (r.passage && (!body.startsWith(r.passage, focus)
+            || (r.passageStart === undefined && body.lastIndexOf(r.passage) !== focus)))) continue;
+        const start = Math.max(0, Math.min(body.length - excerptChars,
+            focus - Math.floor((excerptChars - (r.passage?.length || 0)) / 2)));
         out.push({
             cited_as: r.display || r.member.title || r.member.url || '',
             member_url: r.member.url || '',
             member_title: r.member.title || '',
             match: r.match,
-            excerpt: body.slice(0, excerptChars),
+            member_hash: r.member.articleHash,
+            ...(r.citingQuote && { citing_quote: r.citingQuote }),
+            ...(r.passage && { reference_quote: r.passage }),
+            excerpt: body.slice(start, start + excerptChars),
             truncated: body.length > excerptChars
         });
     }
     return out;
 }
 
-/** Total characters the entries add to the module-04 call — for the
+/** Total excerpt characters added to the comparison call — for the
  *  spend confirm (P12: disclose before spending). */
 export function corpusSourcesChars(entries) {
-    return (entries || []).reduce((n, e) => n + ((e && e.excerpt) ? e.excerpt.length : 0), 0);
+    return (entries || []).reduce((n, e) => n + (e?.excerpt
+        ? e.excerpt.length + (e.citing_quote?.length || 0) + (e.reference_quote?.length || 0) : 0), 0);
 }
 
 /** Member index rows + record lookup from archive records — the
@@ -116,7 +112,7 @@ export function memberIndexFromRecords(records, normalizeUrl) {
  *  the portal corpus-runner path. Pure over injected pieces. */
 export function corpusSourcesForRecord(rec, {
     members, recByHash, aliasMap = {}, resolveWithMapFn, extraction = null,
-    assembleBody, normalizeUrl
+    assembleBody, normalizeUrl, references = [], resolveCandidate
 }) {
     if (!rec || !rec.article) return [];
     const candidates = collectReferenceCandidates({
@@ -124,10 +120,13 @@ export function corpusSourcesForRecord(rec, {
         references: rec.article.references || [],
         mapSources: (extraction && extraction.sources) || []
     });
-    if (candidates.length === 0) return [];
-    const rows = resolveReferenceCandidates(candidates, members, {
-        resolve: (u) => resolveWithMapFn(aliasMap, u)
-    });
+    const rows = manualReferenceRows(references, rec, members);
+    if (candidates.length) {
+        const resolve = resolveCandidate || createReferenceResolver(members, {
+            resolve: u => resolveWithMapFn(aliasMap, u)
+        });
+        for (const candidate of candidates) rows.push(resolve(candidate));
+    }
     const picked = pickCorpusSources(rows, {
         selfHash: rec.articleHash || `url:${normalizeUrl(rec.url || '')}`,
         selfUrl: normalizeUrl(rec.url || '')
@@ -141,7 +140,7 @@ export function corpusSourcesForRecord(rec, {
 /**
  * Gather corpus sources for ONE article about to be audited — the
  * reader path. Resolves cited DOI / URL / alias matches across the
- * whole archive (deterministic identity only, self-excluded, capped).
+ * whole archive alongside direct, manually identified captures.
  * Every dependency is injected so the core is testable and failures
  * degrade to [] (enrichment, never a blocker).
  *
@@ -150,6 +149,7 @@ export function corpusSourcesForRecord(rec, {
  * @param {string} params.selfHash   its canonical hash ('' ok)
  * @param {object} params.io {
  *   listArticles(): Promise<Array<archiveRecord>>,
+ *   listSourceReferences?(): Promise<Array>,
  *   getArticleExtraction(hash): Promise<record|null>,
  *   loadAliasMap(): Promise<object>,
  *   resolveWithMap(map, url): string,
@@ -168,24 +168,11 @@ export async function gatherCorpusSources({ article, selfHash = '', io }) {
         const extraction = selfHash
             ? await io.getArticleExtraction(selfHash).catch(() => null)
             : null;
-        const candidates = collectReferenceCandidates({
-            links: (article && article.links) || [],
-            references: (article && article.references) || [],
-            mapSources: (extraction && extraction.sources) || []
-        });
-        if (candidates.length === 0) return { entries: [], memberCount: members.length };
-
         const aliasMap = await io.loadAliasMap().catch(() => ({}));
-        const rows = resolveReferenceCandidates(candidates, members, {
-            resolve: (u) => io.resolveWithMap(aliasMap, u)
-        });
-        const picked = pickCorpusSources(rows, {
-            selfHash,
-            selfUrl: io.normalizeUrl((article && article.url) || '')
-        });
-        const entries = buildCorpusSourceEntries(picked, (member) => {
-            const rec = recByHash.get(member.articleHash);
-            return rec ? io.assembleBody(rec.article) : '';
+        const references = io.listSourceReferences ? await io.listSourceReferences() : [];
+        const entries = corpusSourcesForRecord({ article, articleHash: selfHash, url: article?.url }, {
+            members, recByHash, aliasMap, extraction, references,
+            resolveWithMapFn: io.resolveWithMap, normalizeUrl: io.normalizeUrl, assembleBody: io.assembleBody
         });
         return { entries, memberCount: members.length };
     } catch (err) {

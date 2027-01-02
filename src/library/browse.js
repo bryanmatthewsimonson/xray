@@ -1,3 +1,4 @@
+import { openReferenceDialog } from '../shared/reference-dialog.js';
 import { shortNpub } from '../shared/researcher.js';
 import { el, svgEl } from './dom.js';
 import { Storage } from '../shared/storage.js';
@@ -428,6 +429,9 @@ export function mountBrowse() {
             if (reading === entry) window.scrollTo(0, position);
         });
         if (entry.url) tools.append(compare.sourceButton(entry));
+        const linkReference = entry.articleHash && (entry.local || localCopy?.articleHash === entry.articleHash)
+            ? (citingQuote = '', href = '') => openReferenceDialog(document, { source: entry, citingQuote, href }) : null;
+        if (linkReference) tools.append(button('References', () => linkReference()));
         tools.append(type, images);
         article.append(tools);
         const workspace = el('div', 'article-workspace');
@@ -441,7 +445,7 @@ export function mountBrowse() {
             const body = readingBody(text, get('images').checked);
             article.append(body);
             const stopImages = get('images').checked ? showPictures(body, entry, get('covers').checked) : null;
-            const stopReview = mountReview({ entry, body, workspace, top, compare, citation, onReview: brief.reviewed,
+            const stopReview = mountReview({ entry, body, workspace, top, compare, citation, linkReference, onReview: brief.reviewed,
                 events: publicRows.map(r => r.event) });
             cleanupReader = () => { stopReview(); stopImages?.(); };
         } catch (err) {

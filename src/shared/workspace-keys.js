@@ -46,6 +46,7 @@ export const WORKSPACE_CONTENT_KEYS = /* @__PURE__ */ Object.freeze([
     'archive_bookmarks',        // Retain legacy Library bookmarks for private restore
     'library_entries',          // Private project membership, crux history and retained Library entries
     'library_comparisons',      // Private pins and cross-source comparison drafts
+    'source_references',       // Private references between archived editions
     'published_mentions'        // E4 mention-note idempotence ledger —
                                 // publish stamps for the archive's corpus
 ]);

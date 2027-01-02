@@ -379,6 +379,17 @@ Addressable. One surface-scan module's structured findings for one article text,
   expected and harmless.
 - `score`/`confidence` mirror the content payload. `prediction_extraction` events carry **neither** — that module extracts a prediction ledger and is not scored.
 - `content` is the module's findings JSON: a shared envelope (`module`, `version`, `score` + `confidence` except on prediction_extraction, mandatory `auditor_caveats[]` — what this scan could not determine) plus per-module finding arrays in which **every finding carries a verbatim `evidence_quote`** from the audited text. A finding that cannot quote the words it is about does not exist. A deduplicated top-level `evidence_quotes[]` index rides beside the findings.
+- `source_quality` 1.2 and `premise_accuracy` 1.1 support optional
+  `corpus_source_checks[]` comparing characterizations against captured
+  excerpts. Each check identifies the source by `member_url` and may
+  include `member_hash` (the full capture's article hash) and
+  `matched_by` (`url`, `alias`, `doi` or `manual`). A manual identification
+  comes from the researcher. It carries no assertion that the original
+  author supplied a hyperlink. `evidence_quote` belongs to the audited
+  article and `source_quote` to the supplied excerpt. The latter can be
+  null for `cannot_determine`. The source quote stays out of the article's
+  evidence index. Publishing an audit can disclose these fields. Saving
+  the private identification alone emits no event.
 - **Auditor identity tags**: `["auditor", "<model|human|pipeline|consensus>", "<id>"]`, plus repeatable `["auditor-constituent", "<kind>", "<id>"]` for pipeline/consensus auditors and an optional `["auditor-manifest", "<sha256>"]` (hash of the orchestration config: prompt set, weights, versions). Human auditors additionally carry an indexed `["p", "<pubkey>", "", "auditor"]`. The auditor tags record what *produced* the result; the signing pubkey records who *published* it. Human and machine auditors use identical wire shapes.
 - **Firewall:** an audit module result scores craft under a published methodology — never a claim's truth. It is a different aggregation signal from kind 30051 (FactCheck — a truth verdict) and kind 30054 (Assessment — a personal stance); consumers MUST NOT merge them. Audit kinds never carry `stance`, `rating-value`, or `L`/`l` assessment labels; 30051/30054 never carry `score`/`confidence`/`ceiling`.
 - Multi-letter tags (`module-version`, `run-at`, `score`, `confidence`, `auditor`, …) are not relay-indexed; standard queries filter on `#x` / `#a` / `#t` / `#p` + `kinds`, everything else client-side.

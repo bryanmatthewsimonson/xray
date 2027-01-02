@@ -1072,11 +1072,15 @@ body {
 }
 
 .xr-tagger-popover__handoff {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
   padding: 6px 12px 10px;
   border-top: 1px solid var(--xr-border);
 }
 
 .xr-tagger-popover__claim-btn,
+.xr-tagger-popover__reference-btn,
 .xr-tagger-popover__quote-btn,
 .xr-tagger-popover__finding-btn {
   width: 100%;
@@ -1092,10 +1096,8 @@ body {
   transition: background 120ms ease, border-color 120ms ease;
 }
 
-.xr-tagger-popover__quote-btn,
-.xr-tagger-popover__finding-btn { margin-top: 6px; }
-
 .xr-tagger-popover__claim-btn:hover,
+.xr-tagger-popover__reference-btn:hover,
 .xr-tagger-popover__quote-btn:hover {
   background: color-mix(in srgb, var(--xr-accent) 12%, transparent);
   border-color: color-mix(in srgb, var(--xr-accent) 50%, transparent);
@@ -2194,6 +2196,8 @@ body {
 .xr-audit__module-version { font-size: 11px; color: var(--xr-text-dim); }
 .xr-audit__module-body { padding: 0 12px 10px; font-size: 12px; display: flex; flex-direction: column; gap: 8px; }
 .xr-audit__caveats ul, .xr-audit__quotes ul { margin: 4px 0 0 18px; padding: 0; }
+.xr-audit__quotes { overflow-wrap: anywhere; }
+.xr-audit__quotes li + li { margin-top: 5px; }
 .xr-audit__quote {
   background: none;
   border: none;

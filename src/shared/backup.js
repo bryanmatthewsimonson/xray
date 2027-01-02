@@ -165,7 +165,7 @@ export const IDENTITY_STORAGE_KEYS = Object.freeze([
 
 // Private comparisons, project membership and retained data from retired
 // Library features follow the owner during recovery only.
-const PERSONAL_STORAGE_KEYS = new Set([...IDENTITY_STORAGE_KEYS, 'claim_corrections', 'library_entries', 'archive_bookmarks', 'library_comparisons']);
+const PERSONAL_STORAGE_KEYS = new Set([...IDENTITY_STORAGE_KEYS, 'claim_corrections', 'library_entries', 'archive_bookmarks', 'library_comparisons', 'source_references']);
 
 // Stores whose rows carry raw bytes; skipped when includeSourceBytes=false.
 const BYTE_STORES = { 'xray-archive': ['source_documents'] };

@@ -82,7 +82,7 @@ function normalizeAuditor(raw, fallbackId) {
  *   modulesValid, modulesFailed, failedModules, predictionsImported,
  *   alreadyImported}
  */
-export async function importAuditJson(json, { localArticleHash = null, source = 'cli-import', captureArticleHash = null } = {}) {
+export async function importAuditJson(json, { localArticleHash = null, source = 'cli-import', captureArticleHash = null, sourceKey = null } = {}) {
     if (!json || typeof json !== 'object' || Array.isArray(json)) {
         throw fail('expected the scorer JSON object (article / module_results / aggregate)');
     }
@@ -249,6 +249,8 @@ export async function importAuditJson(json, { localArticleHash = null, source = 
         storedResults.push({
             ...base,
             module_version: findingsVersion,
+            // Local cache identity comes from the caller, never imported JSON.
+            ...(sourceKey && (module === 'source_quality' || module === 'premise_accuracy') ? { sourceKey } : {}),
             score: findingsScore,
             confidence: findingsConf,
             findings: r.findings,

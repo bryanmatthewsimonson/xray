@@ -22,13 +22,16 @@ const familyModulesOf = (m) => (m.family === 'opinion' ? OPINION_RUN_MODULES : M
 import { importAuditJson } from '../shared/audit/import.js';
 import { listRuns, getArticleExtraction } from '../shared/audit/audit-cache.js';
 import {
-    planCorpusAudit,
+    planCorpusAudit, comparisonModule, reusableAuditModules,
     loadAuditDraft, appendAuditDraft, clearAuditDraft
 } from '../shared/audit/corpus-audit.js';
 import {
     memberIndexFromRecords, corpusSourcesForRecord, corpusSourcesChars
 } from '../shared/audit/corpus-sources.js';
 import { loadAliasMap, resolveWithMap } from '../shared/url-aliases.js';
+import { caseSourceRecords } from './case-source-records.js';
+import { createReferenceResolver } from '../shared/reference-resolver.js';
+import { listSourceReferences } from '../shared/source-references.js';
 import { EventBuilder } from '../shared/event-builder.js';
 
 function sendMessage(msg) {
@@ -70,10 +73,10 @@ export function renderCorpusAuditBlock(host, { data, callbacks = {} }) {
 
         const block = el('div', 'xr-caudit');
         host.appendChild(block);
-        block.appendChild(el('h3', 'xr-case__heading', 'Corpus audit — every member, all eight dimensions'));
+        block.appendChild(el('h3', 'xr-case__heading', 'Corpus audit — all case members'));
         block.appendChild(el('div', 'xr-case__explainer',
             'Runs the reader\'s per-module epistemic audit over every archive-backed member of this '
-            + 'case. Already-audited members are reused for free; a crashed run resumes from its '
+            + 'case. Prior runs are reused unless the comparison sources change. A stopped run resumes from its '
             + 'saved modules. Results land in the local audit ledger (publishing stays per-article, '
             + 'from the reader). Distributions render in the dossier — there is no corpus score.'));
 
@@ -102,57 +105,38 @@ export function renderCorpusAuditBlock(host, { data, callbacks = {} }) {
             const keepalive = startSwKeepalive();
             try {
                 status.textContent = 'Planning (checking the runs ledger)…';
-                const runs = await listRuns();
-                const plan = await planCorpusAudit({ records: data.articles || [], runs });
+                const [runs, records, references, aliasMap] = await Promise.all([
+                    listRuns(), caseSourceRecords(data), listSourceReferences(), loadAliasMap().catch(() => ({}))
+                ]);
+                const index = memberIndexFromRecords(records, Utils.normalizeUrl);
+                const resolveCandidate = createReferenceResolver(index.members, { resolve: url => resolveWithMap(aliasMap, url) });
+                const plan = await planCorpusAudit({
+                    records, runs,
+                    sourcesFor: async rec => corpusSourcesForRecord(rec, {
+                        ...index, references, resolveCandidate,
+                        extraction: rec.articleHash ? await getArticleExtraction(rec.articleHash).catch(() => null) : null,
+                        assembleBody: EventBuilder.assembleArticleBody, normalizeUrl: Utils.normalizeUrl
+                    })
+                });
                 if (plan.pending.length === 0) {
                     status.textContent = plan.audited.length
                         ? `All ${plan.audited.length} member${plan.audited.length === 1 ? '' : 's'} already audited — nothing to spend.`
                         : 'No archive-backed members to audit.';
                     return;
                 }
-                // R2 — per-member corpus-held cited sources for the
-                // source-quality call, resolved against sibling members
-                // (url/alias/DOI identity only) and disclosed in the
-                // confirm before any spend. Enrichment: a gather failure
-                // for one member just means no section for it.
-                status.textContent = 'Resolving cited sources against the corpus…';
-                const { members: memberIndex, recByHash } = memberIndexFromRecords(
-                    data.articles || [], (u) => Utils.normalizeUrl(u));
-                const aliasMap = await loadAliasMap().catch(() => ({}));
-                const recByUrl = new Map((data.articles || []).map((r) => [r.url, r]));
-                const corpusByHash = new Map();
-                for (const m of plan.pending) {
-                    // Cited-source excerpts feed module 04 — news
-                    // family only (the opinion roster has no module 04).
-                    if (m.family === 'opinion') continue;
-                    try {
-                        const rec = recByUrl.get(m.url);
-                        if (!rec) continue;
-                        const extraction = rec.articleHash
-                            ? await getArticleExtraction(rec.articleHash).catch(() => null)
-                            : null;
-                        const entries = corpusSourcesForRecord(rec, {
-                            members: memberIndex, recByHash, aliasMap,
-                            resolveWithMapFn: resolveWithMap, extraction,
-                            assembleBody: (a) => EventBuilder.assembleArticleBody(a),
-                            normalizeUrl: (u) => Utils.normalizeUrl(u)
-                        });
-                        if (entries.length) corpusByHash.set(m.localHash, entries);
-                    } catch (err) {
-                        Utils.error('Corpus audit: cited-source gather failed', m.url, err);
-                    }
-                }
-                const corpusChars = [...corpusByHash.values()].reduce((a, e) => a + corpusSourcesChars(e), 0);
-
+                const excerpts = plan.pending.flatMap(m => m.corpusSources);
+                const manual = excerpts.filter(e => e.match === 'manual').length;
+                const refreshed = plan.pending.filter(m => m.referencesChanged).length;
                 const calls = plan.pending.reduce((a, m) => a + familyModulesOf(m).length, 0);
                 const opinionCount = plan.pending.filter((m) => m.family === 'opinion').length;
                 const chars = plan.pending.reduce((a, m) => a + m.chars, 0);
                 const truncatedCount = plan.pending.filter((m) => m.truncated).length;
                 if (!confirm(`Audit ${plan.pending.length} member${plan.pending.length === 1 ? '' : 's'} of this corpus?\n\n`
                     + (plan.audited.length ? `${plan.audited.length} already audited — reused for free.\n` : '')
-                    + `This sends about ${calls} module calls (~${Math.round(chars / 1000)}k characters, one call per dimension) to Anthropic.\n`
+                    + (refreshed ? `Changed comparison sources for ${refreshed} previously audited captures. A new audit keeps the earlier results.\n` : '')
+                    + `This sends up to ${calls} module calls (~${Math.round(chars / 1000)}k characters, one call per dimension) to the configured model.\n`
                     + (opinionCount ? `${opinionCount} member${opinionCount === 1 ? ' is' : 's are'} opinion/analysis and run the opinion module family.\n` : '')
-                    + (corpusByHash.size ? `${corpusByHash.size} member${corpusByHash.size === 1 ? '' : 's'} attach corpus-held cited sources (~${Math.round(corpusChars / 1000)}k characters) to their source-quality call.\n` : '')
+                    + (excerpts.length ? `${excerpts.length} source excerpts (${manual} manually linked, ~${Math.round(corpusSourcesChars(excerpts) / 1000)}k characters) will be included for comparison. Published findings can contain source URLs and quotes.\n` : '')
                     + (truncatedCount ? `${truncatedCount} over-limit member${truncatedCount === 1 ? ' is' : 's are'} audited on their first ~120k characters (keyed to that slice).\n` : '')
                     + 'Each member imports as it completes — a failure keeps everything already paid for.')) {
                     status.textContent = '';
@@ -166,25 +150,23 @@ export function renderCorpusAuditBlock(host, { data, callbacks = {} }) {
                     if (!stillCurrent()) { status.textContent = 'Stopped — the view changed; completed members are saved.'; return; }
                     status.textContent = `Auditing member ${done + 1}/${plan.pending.length}: ${m.title.slice(0, 60)}…`;
                     const draft = await loadAuditDraft(m.localHash);
-                    const existing = (draft && draft.modules) || {};
+                    const existing = reusableAuditModules(draft, m.family, m.sourceKey);
                     const memberModules = familyModulesOf(m);
                     const missing = memberModules.filter((n) => !existing[n]);
                     const { modules, failures, model } = await orchestrateModuleRuns({
                         moduleNames: missing,
                         send: async (name) => {
-                            const memberCorpus = corpusByHash.get(m.localHash) || [];
                             const res = await sendMessage({
                                 type: 'xray:audit:module',
                                 request: {
                                     module: name, markdown: m.markdown,
                                     articleUrl: m.url, articleTitle: m.title,
-                                    // R2: corpus-held cited sources, module 04 only.
-                                    ...(name === 'source_quality' && memberCorpus.length
-                                        ? { corpusSources: memberCorpus } : {})
+                                    ...(name === comparisonModule(m.family) && m.corpusSources.length
+                                        ? { corpusSources: m.corpusSources } : {})
                                 }
                             });
                             if (res && res.ok && res.findings) {
-                                await appendAuditDraft(m.localHash, name, res.findings, res.model);
+                                await appendAuditDraft(m.localHash, name, res.findings, res.model, m.sourceKey);
                             }
                             return res;
                         },
@@ -211,7 +193,7 @@ export function renderCorpusAuditBlock(host, { data, callbacks = {} }) {
                         await importAuditJson(audit, {
                             localArticleHash: m.localHash,
                             source: 'background',
-                            captureArticleHash: m.captureHash
+                            captureArticleHash: m.captureHash, sourceKey: m.sourceKey
                         });
                         if (failures.length === 0) await clearAuditDraft(m.localHash);
                     } catch (err) {

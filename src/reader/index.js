@@ -10,6 +10,8 @@
 //      with the unsigned event. (Publish wiring lands in the next
 //      commit; for now the button shows an "about to publish" toast.)
 
+import { openArchivedInReader } from '../shared/open-archived.js';
+import { openReferenceDialog } from '../shared/reference-dialog.js';
 import { requirePublicSharing } from '../shared/sharing-profile.js';
 import { authorDirectory } from '../network/author-directory.js';
 import { authorChip } from '../shared/researcher.js';
@@ -104,6 +106,11 @@ import { runDraftPass } from '../shared/transcriber-client.js';
 import { localBlockReason } from '../shared/companion-status.js';
 import { Storage } from '../shared/storage.js';
 import { Crypto } from '../shared/crypto.js';
+import { listSourceReferences } from '../shared/source-references.js';
+import {
+    comparisonModule, sourceContextKey, reusableAuditModules,
+    loadAuditDraft, appendAuditDraft, clearAuditDraft
+} from '../shared/audit/corpus-audit.js';
 import { gatherCorpusSources, corpusSourcesChars } from '../shared/audit/corpus-sources.js';
 import {
     ensureArticleExtract, articleSourceForExtract, claimProposalsFromExtract,
@@ -1468,6 +1475,16 @@ function renderModuleRow(r, staleSet) {
     const quotes = (r.evidence_quotes || []).map((q) => q && q.quote).filter(Boolean);
     const caveats = r.auditor_caveats || [];
     const stale = staleSet.has(r.module);
+    const checks = !r.failed && Array.isArray(r.findings?.corpus_source_checks)
+        ? r.findings.corpus_source_checks.filter(c => c && c.member_url && c.evidence_quote) : [];
+    const comparisons = checks.map(c => `
+        <li><strong>${escapeHtml(String(c.characterization).replaceAll('_', ' '))}</strong>
+          · ${escapeHtml(c.member_url)}${c.matched_by === 'manual' ? ' · identified by researcher' : ''}
+          ${r.sourceKey && /^[0-9a-f]{64}$/.test(c.member_hash)
+        ? `<button type="button" class="xr-reader__btn xr-reader__btn--ghost xr-audit__source" data-url="${escapeHtml(c.member_url)}" data-hash="${escapeHtml(c.member_hash)}">Open referenced capture</button>` : ''}
+          <div>Article <button type="button" class="xr-audit__quote" data-quote="${escapeHtml(c.evidence_quote)}">“${escapeHtml(c.evidence_quote)}”</button></div>
+          ${c.source_quote ? `<div>Source “${escapeHtml(c.source_quote)}”</div>` : ''}
+          ${c.note ? `<div>${escapeHtml(c.note)}</div>` : ''}</li>`).join('');
     return `
       <details class="xr-audit__module">
         <summary>
@@ -1481,6 +1498,7 @@ function renderModuleRow(r, staleSet) {
         <div class="xr-audit__module-body">
           <div class="xr-audit__provenance">auditor: ${escapeHtml(r.auditor ? `${r.auditor.kind} · ${r.auditor.id}` : 'unknown')} · run ${escapeHtml(r.run_at || '')} · <span title="scoring direction, PHILOSOPHY §3.1/§4 (published classification; the aggregate math is direction-agnostic pending a methodology wave)">direction: ${escapeHtml(MODULE_DIRECTIONS[r.module] || 'unknown')}</span></div>
           ${caveats.length ? `<div class="xr-audit__caveats"><strong>Caveats</strong> — what this scan could not determine:<ul>${caveats.map((c) => `<li>${escapeHtml(c)}</li>`).join('')}</ul></div>` : ''}
+          ${comparisons ? `<div class="xr-audit__quotes"><strong>Source comparisons</strong> · ${r.sourceKey ? 'Quotes matched to the supplied texts. Interpretations are model judgments.' : 'Reported by the auditor. Quotations have not been rechecked locally.'}<ul>${comparisons}</ul></div>` : ''}
           ${quotes.length ? `<div class="xr-audit__quotes"><strong>Evidence quotes</strong> (click to locate):<ul>${quotes.map((q) => `<li><button type="button" class="xr-audit__quote" data-quote="${escapeHtml(q)}">“${escapeHtml(q.length > 120 ? q.slice(0, 120) + '…' : q)}”</button></li>`).join('')}</ul></div>` : ''}
         </div>
       </details>`;
@@ -1664,6 +1682,13 @@ async function refreshAuditStatus() {
       <div class="xr-audit__modules">${moduleRows}</div>
       ${predBlock}
       ${othersBlock}`;
+
+    for (const btn of bodyEl.querySelectorAll('.xr-audit__source')) {
+        btn.onclick = async () => {
+            const result = await openArchivedInReader(btn.dataset.url, { expectedHash: btn.dataset.hash });
+            if (!result.ok) toast(result.error, 'warning');
+        };
+    }
 
     // Wire quote-locate + atomize offers.
     bodyEl.querySelectorAll('.xr-audit__quote').forEach((btn) => {
@@ -2998,6 +3023,7 @@ function renderReader() {
     if (state._taggerUninstall) state._taggerUninstall();
     state._taggerUninstall = installEntityTagger({
         container: body,
+        onReference: ({ text, href }) => linkReference(text, href),
         onClassifySelection: (info) => (_jevTriageCtrl ? _jevTriageCtrl.classifySelection(info) : null),
         onTag: (ref) => {
             // De-dup: same entity_id + context → ignore. Avoids accidental
@@ -3254,6 +3280,16 @@ function subjectChoicesFromArticle() {
         choices.push({ key: e.entity_id, label: e.name || e.context || e.entity_id });
     }
     return choices;
+}
+
+function linkReference(citingQuote = '', href = '') {
+    if (!state.articleHash || state.hashDirty) return toast('Open the saved edition to link references.', 'warning');
+    return openReferenceDialog(document, {
+        source: { url: state.article.url, articleHash: state.articleHash }, citingQuote, href,
+        onLocate: quote => {
+            if (!locateQuoteInBody(quote)) toast('Could not locate those words in the displayed article.', 'warning');
+        }
+    });
 }
 
 /** The current article-body selection, as a seed anchor (quote + span). */
@@ -4341,44 +4377,7 @@ async function setupAuditRunControl() {
 // JOURNAL 2026-07-09).
 // ------------------------------------------------------------------
 
-const AUDIT_DRAFT_PREFIX = 'xray:audit:draft:';
 const SW_KEEPALIVE_MS = 20000;
-
-async function loadAuditDraft(hash) {
-    try {
-        const res = await browserApi.storage.local.get(AUDIT_DRAFT_PREFIX + hash);
-        const draft = res && res[AUDIT_DRAFT_PREFIX + hash];
-        return (draft && typeof draft === 'object' && draft.modules) ? draft : null;
-    } catch (_) { return null; }
-}
-
-// Draft writes are a read-modify-write of ONE storage key from up to
-// three concurrent orchestrator workers — two module completions
-// landing back-to-back would both read the same pre-image and the
-// second set() would silently drop the first worker's paid-for module
-// from the resume draft. Chain every write through one promise so
-// each get→set completes before the next begins.
-let _auditDraftChain = Promise.resolve();
-function appendAuditDraft(hash, moduleName, findings, model) {
-    _auditDraftChain = _auditDraftChain.then(async () => {
-        const key = AUDIT_DRAFT_PREFIX + hash;
-        const res = await browserApi.storage.local.get(key);
-        const draft = (res && res[key] && res[key].modules) ? res[key] : { modules: {} };
-        draft.modules[moduleName] = findings;
-        if (model) draft.model = model;
-        await browserApi.storage.local.set({ [key]: draft });
-    }).catch((err) => {
-        // Draft durability is best-effort — the run continues regardless
-        // (and the chain must never stay rejected for the next write).
-        console.warn('[X-Ray Reader] audit draft save failed:', err);
-    });
-    return _auditDraftChain;
-}
-
-async function clearAuditDraft(hash) {
-    try { await browserApi.storage.local.remove(AUDIT_DRAFT_PREFIX + hash); }
-    catch (_) { /* stale drafts are re-offered, never fatal */ }
-}
 
 // While a single long SW call is in flight, ping the zero-cost config
 // handler — each onMessage delivery resets the MV3 idle timer (the
@@ -4418,11 +4417,11 @@ function auditRequestMeta() {
  * (the thorough path only clears its draft then), INGEST_REJECTED (the
  * firewall refused it), or INGEST_FAILED (anything else) — never throws.
  */
-async function ingestAuditResult(audit, localHash, how, model) {
+async function ingestAuditResult(audit, localHash, how, model, sourceKey = null) {
     let summary;
     try {
         summary = await importAuditJson(audit, {
-            localArticleHash: localHash,
+            localArticleHash: localHash, sourceKey,
             source: 'background',
             // Truncated-capture runs key to the slice hash; carry the
             // full capture hash as the join alias so capture-keyed
@@ -4474,10 +4473,12 @@ async function runThoroughAudit({ markdown, localHash, active, corpusSources = [
     let existing = {};
     let draftModel = null;
     const draft = await loadAuditDraft(localHash);
-    if (draft && Object.keys(draft.modules || {}).length > 0) {
-        const done = Object.keys(draft.modules).length;
+    const sourceKey = await sourceContextKey(family, corpusSources);
+    const reusable = reusableAuditModules(draft, family, sourceKey);
+    if (Object.keys(reusable).length > 0) {
+        const done = Object.keys(reusable).length;
         if (confirm(`A previous thorough audit saved ${done}/${familyModules.length} completed module(s) for this exact text. Resume, re-running only the missing ones? (Cancel discards the draft and starts fresh.)`)) {
-            existing = draft.modules;
+            existing = reusable;
             draftModel = draft.model || null;
         } else {
             await clearAuditDraft(localHash);
@@ -4500,13 +4501,12 @@ async function runThoroughAudit({ markdown, localHash, active, corpusSources = [
                 request: {
                     module: name, markdown,
                     articleUrl: meta.articleUrl, articleTitle: meta.articleTitle,
-                    // R2: corpus-held cited sources, module 04 only.
-                    ...(name === 'source_quality' && corpusSources.length
+                    ...(name === comparisonModule(family) && corpusSources.length
                         ? { corpusSources } : {})
                 }
             });
             if (res && res.ok && res.findings) {
-                await appendAuditDraft(localHash, name, res.findings, res.model);
+                await appendAuditDraft(localHash, name, res.findings, res.model, sourceKey);
             }
             return res;
         },
@@ -4543,7 +4543,7 @@ async function runThoroughAudit({ markdown, localHash, active, corpusSources = [
         return;
     }
 
-    const imported = (await ingestAuditResult(audit, localHash, 'thorough', model || draftModel)) === INGEST_IMPORTED;
+    const imported = (await ingestAuditResult(audit, localHash, 'thorough', model || draftModel, sourceKey)) === INGEST_IMPORTED;
     // Clear the draft ONLY on full success with nothing missing — a
     // partial import keeps it so a later re-run tops the modules up.
     if (imported && failures.length === 0) await clearAuditDraft(localHash);
@@ -4600,17 +4600,27 @@ async function runAuditFromReader(mode = 'single') {
         return;
     }
 
-    // R2 — corpus-held cited sources for the source-quality call:
-    // resolved across the whole archive (url/alias/DOI identity, never
-    // similarity), disclosed in the confirm BEFORE any spend. News
-    // family only — the opinion roster has no source_quality module.
+    let localHash, fullHash;
+    try {
+        localHash = await canonicalArticleHash(markdown);
+        fullHash = slice.truncated ? await canonicalArticleHash(fullBody) : localHash;
+    }
+    catch (_) { localHash = null; }
+    if (!localHash) {
+        toast('This view has no capture hash to verify against — open the capture this audit belongs to.', 'error', 7000);
+        return;
+    }
+
+    // Quick remains article-only. Only the family's comparison module
+    // receives these excerpts, after the user sees the sources and cost.
     let corpusSources = [];
-    if (mode === 'per_module' && family === 'news') {
+    if (mode === 'per_module') {
         const gathered = await gatherCorpusSources({
             article: state.article,
-            selfHash: state.articleHash || '',
+            selfHash: fullHash,
             io: {
                 listArticles: ArchiveCache.listArticles,
+                listSourceReferences,
                 getArticleExtraction,
                 loadAliasMap,
                 resolveWithMap,
@@ -4623,20 +4633,14 @@ async function runAuditFromReader(mode = 'single') {
     const corpusNote = corpusSources.length
         ? ` ${corpusSources.length} corpus-held cited source${corpusSources.length === 1 ? '' : 's'} `
           + `(~${Math.round(corpusSourcesChars(corpusSources) / 1000)}k characters) will attach to the `
-          + 'source-quality call for characterization checks.'
-        : '';
+          + prettyModule(comparisonModule(family)) + ' call. Published findings can contain source URLs and quotes.\n'
+          + corpusSources.map(e => (e.match === 'manual' ? 'Researcher choice · ' : '') + e.member_url
+              + (e.truncated ? ' (excerpt)' : '')).join('\n') + '\n'
+        : ' No reference excerpts will be sent.';
 
     // Thorough mode spends ~8× — confirm before committing the user's key.
     if (mode === 'per_module'
-        && !confirm(`Thorough audit runs one LLM call per dimension (about 8 API calls — higher cost) for more rigor.${corpusNote} Progress is saved per module and resumable. Continue?`)) {
-        return;
-    }
-
-    let localHash;
-    try { localHash = await canonicalArticleHash(markdown); }
-    catch (_) { localHash = null; }
-    if (!localHash) {
-        toast('This view has no capture hash to verify against — open the capture this audit belongs to.', 'error', 7000);
+        && !confirm(`Thorough audit sends this text to the configured model, up to ${family === 'opinion' ? OPINION_RUN_MODULES.length : MODULE_NAMES.length} calls.${corpusNote} Progress is saved per module and resumable. Continue?`)) {
         return;
     }
 
@@ -7801,6 +7805,7 @@ async function init() {
     // Media & transcript (Phase 22): declare what this URL contains and
     // attach a transcript to THIS capture. Hidden on read-only opens.
     setupMediaControl();
+    $('#xr-references').onclick = () => linkReference(captureSelectionSeed()?.quote);
 
     // Speaker identification — voice → entity bindings on transcripts.
     setupSpeakersControl();
