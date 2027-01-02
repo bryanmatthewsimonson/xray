@@ -891,6 +891,50 @@ infers one:
 (enacted) → match `broken`, gap cause `constraint` with the corroborating
 action-fact, or `revision` if they openly changed the policy.
 
+### Link sources without a hyperlink
+
+Capture each piece first. For a video or podcast, include a transcript so
+X-Ray has the spoken words to compare. An archived description alone
+cannot establish what someone said.
+
+1. In the Reader, highlight the words that refer to another work. Choose
+   **Link reference** beside **Add as claim**. The Research Library also
+   offers **Link reference** when you select text in a local capture.
+   To start without a selection, choose **References**.
+2. Start typing a title, URL, author or channel. Matches appear as you
+   type. You can also paste a shortened YouTube link, choose **Search
+   these words** for a selection or **Search link URL** for a hyperlink.
+   Click a result or use the arrow keys and Enter. In a case, search
+   covers only that case's captures.
+3. Choose **references**, **quotes** or **responds to**. Under **Verbatim
+   passages**, the first field holds the citing words you selected. The
+   second holds the source's own words. Both are optional.
+4. Paste a passage or choose **Find in text** beside either field. Search
+   for words or a timestamp. Use **Next** and **Previous** for repeated
+   phrases. Highlight a longer passage or keep the highlighted match,
+   then choose **Use selected words**. X-Ray checks the saved wording.
+5. Choose **Save reference**. Each pair of editions has one link. Choosing
+   an already linked result lets you update the relationship and passages.
+   Choose a linked title to follow the chain or **Open in Reader** to read
+   the other capture. **Referenced by** shows incoming links.
+
+For example, link a press release to the original interview. If a podcast
+discusses both, give it two outgoing references. Link a reply to that
+episode. The reply only gets the interview as evidence if it also
+references the interview directly.
+
+In **My Archive**, a case's **Referenced sources** section also lets you
+link members or review a possible match or unresolved mention. Dashed
+arrows in **Case graph** point to the captures you identified. These
+references follow the two saved editions across cases. If a capture
+changes, review the new edition and link it again.
+
+Saving a reference leaves the original text and published links intact.
+Full recovery backups include private references. Shareable backups
+exclude the reference records. Audit findings can include source URLs,
+quotes and how the source was identified, including when you publish
+those findings.
+
 ### 5.6 Epistemic audits
 
 Check the source type in **Media…**. With LLM assist and a provider key,
@@ -899,15 +943,36 @@ open the audit controls in Reader. For an externally prepared audit, use
 match the captured body. Use **Export audit ledger…** to take the local
 results with you. Publishing requires a separate switch.
 
-- **Quick** uses one lower-rigor pass for news. Read its caveat.
+- **Quick** uses one lower-rigor pass over the news article alone. Read its caveat.
 - **Thorough** runs each module separately and saves completed modules.
   Reopen the capture and choose **Resume** if interrupted. Failed calls
-  can still incur charges.
+  can still incur charges. Changing the comparison sources makes the
+  affected module run again.
 - **Opinion or analysis** uses Thorough. Quick offers to switch. The
   opinion modules examine premise accuracy, logic, steel-manning,
   fact/interpretation separation, disclosure and originality, plus
   asymmetric language, definitional precision and predictions. Compare
   like families when interpreting results.
+
+**Checking a reference.** Run **Thorough audit** on the citing capture.
+Review the source list before confirming the model calls. The Reader
+looks in your archive. **Audit corpus** looks only within the case and
+offers a new run when saved comparison inputs change. Prior runs stay
+in the ledger.
+
+Each audit can include up to four direct sources, with your choices
+first. Each excerpt covers up to 6,000 characters around your selected
+source passage or from the beginning if you left it blank. When selected
+words appear in the supplied texts, X-Ray flags them for comparison. The model receives
+these excerpts only for **Source quality** in reporting or **Premise
+accuracy** in opinion and analysis.
+
+Expand that dimension to see **Source comparisons**. X-Ray checks the
+quoted wording against the audited text and the supplied source excerpt.
+A model judges whether the account is accurate, partially accurate,
+mischaracterized or indeterminate. Missing evidence belongs in the
+caveats. A faithful quotation can still describe an event inaccurately.
+Use separate evidence to evaluate the underlying claim.
 
 For news, the following dimensions apply.
 

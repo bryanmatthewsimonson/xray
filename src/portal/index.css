@@ -640,6 +640,7 @@ body.xr-portal {
 .xr-cgnode--more circle { stroke: var(--xr-text-dim); stroke-dasharray: 2 3; fill: transparent; }
 .xr-cgnode--claim circle { stroke: var(--xr-primary); fill: transparent; }
 .xr-cgnode { cursor: pointer; }
+.xr-cgedge--reference { stroke: var(--xr-accent); stroke-width: 2; stroke-dasharray: 8 4; }
 .xr-cgedge--member { stroke: var(--xr-accent); stroke-opacity: 0.3; }
 .xr-cgedge--about { stroke: var(--xr-primary); stroke-opacity: 0.4; }
 .xr-cgedge--cotag { stroke: var(--xr-text-dim); stroke-opacity: 0.5; stroke-dasharray: 2 2; }

@@ -14,6 +14,7 @@
 // `membership_ids`, `case`). The renderer is portal/case-graph-view.js.
 
 import { deriveArticleRows, buildKnots } from './case-dossier.js';
+import { sameEdition } from './source-references.js';
 import { Utils } from './utils.js';
 
 const TAU = Math.PI * 2;
@@ -59,12 +60,13 @@ export function sourceEntityPresence(data) {
 /**
  * @param {object} data  collectCaseDossierData output
  * @param {object} [opts]
+ * @param {Array} [opts.references] private source links for this view
  * @param {boolean} [opts.includeClaims=false] add per-claim nodes
  * @param {number}  [opts.maxEntities=40]      entity node cap (degree-ranked)
  * @param {number}  [opts.maxCotagEdges=30]    co-tag edge cap (weight-ranked)
  * @returns {{nodes: Array, edges: Array, counts: object}}
  */
-export function buildCaseGraph(data, { includeClaims = false, maxEntities = 40, maxCotagEdges = 30 } = {}) {
+export function buildCaseGraph(data, { references = [], includeClaims = false, maxEntities = 40, maxCotagEdges = 30 } = {}) {
     const memberIds = new Set(data.membership_ids || [data.case.id]);
     const entitiesById = data.entitiesById || {};
     const nameOf = (id) => (entitiesById[id] && entitiesById[id].name) || id;
@@ -215,6 +217,16 @@ export function buildCaseGraph(data, { includeClaims = false, maxEntities = 40, 
         edges.push({ id: `dep:${pk}`, from, to, kind: 'dependency', directed: true, note: l.note || '' });
     }
 
+    // These arrows describe a researcher's identification of an entire
+    // source. No claim, dependency, off-case ghost or score is implied.
+    const editions = new Map((data.articles || []).filter(r => r && articleEntitySets.has('article:' + r.url))
+        .map(r => [r.url, r]));
+    for (const ref of references) {
+        if (!sameEdition(editions.get(ref.from.url), ref.from) || !sameEdition(editions.get(ref.to.url), ref.to)) continue;
+        edges.push({ id: 'ref:' + ref.id, from: 'article:' + ref.from.url, to: 'article:' + ref.to.url,
+            kind: 'reference', directed: true, note: 'Researcher reference · ' + ref.relationship });
+    }
+
     // Optional per-claim nodes (off by default; a denser view).
     if (includeClaims) {
         for (const row of rows) {
@@ -237,7 +249,8 @@ export function buildCaseGraph(data, { includeClaims = false, maxEntities = 40, 
             tag_edges:      edges.filter((e) => e.kind === 'tag' || e.kind === 'both').length,
             cotag_edges:    cotagRanked.length,
             contradictions: contraPairs.size,
-            dependencies:   depPairs.size
+            dependencies:   depPairs.size,
+            references:     edges.filter(e => e.kind === 'reference').length
         }
     };
 }

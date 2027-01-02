@@ -216,7 +216,7 @@ test('I4 every fixture covers exactly the live object stores of every covered DB
     }
 });
 
-const personalKeys = [...IDENTITY_STORAGE_KEYS, 'claim_corrections', 'library_entries', 'archive_bookmarks', 'library_comparisons'];
+const personalKeys = [...IDENTITY_STORAGE_KEYS, 'claim_corrections', 'library_entries', 'archive_bookmarks', 'library_comparisons', 'source_references'];
 test('I5 storage key coverage: personal records in full backups, absent in shareable', () => {
     for (const file of STAMPED_FILES) {
         for (const key of WORKSPACE_CONTENT_KEYS) {

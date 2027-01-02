@@ -17,6 +17,7 @@
 // The key is read fresh on each pass (MV3 SWs sleep/wake) and is never
 // passed to Utils.log / Utils.error.
 
+import { groundSourceChecks } from './audit/corpus-checks.js';
 import { Utils } from './utils.js';
 import { loadFlags, isEnabled } from './metadata/feature-flags.js';
 import { createSseParser, createMessageAssembler } from './llm-stream.js';
@@ -750,6 +751,7 @@ export async function runAuditPass(req = {}) {
         const opinionCaveat = opinionStandingCaveat({ source_type: req.sourceType || null })
             || (req.suggestedType === 'analysis' && req.sourceType !== 'analysis'
                 ? STANDING_OPINION_CAVEAT : null);
+        groundSourceChecks(toolInput.modules?.source_quality, markdown, []);
         audit = await assembleAudit({
             toolInput, model: usedModel, markdown, metadata: req.metadata || {},
             standingCaveat: opinionCaveat
@@ -806,11 +808,9 @@ export async function runAuditModulePass(req = {}) {
     }
 
     const tool = buildSingleModuleTool(name);
-    // Corpus-held cited sources ride ONLY on module 04 (methodology 1.1
-    // step 7); any other module ignores the field entirely.
-    const corpusSection = name === 'source_quality'
-        ? buildCorpusSourcesSection(req.corpusSources)
-        : '';
+    const comparesSources = name === 'source_quality' || name === 'premise_accuracy';
+    const entries = comparesSources && Array.isArray(req.corpusSources) ? req.corpusSources : [];
+    const corpusSection = buildCorpusSourcesSection(entries, markdown);
     const payload = {
         model,
         max_tokens: outputBudget(MAX_MODULE_OUTPUT_TOKENS, model),
@@ -843,6 +843,7 @@ export async function runAuditModulePass(req = {}) {
     if (findings === null) {
         return { ok: false, module: name, error: `The model did not return structured ${name} findings.` };
     }
+    if (comparesSources) groundSourceChecks(findings, markdown, entries);
     return {
         ok: true,
         module: name,

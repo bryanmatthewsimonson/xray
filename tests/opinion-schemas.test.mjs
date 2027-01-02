@@ -155,7 +155,7 @@ test('OP.2 additive: the news family is untouched', () => {
     assert.equal(MODULE_NAMES.length, 8, 'MODULE_NAMES stays the eight news modules');
     assert.ok(!MODULE_NAMES.includes('premise_accuracy'));
     for (const m of OPINION_MODULE_NAMES) {
-        assert.equal(CURRENT_MODULE_VERSIONS[m], '1.0', m);
+        assert.equal(CURRENT_MODULE_VERSIONS[m], m === 'premise_accuracy' ? '1.1' : '1.0', m);
     }
-    assert.equal(CURRENT_MODULE_VERSIONS.source_quality, '1.1', 'R2 bump survives');
+    assert.equal(CURRENT_MODULE_VERSIONS.source_quality, '1.2');
 });

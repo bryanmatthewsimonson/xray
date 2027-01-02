@@ -47,6 +47,17 @@ const SEVERITY = ['low', 'medium', 'high'];
 // guided by the same definitions the validator enforces, so a clean
 // pass imports without failing. One source of truth, no drift.
 
+// Optional for old runs and runs without attached excerpts. The
+// extension adds match provenance after locating both quotes.
+const SOURCE_CHECKS = arr(obj({
+    cited_as: str(),
+    member_url: str(),
+    characterization: en(['accurate', 'partially_accurate', 'mischaracterized', 'cannot_determine']),
+    note: str(),
+    evidence_quote: quote(),
+    source_quote: nullableStr()
+}, ['cited_as', 'member_url', 'characterization', 'evidence_quote']));
+
 export const PAYLOADS = {
     headline_body_fidelity: obj({
         headline: quote(),
@@ -154,20 +165,7 @@ export const PAYLOADS = {
             specific_enough_to_retrieve: bool(),
             evidence_quote: quote()
         }, ['document', 'linked_or_quoted', 'specific_enough_to_retrieve', 'evidence_quote'])),
-        // v1.1 (corpus-aware source quality, R2): the article's
-        // characterization of cited sources the corpus already holds,
-        // judged against the source's own excerpt. OPTIONAL — absent on
-        // every 1.0 result and on runs with no resolvable citations
-        // (the walker skips undeclared-absent properties by design).
-        corpus_source_checks: arr(obj({
-            cited_as: str(),
-            member_url: str(),
-            characterization: en(['accurate', 'partially_accurate',
-                                  'mischaracterized', 'cannot_determine']),
-            note: str(),
-            evidence_quote: quote(),
-            source_quote: nullableStr()
-        }, ['cited_as', 'member_url', 'characterization', 'evidence_quote'])),
+        corpus_source_checks: SOURCE_CHECKS,
         // Load-bearing for the knowability-ceiling heuristic: all seven
         // counts required, names pinned (scorer.js aggregate()).
         summary: obj({
@@ -318,6 +316,7 @@ export const MODULE_NAMES = Object.freeze(Object.keys(PAYLOADS));
 
 export const OPINION_PAYLOADS = {
     premise_accuracy: obj({
+        corpus_source_checks: SOURCE_CHECKS,
         premises: arr(obj({
             id: int(),
             premise: str(),
@@ -429,14 +428,10 @@ export const OPINION_RUN_MODULES = Object.freeze([
 
 export const CURRENT_MODULE_VERSIONS = Object.freeze({
     ...Object.fromEntries(MODULE_NAMES.map((m) => [m, '1.0'])),
-    // 1.1 (2026-08-02, R2): corpus-aware source quality — the prompt
-    // gained methodology step 7 (corpus-held cited-source checks) and
-    // the optional corpus_source_checks[] payload. The knowability
-    // ceiling heuristic is UNCHANGED (same seven summary counts), so
-    // ceiling_source stays heuristic:source-quality/1.0.
-    source_quality: '1.1',
-    // Opinion family (R5/OP.2) — all launch at 1.0.
-    ...Object.fromEntries(OPINION_MODULE_NAMES.map((m) => [m, '1.0']))
+    ...Object.fromEntries(OPINION_MODULE_NAMES.map((m) => [m, '1.0'])),
+    // Researcher-identified excerpts. The ceiling formulas are unchanged.
+    source_quality: '1.2',
+    premise_accuracy: '1.1'
 });
 
 // prediction_extraction does not score (the ledger does, later).

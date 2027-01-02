@@ -21,22 +21,43 @@
 
 import { el, truncate } from './dom.js';
 import { Utils } from '../shared/utils.js';
-import { buildMemberUnits } from '../shared/case-synthesis.js';
+import { caseSourceRecords } from './case-source-records.js';
+import { openReferenceDialog } from '../shared/reference-dialog.js';
+import { manualReferenceRows } from '../shared/source-references.js';
 import { getArticleExtraction } from '../shared/audit/audit-cache.js';
 import { loadAliasMap, resolveWithMap } from '../shared/url-aliases.js';
 import { importUrlList } from '../shared/url-import.js';
 import {
-    collectReferenceCandidates, resolveReferenceCandidates
+    collectReferenceCandidates, createReferenceResolver
 } from '../shared/reference-resolver.js';
 
 const MAX_ROWS = 12;
+
+// Keep every decision reachable in a large case without creating all
+// its controls on the first paint.
+function appendBatches(list, rows, render) {
+    let offset = 0;
+    function more() {
+        for (const row of rows.slice(offset, offset + MAX_ROWS)) list.appendChild(render(row));
+        offset += MAX_ROWS;
+        if (offset >= rows.length) return;
+        const li = el('li', 'xr-row');
+        const button = el('button', 'xr-portal__btn', 'Show more (' + (rows.length - offset) + ' remaining)');
+        button.type = 'button';
+        button.onclick = () => { li.remove(); more(); };
+        li.appendChild(button);
+        list.appendChild(li);
+    }
+    more();
+}
 
 /**
  * Pure view model: per-member candidate collection → corpus resolution
  * → deduplicated section lists. No storage, no DOM.
  *
  * @param {object} inputs
- * @param {Array}  inputs.units            buildMemberUnits output, deduped by article_hash
+ * @param {Array}  inputs.units            case editions with article_hash, url and title
+ * @param {Array}  inputs.references       private edition-to-edition links
  * @param {Map}    inputs.archiveByUrl     normalized url → archive record
  * @param {Array}  inputs.auditRuns        data.auditRuns
  * @param {Map}    inputs.extractionByHash article_hash → article-extractions record
@@ -47,6 +68,7 @@ export function buildReferencesModel({
     units = [],
     archiveByUrl = new Map(),
     auditRuns = [],
+    references = [],
     extractionByHash = new Map(),
     heal
 } = {}) {
@@ -61,8 +83,9 @@ export function buildReferencesModel({
         };
     });
 
+    const resolveCandidate = createReferenceResolver(members, { resolve: heal });
     const runByHash = new Map();
-    for (const r of auditRuns || []) {
+    for (const r of [...(auditRuns || [])].sort((a, b) => String(b?.runAt || '').localeCompare(String(a?.runAt || '')))) {
         if (!r) continue;
         if (r.articleHash && !runByHash.has(r.articleHash)) runByHash.set(r.articleHash, r);
         if (r.captureArticleHash && !runByHash.has(r.captureArticleHash)) runByHash.set(r.captureArticleHash, r);
@@ -93,17 +116,24 @@ export function buildReferencesModel({
             auditDocuments: findings.primary_documents || [],
             auditSources: findings.sources || []
         });
-        if (candidates.length === 0) continue;
-
         const citedBy = u.title || u.url;
-        for (const row of resolveReferenceCandidates(candidates, members, { resolve: heal })) {
+        const source = { articleHash: u.article_hash, url: u.url, title: u.title };
+        const manual = manualReferenceRows(references, source, members);
+        for (const row of manual) resolved.push({ ...row, citedBy, source });
+        for (const candidate of candidates) {
+            const row = resolveCandidate(candidate);
             // A member "citing" itself (canonical self-links, scholar
             // self-DOI) is identity, not a reference — skip.
             if (row.member && row.member.articleHash === u.article_hash) continue;
             if (row.status === 'resolved') {
-                resolved.push({ ...row, citedBy });
+                if (!manual.some(m => m.member.articleHash === row.member.articleHash)) {
+                    resolved.push({ ...row, citedBy, source });
+                }
+            } else if (manual.some(m => m.mentions.includes(row.display))) {
+                // A decision resolves this mention only for this citing edition.
+                continue;
             } else if (row.status === 'suggested') {
-                suggested.push({ ...row, citedBy });
+                suggested.push({ ...row, citedBy: [citedBy], source });
             } else if (row.status === 'capturable') {
                 const prior = capturableByUrl.get(row.captureUrl);
                 if (prior) {
@@ -122,10 +152,12 @@ export function buildReferencesModel({
                 if (!ident) continue;
                 const prior = unknownByIdent.get(ident);
                 if (prior) {
+                    prior.sources.push({ source, mention: row.display });
                     if (!prior.citedBy.includes(citedBy)) prior.citedBy.push(citedBy);
                     for (const o of row.origins) if (!prior.origins.includes(o)) prior.origins.push(o);
                 } else {
                     unknownByIdent.set(ident, {
+                        sources: [{ source, mention: row.display }],
                         display: row.display,
                         quote: row.quote || null,
                         origins: [...row.origins],
@@ -162,22 +194,18 @@ export function buildReferencesModel({
  * @param {object} params.data      collectCaseDossierData output
  * @param {object} params.callbacks {onReloadCase()}
  */
-export function renderReferencesBlock(host, { data, callbacks = {} }) {
+export function renderReferencesBlock(host, { data, references = [], callbacks = {} }) {
     const caseId = data.case && data.case.id;
     if (!caseId) return;
     const block = el('div', 'xr-synth');
     host.appendChild(block);
 
     (async () => {
-        const allUnits = await buildMemberUnits(data);
-        const units = [];
-        const seenHash = new Set();
-        for (const u of allUnits) {
-            if (seenHash.has(u.article_hash)) continue;
-            seenHash.add(u.article_hash);
-            units.push(u);
-        }
-        const archiveByUrl = new Map((data.articles || []).map((r) => [r.url, r]));
+        const records = await caseSourceRecords(data, { metadataOnly: true });
+        const archiveByUrl = new Map(records.map(r => [r.url, r]));
+        const units = records.map(r => ({
+            article_hash: r.articleHash || 'url:' + r.url, url: r.url, title: r.article.title
+        }));
         const extractionByHash = new Map();
         for (const u of units) {
             const rec = await getArticleExtraction(u.article_hash).catch(() => null);
@@ -187,17 +215,23 @@ export function renderReferencesBlock(host, { data, callbacks = {} }) {
         const heal = (url) => resolveWithMap(aliasMap, url);
 
         const model = buildReferencesModel({
-            units, archiveByUrl, auditRuns: data.auditRuns || [], extractionByHash, heal
+            units, archiveByUrl, references, auditRuns: data.auditRuns || [], extractionByHash, heal
         });
-        if (model.summary.total === 0) { block.remove(); return; }
+        if (!model.summary.total && records.length < 2) { block.remove(); return; }
 
-        block.appendChild(el('h3', 'xr-case__heading', 'Referenced sources — cited vs. held'));
+        function linkButton(text, source, target, mention) {
+            const btn = el('button', 'xr-portal__btn', text);
+            btn.type = 'button';
+            btn.onclick = () => openReferenceDialog(document, {
+                members: records, source, target, mention, onChanged: callbacks.onReloadCase
+            });
+            return btn;
+        }
+        block.appendChild(el('h3', 'xr-case__heading', 'Referenced sources'));
         block.appendChild(el('p', 'xr-case__explainer',
-            'Every source this corpus cites — links, reference lists, map-pass source '
-            + 'references, audit-identified documents — resolved against what the case '
-            + 'already holds. Identity matches are mechanical (url / alias / DOI); title '
-            + 'matches are suggestions, never assertions. Missing-but-addressable sources '
-            + 'import through the ordinary capture pipeline.'));
+            'Connect two case captures even when there is no hyperlink. Your links are private to your archive. '
+            + 'Audits can compare the captured texts. Similar titles are only suggestions.'));
+        if (records.length >= 2) block.appendChild(linkButton('Link sources…'));
         block.appendChild(el('div', 'xr-synth__prov', [
             `${model.summary.total} cited source${model.summary.total === 1 ? '' : 's'} across ${model.memberCount} member${model.memberCount === 1 ? '' : 's'}`,
             `${model.summary.resolved} already held`,
@@ -276,7 +310,7 @@ export function renderReferencesBlock(host, { data, callbacks = {} }) {
             sec.appendChild(el('summary', null,
                 `Unresolved mentions (${model.unknown.length}) — cited without an address`));
             const ul = el('ul', 'xr-list');
-            for (const c of model.unknown.slice(0, MAX_ROWS)) {
+            appendBatches(ul, model.unknown, c => {
                 const li = el('li', 'xr-row');
                 const head = el('div', 'xr-row__head');
                 head.appendChild(el('span', 'xr-row__title', truncate(c.display, 100)));
@@ -284,12 +318,11 @@ export function renderReferencesBlock(host, { data, callbacks = {} }) {
                 head.appendChild(el('span', 'xr-badge xr-badge--muted', cites(c)));
                 li.appendChild(head);
                 if (c.quote) li.title = c.quote;
-                ul.appendChild(li);
-            }
-            if (model.unknown.length > MAX_ROWS) {
-                ul.appendChild(el('li', 'xr-inspector__mono',
-                    `…and ${model.unknown.length - MAX_ROWS} more`));
-            }
+                for (const { source, mention } of c.sources) {
+                    li.appendChild(linkButton('Identify for ' + truncate(source.title || source.url, 50), source, null, mention));
+                }
+                return li;
+            });
             sec.appendChild(ul);
             block.appendChild(sec);
         }
@@ -299,19 +332,17 @@ export function renderReferencesBlock(host, { data, callbacks = {} }) {
             sec.appendChild(el('summary', null,
                 `Already held (${model.resolved.length}) — cited sources that are corpus members`));
             const ul = el('ul', 'xr-list');
-            for (const r of model.resolved.slice(0, MAX_ROWS)) {
+            appendBatches(ul, model.resolved, r => {
                 const li = el('li', 'xr-row');
                 const head = el('div', 'xr-row__head');
                 head.appendChild(el('span', 'xr-row__title',
                     `${truncate(r.citedBy, 50)} → ${truncate((r.member && r.member.title) || (r.member && r.member.url) || '', 60)}`));
-                head.appendChild(el('span', 'xr-badge xr-badge--muted', `match: ${r.match}`));
+                head.appendChild(el('span', 'xr-badge xr-badge--muted',
+                    r.match === 'manual' ? 'Researcher · ' + r.relationship : 'Matched by ' + r.match));
+                head.appendChild(linkButton('View', r.source, r.member));
                 li.appendChild(head);
-                ul.appendChild(li);
-            }
-            if (model.resolved.length > MAX_ROWS) {
-                ul.appendChild(el('li', 'xr-inspector__mono',
-                    `…and ${model.resolved.length - MAX_ROWS} more`));
-            }
+                return li;
+            });
             sec.appendChild(ul);
             block.appendChild(sec);
         }
@@ -321,20 +352,17 @@ export function renderReferencesBlock(host, { data, callbacks = {} }) {
             sec.appendChild(el('summary', null,
                 `Possible matches (${model.suggested.length}) — title similarity, suggestion only`));
             const ul = el('ul', 'xr-list');
-            for (const r of model.suggested.slice(0, MAX_ROWS)) {
+            appendBatches(ul, model.suggested, r => {
                 const li = el('li', 'xr-row');
                 const head = el('div', 'xr-row__head');
                 head.appendChild(el('span', 'xr-row__title',
                     `${truncate(r.display, 60)} ≈ ${truncate((r.member && r.member.title) || '', 60)}`));
                 head.appendChild(el('span', 'xr-badge xr-badge--muted', `title F1 ${r.score}`));
                 head.appendChild(el('span', 'xr-badge xr-badge--muted', cites(r)));
+                head.appendChild(linkButton('Review match…', r.source, r.member, r.display));
                 li.appendChild(head);
-                ul.appendChild(li);
-            }
-            if (model.suggested.length > MAX_ROWS) {
-                ul.appendChild(el('li', 'xr-inspector__mono',
-                    `…and ${model.suggested.length - MAX_ROWS} more`));
-            }
+                return li;
+            });
             sec.appendChild(ul);
             block.appendChild(sec);
         }

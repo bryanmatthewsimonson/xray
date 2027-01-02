@@ -33,6 +33,7 @@ let currentSelectionRange = null;
 let currentSelectionText  = '';
 let onTagCallback         = null;
 let onClaimCallback       = null;
+let onReferenceCallback   = null;
 let onFindingCallback     = null;
 let onClassifyCallback    = null;
 let taggerRoot            = null;
@@ -47,15 +48,17 @@ let popoverEpoch          = 0;
  *   onTag:      (ref)  => void,
  *   onClaim?:   (info) => void, // the popover's "Add as claim" and
  *                               // "❝ Quote" rows (info.quoteMode)
+ *   onReference?: (info) => void, // selected wording and enclosing link
  *   onFinding?: (info) => void, // the popover's "Mark finding" row —
  *                               // the reader opens the finding modal
  *                               // seeded with the selected span
  * }} opts
  */
-export function installEntityTagger({ container, onTag, onClaim, onFinding, onClassifySelection }) {
+export function installEntityTagger({ container, onTag, onClaim, onReference, onFinding, onClassifySelection }) {
     if (!container) return () => {};
     onTagCallback = onTag;
     onClaimCallback = onClaim || null;
+    onReferenceCallback = onReference || null;
     onFindingCallback = onFinding || null;
     onClassifyCallback = onClassifySelection || null;
     taggerRoot = container;
@@ -161,6 +164,9 @@ function openPopover({ x, y, initialText }) {
         <button type="button" class="xr-tagger-popover__quote-btn" title="Capture this selection as a quote — pick who said it">
           ❝ Quote
         </button>
+        ${onReferenceCallback ? `<button type="button" class="xr-tagger-popover__reference-btn" title="Link these words to another saved capture">
+          🔗 Link reference
+        </button>` : ''}
         <button type="button" class="xr-tagger-popover__finding-btn" title="Name a behavioral maneuver, anchored to this selection">
           🔎 Mark finding
         </button>
@@ -257,6 +263,20 @@ function openPopover({ x, y, initialText }) {
     if (claimBtn) claimBtn.addEventListener('click', () => handOffToClaim(false));
     const quoteBtn = popover.querySelector('.xr-tagger-popover__quote-btn');
     if (quoteBtn) quoteBtn.addEventListener('click', () => handOffToClaim(true));
+
+    popover.querySelector('.xr-tagger-popover__reference-btn')?.addEventListener('click', () => {
+        // The entity search has already taken focus. Use the original
+        // range, never the edited contents of its search field.
+        const node = currentSelectionRange?.commonAncestorContainer;
+        const element = node?.nodeType === 1 ? node : node?.parentElement;
+        const href = element?.closest('a[href]')?.href || '';
+        const text = currentSelectionText;
+        closePopover();
+        window.getSelection()?.removeAllRanges();
+        currentSelectionRange = null;
+        currentSelectionText = '';
+        onReferenceCallback({ text, href });
+    });
 
     // "Mark finding" handoff — same cloned-range capture as the claim
     // path, handed to the reader so it can open the finding modal with
